@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode, Fragment, isValidElement } from "react";
+import { useEffect, useRef, useState, type ReactNode, Fragment, isValidElement } from "react";
 import { Link, useRouterState } from "@tanstack/react-router";
 import { Activity, ArrowRight, CalendarPlus, Clock, Headphones, Lock, Mail, MapPin, Menu, MessageCircle, Music2, Pause, Phone, Play, SkipBack, SkipForward, UserRound, Volume1, Volume2, VolumeX, X, Download, Share, SquarePlus, ChevronLeft, ChevronRight, Sun, Sunset, Moon, Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -1178,6 +1178,13 @@ const motor = (() => {
       avisar();
       void arrancar();
     },
+    /** Baja la música de fondo mientras suena otro audio de la página (ej. el video del cardiólogo) y la devuelve después. */
+    atenuar(si: boolean) {
+      if (!estado.sonando) return;
+      const v = si ? estado.volumen * 0.15 : estado.volumen;
+      fundido(v * 0.9, 0.5);
+      if (audio) fundidoAudio(v, 0.5);
+    },
     volumen(v: number) {
       estado.volumen = v;
       try {
@@ -1193,6 +1200,76 @@ const motor = (() => {
     },
   };
 })();
+
+/** Insignia animada del cardiólogo (video con sonido). Se reproduce sin sonido cuando aparece en pantalla;
+ *  el visitante puede activar el sonido y, mientras suena, la música de la web baja de volumen. */
+export function InsigniaCardiologia({ className = "", botonClaro = false }: { className?: string; botonClaro?: boolean }) {
+  const ref = useRef<HTMLVideoElement>(null);
+  const [sonido, setSonido] = useState(false);
+  useEffect(() => {
+    const v = ref.current;
+    if (!v) return;
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    const io = new IntersectionObserver(([e]) => {
+      if (e?.isIntersecting) void v.play().catch(() => {});
+      else {
+        v.pause();
+        if (!v.muted) {
+          v.muted = true;
+          setSonido(false);
+          motor.atenuar(false);
+        }
+      }
+    }, { threshold: 0.35 });
+    io.observe(v);
+    return () => {
+      io.disconnect();
+      if (!v.muted) motor.atenuar(false);
+    };
+  }, []);
+  const alternar = (ev: { preventDefault: () => void; stopPropagation: () => void }) => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    const v = ref.current;
+    if (!v) return;
+    const activar = v.muted;
+    v.muted = !activar;
+    if (activar) {
+      v.currentTime = 0;
+      void v.play().catch(() => {});
+    }
+    motor.atenuar(activar);
+    setSonido(activar);
+  };
+  return (
+    <div className={`${/\b(absolute|fixed)\b/.test(className) ? "" : "relative"} aspect-square ${className}`}>
+      <span className="pointer-events-none absolute -inset-3 rounded-full bg-[radial-gradient(circle,rgba(59,130,246,.45),transparent_68%)] blur-xl" />
+      <div className="relative size-full overflow-hidden rounded-full shadow-[0_30px_60px_-25px_rgba(10,25,70,.9)] ring-1 ring-white/20">
+        <video
+          ref={ref}
+          src="/media/insignia-cardiologia.mp4"
+          poster="/media/insignia-cardiologia.jpg"
+          muted
+          loop
+          playsInline
+          preload="metadata"
+          aria-label="Insignia animada del Dr. Gómez, médico internista, cardiólogo y ecocardiografista"
+          className="size-full scale-[1.03] object-cover"
+        />
+      </div>
+      <button
+        type="button"
+        onClick={alternar}
+        aria-label={sonido ? "Silenciar el video" : "Activar el sonido del video"}
+        title={sonido ? "Silenciar" : "Activar sonido"}
+        className={`absolute bottom-[6%] right-[6%] flex size-9 items-center justify-center rounded-full shadow-lg ring-1 backdrop-blur transition hover:scale-110 ${botonClaro ? "bg-white/90 text-[oklch(0.25_0.08_260)] ring-black/10" : "bg-[oklch(0.17_0.05_262/0.85)] text-white ring-white/25"}`}
+      >
+        {sonido ? <Volume2 className="size-4" /> : <VolumeX className="size-4" />}
+        {!sonido && <span className="absolute inset-0 animate-ping rounded-full bg-white/25" style={{ animationDuration: "2.2s" }} />}
+      </button>
+    </div>
+  );
+}
 
 /** Arranque automático: los navegadores no dejan sonar audio hasta que el visitante
  *  toca, hace clic o presiona una tecla. Con el primer gesto en cualquier parte de la web, empieza. */
