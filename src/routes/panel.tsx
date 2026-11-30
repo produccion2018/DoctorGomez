@@ -11876,8 +11876,9 @@ function CarpetaPaciente({ p, user, log, turnos, abrir, onEditar, soloLectura = 
 
           {sec === "estudios" && (
             <>
-              <Cab t="Estudios" s="Ecocardiogramas, Holter, MAPA, laboratorios e imágenes" accion={<Button size="sm" variant="outline" className="rounded-xl" onClick={() => abrir("pacientes", p.id)}><Plus className="size-3.5" /> Subir desde el portal</Button>} />
-              {estudios.length === 0 ? <Vacio icon={ScanLine} texto="Todavía no hay estudios cargados para este paciente." /> : (
+              <EstudiosHC p={p} user={user} log={log} soloLectura={soloLectura} />
+              <Cab t="Otros estudios cargados" s="Archivos de ecocardiogramas, Holter, laboratorios e imágenes subidos desde el portal" accion={<Button size="sm" variant="outline" className="rounded-xl" onClick={() => abrir("pacientes", p.id)}><Plus className="size-3.5" /> Subir desde el portal</Button>} />
+              {estudios.length === 0 ? <Vacio icon={ScanLine} texto="No hay otros estudios subidos desde el portal." /> : (
                 <ul className="space-y-2">
                   {estudios.map((e) => (
                     <Fila key={e.id}>
