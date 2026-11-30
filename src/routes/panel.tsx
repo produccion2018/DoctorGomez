@@ -4317,6 +4317,33 @@ function PermisosTab({ permisos, setPermisos, log, user }: { permisos: Permisos;
 
   return (
     <div className="space-y-6">
+      {user.rol === "medico" && ADMINS.some((a) => a.id !== user.id) && (
+        <div className="pn-card pn-up flex flex-wrap items-center gap-4 p-5">
+          <span className="grid size-11 shrink-0 place-items-center rounded-2xl bg-[#EEF2FB] text-[#1E3A8A] dark:bg-white/10 dark:text-sky-200"><Smartphone className="size-5" /></span>
+          <div className="min-w-0 flex-1">
+            <p className="font-semibold">Verificación en dos pasos del otro médico</p>
+            <p className="text-xs text-muted-foreground">Si el otro médico perdió o cambió el celular y no tiene códigos de respaldo, restablézcala aquí. La próxima vez que entre verá el código QR para configurarla de nuevo.</p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {ADMINS.filter((a) => a.id !== user.id).map((a) => (
+              <button
+                key={a.id}
+                type="button"
+                onClick={async () => {
+                  if (!(await preguntar({ tono: "aviso", titulo: `¿Restablecer la verificación de ${a.nombre}?`, texto: "Entrará solo con su contraseña y le aparecerá el código QR para configurarla de nuevo. Úselo únicamente si perdió o cambió el celular.", aceptar: "Restablecer" }))) return;
+                  const r = await restablecer2fa(a.id);
+                  if (!r.ok) return toast.error(r.error);
+                  log("Restableció la verificación en dos pasos", a.nombre);
+                  toast.success(`Listo. ${nombreCorto(a.nombre)} ya puede entrar con su contraseña y escanear el QR nuevo.`);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-card px-3.5 py-2 text-xs font-semibold transition hover:bg-secondary dark:border-white/10"
+              >
+                <RotateCcw className="size-3.5" /> {nombreCorto(a.nombre)}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       <div className="pn-up flex items-start gap-4 rounded-[1.25rem] bg-gradient-to-r from-[#172E6E] via-[#1E3A8A] to-[#3B5BC0] p-5 text-white shadow-lg">
         <span className="grid size-11 shrink-0 place-items-center rounded-2xl bg-white/15 ring-1 ring-white/30"><Users className="size-5" /></span>
         <div className="text-sm">
