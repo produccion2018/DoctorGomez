@@ -104,6 +104,16 @@ export async function registrarFallo(clave: string) {
       hasta = CASE WHEN (CASE WHEN intentos.hasta IS NOT NULL AND intentos.hasta < now() THEN 1 ELSE intentos.fallos + 1 END) >= ${MAX_FALLOS}
         THEN now() + make_interval(mins => ${MINUTOS_BLOQUEO}) ELSE NULL END`;
 }
+/** Límite de pedidos por ventana de tiempo (ej. reservas desde la web pública por IP). Devuelve true si se pasó. */
+export async function excedeLimite(clave: string, max: number, minutos: number): Promise<boolean> {
+  const sql = await (await modulo()).db();
+  const f = (await sql`INSERT INTO intentos (clave, fallos, hasta) VALUES (${clave}, 1, now() + make_interval(mins => ${minutos}))
+    ON CONFLICT (clave) DO UPDATE SET
+      fallos = CASE WHEN intentos.hasta IS NULL OR intentos.hasta < now() THEN 1 ELSE intentos.fallos + 1 END,
+      hasta = CASE WHEN intentos.hasta IS NULL OR intentos.hasta < now() THEN now() + make_interval(mins => ${minutos}) ELSE intentos.hasta END
+    RETURNING fallos`) as { fallos: number }[];
+  return (f[0]?.fallos ?? 0) > max;
+}
 export async function limpiarFallos(clave: string) {
   const sql = await (await modulo()).db();
   await sql`DELETE FROM intentos WHERE clave = ${clave}`;

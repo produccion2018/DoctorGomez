@@ -52,7 +52,7 @@ export default {
     try {
       const handler = await getServerEntry();
       const response = await handler.fetch(request, env, ctx);
-      return await normalizeCatastrophicSsrResponse(response);
+      return conSeguridad(await normalizeCatastrophicSsrResponse(response), ruta);
     } catch (error) {
       console.error(error);
       return new Response(renderErrorPage(), {
@@ -62,6 +62,29 @@ export default {
     }
   },
 };
+
+/** Cabeceras de seguridad en todas las respuestas. Las zonas privadas (panel, portal, ingreso)
+ *  además no se pueden mostrar dentro de otra página (evita clickjacking) ni quedan en caché. */
+const RUTAS_PRIVADAS = /^\/(panel|portal|login|confirmar)(\/|$)/;
+function conSeguridad(response: Response, ruta: string): Response {
+  try {
+    const h = new Headers(response.headers);
+    h.set("X-Content-Type-Options", "nosniff");
+    h.set("Referrer-Policy", "strict-origin-when-cross-origin");
+    h.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+    h.set("Permissions-Policy", "camera=(self), microphone=(self), geolocation=(), payment=(), usb=(), interest-cohort=()");
+    h.set("Cross-Origin-Opener-Policy", "same-origin-allow-popups");
+    if (RUTAS_PRIVADAS.test(ruta)) {
+      h.set("X-Frame-Options", "SAMEORIGIN");
+      h.set("Content-Security-Policy", "frame-ancestors 'self'");
+      if ((h.get("content-type") ?? "").includes("text/html")) h.set("Cache-Control", "no-store");
+      h.set("X-Robots-Tag", "noindex, nofollow");
+    }
+    return new Response(response.body, { status: response.status, statusText: response.statusText, headers: h });
+  } catch {
+    return response;
+  }
+}
 
 /** Recordatorios diarios de citas. Lo llama el cron de Vercel (ver nitro.config.ts). */
 async function recordatorios(request: Request): Promise<Response> {

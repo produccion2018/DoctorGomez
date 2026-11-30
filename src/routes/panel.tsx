@@ -321,7 +321,7 @@ export const Route = createFileRoute("/panel")({
 type Estado = "Pendiente" | "Confirmado" | "Atendido" | "Cancelado" | "Vencida";
 type Turno = { id: string; fecha: string; hora: string; paciente: string; doctor: string; motivo: string; estado: Estado; telefono?: string; email?: string; origen?: "web" | "panel" | "portal"; pacienteId?: string; dni?: string; tipoDoc?: string; recordado1?: string; recordado2?: string; recordado1Canal?: string; recordado2Canal?: string; llegada?: string; enAtencion?: string; finAtencion?: string; ausente?: boolean; reprogramadaDe?: string };
 type Mov = { id: string; fecha: string; concepto: string; tipo: "Ingreso" | "Egreso"; monto: number };
-type Tab = "resumen" | "turnos" | "triage" | "padron" | "historia" | "recetas" | "laboratorio" | "horarios" | "pacientes" | "finanzas" | "facturacion" | "analitica" | "automatizaciones" | "permisos" | "asistente" | "auditoria" | "sitio" | "comunicacion" | "ministerio";
+type Tab = "resumen" | "turnos" | "triage" | "padron" | "historia" | "recetas" | "laboratorio" | "horarios" | "pacientes" | "finanzas" | "facturacion" | "analitica" | "automatizaciones" | "permisos" | "asistente" | "auditoria" | "sitio" | "comunicacion" | "ministerio" | "estudios";
 type LogFn = (accion: string, detalle?: string) => void;
 type Tono = "azul" | "ambar" | "verde" | "violeta" | "rojo";
 
@@ -336,6 +336,7 @@ const MODULO_TAB: Partial<Record<string, Tab>> = {
   "Historias clínicas": "historia",
   Recetas: "recetas",
   Laboratorio: "laboratorio",
+  Estudios: "estudios",
   Finanzas: "finanzas",
   Facturación: "facturacion",
   Reportes: "analitica",
@@ -491,6 +492,7 @@ const GRUPOS_NAV: { grupo: string; items: ItemNav[] }[] = [
       { id: "historia", label: "Historia Clínica", icon: FileText, tono: "text-rose-300" },
       { id: "recetas", label: "Receta digital", icon: PenLine, tono: "text-violet-300" },
       { id: "laboratorio", label: "Laboratorio", icon: FlaskConical, tono: "text-emerald-300" },
+      { id: "estudios", label: "Estudios · MAPA", icon: Activity, tono: "text-rose-300" },
       { id: "pacientes", label: "Portal del paciente", icon: LogIn, tono: "text-fuchsia-300" },
     ],
   },
@@ -551,6 +553,7 @@ const TITULOS: Record<Tab, [string, string]> = {
   padron: ["Pacientes", "Padrón de pacientes: datos, cobertura, antecedentes y accesos rápidos."],
   recetas: ["Receta digital", "Recetas con su firma digitalizada, código de verificación y envío por WhatsApp."],
   laboratorio: ["Laboratorio", "Pedidos, órdenes firmadas y resultados con valores fuera de rango marcados."],
+  estudios: ["Estudios", "MAPA de 24 horas y monitoreo de presión en casa de todos los pacientes, con su informe."],
   facturacion: ["Facturación", "Comprobantes, cobros por facturar y liquidación de EPS."],
   analitica: ["Analítica y reportes", "Indicadores de la clínica, clínicos y reportes para descargar."],
   automatizaciones: ["Automatizaciones", "Recordatorios, alertas clínicas y avisos que se preparan solos."],
@@ -1094,6 +1097,7 @@ function Panel() {
         {tabVisible === "historia" && <HistoriaTab key={pacSel ?? "hc"} user={user} log={log} turnos={turnos} inicial={pacSel} soloLectura={soloLectura("historia") || (esEnf && !esAreaMedica(user.area))} notasEnf={esEnf && !esAreaMedica(user.area) && TABS_ENF.includes("triage") && !soloLectura("triage")} />}
         {tabVisible === "recetas" && <RecetasTab key={pacSel ?? "rx"} user={user} log={log} turnos={turnos} inicial={pacSel} />}
         {tabVisible === "laboratorio" && <LaboratorioTab key={pacSel ?? "lab"} user={user} log={log} turnos={turnos} inicial={pacSel} />}
+        {tabVisible === "estudios" && <EstudiosTab user={user} log={log} turnos={turnos} soloLectura={soloLectura("estudios")} abrirEnHistoria={(id) => abrirPaciente("historia", id)} />}
         {tabVisible === "facturacion" && <FacturacionTab user={user} log={log} turnos={turnos} vista={factVista} setVista={setFactVista} />}
         {tabVisible === "analitica" && <AnaliticaTab log={log} turnos={turnos} />}
         {tabVisible === "automatizaciones" && <AutomatizacionesTab log={log} turnos={turnos} irA={irTab} />}
@@ -1265,6 +1269,7 @@ const FONDOS: Record<Tab, { a: string; b: string; c: string }> = {
   padron: { a: "37,99,235", b: "14,165,233", c: "99,102,241" },
   recetas: { a: "124,58,237", b: "99,102,241", c: "56,132,246" },
   laboratorio: { a: "5,150,105", b: "14,165,233", c: "20,184,166" },
+  estudios: { a: "30,58,138", b: "225,29,72", c: "59,91,192" },
   facturacion: { a: "13,148,136", b: "16,185,129", c: "14,165,233" },
   analitica: { a: "14,116,144", b: "11,42,107", c: "56,132,246" },
   automatizaciones: { a: "11,42,107", b: "14,116,144", c: "56,132,246" },
@@ -6458,7 +6463,7 @@ function FichaHC({
   nueva: boolean; setNueva: (v: boolean) => void; onGuardar: (e: Evolucion) => void; onBorrar: (id: string) => void; user: SessionUser; soloLectura?: boolean; log?: LogFn; notasEnf?: boolean; turnosHC?: Turno[]; pacientesHC?: PacienteHC[];
 }) {
   const [ver, setVer] = useState<"todo" | "evoluciones" | "enfermeria" | "estudios" | "especialidades">("todo");
-  const [seccionHC, setSeccionHC] = useState<"historia" | "estudios">("historia");
+  const [seccionHC, setSeccionHC] = useState<"historia" | "estudios">(() => { const x = seccionInicialHC; seccionInicialHC = "historia"; return x; });
   const [estudiosDxTodos] = useDato<EstudioDx[]>(KEY_ESTUDIOS_DX, []);
   const nEstudiosDx = estudiosDxTodos.filter((x) => !x.anulado && (x.pacienteId === p.id || (!!p.portalId && x.pacienteId === p.portalId))).length;
   const [notasTodas, setNotasTodas] = useDato<NotaEnfermeria[]>(KEY_NOTAS_ENF, []);
@@ -7296,6 +7301,132 @@ function CargarMapa({ p, user, onCerrar, onGuardar }: { p: PacienteHC; user: Ses
         </div>
       </div>
     </Modal>
+  );
+}
+
+/* ---------- Módulo «Estudios» del menú: todos los estudios de la clínica (MAPA, monitoreo en casa…) ---------- */
+/** Sección con la que se abre la próxima historia clínica (ej. desde el módulo Estudios, directo en «Estudios»). */
+let seccionInicialHC: "historia" | "estudios" = "historia";
+
+function EstudiosTab({ user, log, turnos, soloLectura, abrirEnHistoria }: { user: SessionUser; log: LogFn; turnos: Turno[]; soloLectura: boolean; abrirEnHistoria: (pacienteId: string) => void }) {
+  const [todos, setTodos] = useDato<EstudioDx[]>(KEY_ESTUDIOS_DX, []);
+  const pacientes = usePacientesClinica(turnos);
+  const [vista, setVista] = useState<"diagnosticos" | "mdpa">("diagnosticos");
+  const [q, setQ] = useState("");
+  const [filtro, setFiltro] = useState<"todos" | "pendientes" | "informados" | "alterados">("todos");
+  const [tipo, setTipo] = useState<TipoEstudioDx | "todos">("todos");
+  const [elegir, setElegir] = useState(false);
+  const [buscaPac, setBuscaPac] = useState("");
+  const [cargarPara, setCargarPara] = useState<PacienteHC | null>(null);
+  const activos = todos.filter((e) => !e.anulado).sort((a, b) => b.fecha.localeCompare(a.fecha) || b.creado.localeCompare(a.creado));
+  const analisis = new Map(activos.filter(esMapa).map((e) => [e.id, analizarMapa(e.datos)]));
+  const alterado = (e: EstudioDx) => analisis.get(e.id)?.resultado.tono === "rojo";
+  const mes = hoy().slice(0, 7);
+  const lista = activos.filter((e) =>
+    (tipo === "todos" || e.tipo === tipo) &&
+    (filtro === "todos" || (filtro === "pendientes" ? !e.informe : filtro === "informados" ? !!e.informe : alterado(e))) &&
+    (!q || norm(`${e.paciente} ${e.dni ?? ""}`).includes(norm(q))),
+  );
+  const abrir = (id: string) => { seccionInicialHC = "estudios"; abrirEnHistoria(id); };
+  const pacFiltrados = pacientes.filter((p) => !buscaPac || norm(`${p.nombre} ${p.dni ?? ""}`).includes(norm(buscaPac))).slice(0, 30);
+
+  return (
+    <div className="space-y-6">
+      <div className="flex w-fit flex-wrap gap-1 rounded-2xl bg-secondary/80 p-1 ring-1 ring-border/60">
+        {([["diagnosticos", "Estudios diagnósticos", Activity], ["mdpa", "Monitoreo de presión en casa", HeartPulse]] as const).map(([id, l, I]) => (
+          <button key={id} type="button" onClick={() => setVista(id)} className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition-all ${vista === id ? "bg-card text-foreground shadow-md" : "text-muted-foreground hover:text-foreground"}`}><I className="size-4" /> {l}</button>
+        ))}
+      </div>
+
+      {vista === "mdpa" ? (
+        <MonitoreoMdpaPanel user={user} log={log} turnos={turnos} soloLectura={soloLectura} />
+      ) : (
+        <>
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <Kpi icon={Activity} label="Estudios" value={String(activos.length)} hint="Toque para ver todos" onClick={() => setFiltro("todos")} activo={filtro === "todos"} />
+            <Kpi icon={PenLine} label="Pendientes de informe" value={String(activos.filter((e) => !e.informe).length)} hint="Falta el informe del médico" tono="ambar" delay={0.05} onClick={() => setFiltro(filtro === "pendientes" ? "todos" : "pendientes")} activo={filtro === "pendientes"} />
+            <Kpi icon={HeartPulse} label="Con valores altos" value={String(activos.filter(alterado).length)} hint="Hipertensión según el MAPA" tono="rojo" delay={0.1} onClick={() => setFiltro(filtro === "alterados" ? "todos" : "alterados")} activo={filtro === "alterados"} />
+            <Kpi icon={CalendarCheck} label="Este mes" value={String(activos.filter((e) => e.fecha.startsWith(mes)).length)} hint="Estudios realizados" tono="verde" delay={0.15} />
+          </div>
+
+          <Seccion
+            icon={Activity}
+            titulo="Estudios de los pacientes"
+            sub="Toque un estudio para abrirlo dentro de la historia clínica del paciente"
+            acciones={!soloLectura ? (
+              <button type="button" onClick={() => setElegir(true)} className="inline-flex items-center gap-1.5 rounded-xl bg-[#1E3A8A] px-4 py-2.5 text-xs font-semibold text-white shadow-sm transition hover:bg-[#172E6E]"><Upload className="size-4" /> Cargar MAPA</button>
+            ) : undefined}
+          >
+            <div className="mb-4 flex flex-wrap items-center gap-2">
+              <div className="relative w-full min-w-[220px] sm:w-auto sm:flex-1">
+                <Search className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+                <input value={q} onChange={(ev) => setQ(ev.target.value)} placeholder="Buscar por paciente o cédula" className={inp + " pl-10"} />
+              </div>
+              <select value={tipo} onChange={(ev) => setTipo(ev.target.value as typeof tipo)} className={inp + " sm:!w-48"}>
+                <option value="todos">Todos los tipos</option>
+                {TIPOS_ESTUDIO_DX.filter((t) => t.disponible).map((t) => <option key={t.id} value={t.id}>{t.corto}</option>)}
+              </select>
+              <select value={filtro} onChange={(ev) => setFiltro(ev.target.value as typeof filtro)} className={inp + " sm:!w-56"}>
+                <option value="todos">Todos</option>
+                <option value="pendientes">Pendientes de informe</option>
+                <option value="informados">Informados</option>
+                <option value="alterados">Con valores altos</option>
+              </select>
+            </div>
+            {lista.length === 0 ? (
+              <Vacio icon={Activity} titulo={activos.length ? "Sin resultados" : "Todavía no hay estudios"} texto={activos.length ? "Pruebe con otra búsqueda o filtro." : "Cuando se cargue un MAPA aparecerá aquí y en la historia clínica del paciente."} />
+            ) : (
+              <ul className="divide-y divide-border/60 overflow-hidden rounded-2xl border border-border/70 dark:border-white/10">
+                {lista.map((e) => {
+                  const a = analisis.get(e.id);
+                  return (
+                    <li key={e.id}>
+                      <button type="button" onClick={() => abrir(e.pacienteId)} className="flex w-full flex-wrap items-center gap-3 px-4 py-3 text-left transition hover:bg-secondary/60">
+                        <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-[#1E3A8A] to-[#3B5BC0] text-[11px] font-bold text-white">{TIPOS_ESTUDIO_DX.find((t) => t.id === e.tipo)?.corto ?? e.tipo}</span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate font-semibold">{nombrePropio(e.paciente)}</span>
+                          <span className="block text-xs text-muted-foreground">{e.dni ? `C.C. ${e.dni} · ` : ""}{fechaLarga(e.fecha)}{e.solicitadoPor ? ` · ${nombreCorto(e.solicitadoPor)}` : ""}</span>
+                        </span>
+                        {a?.h24.n ? <span className="text-sm font-semibold tabular-nums">{a.h24.s}/{a.h24.d} <span className="text-[11px] font-medium text-muted-foreground">24 h</span></span> : null}
+                        {a && <span className={`rounded-lg px-2 py-0.5 text-[11px] font-semibold ring-1 ${TONO_RES[a.resultado.tono]}`}>{a.resultado.titulo}</span>}
+                        <span className={`rounded-lg px-2 py-0.5 text-[11px] font-semibold ring-1 ${e.informe ? TONO_RES.azul : TONO_RES.ambar}`}>{e.informe ? "Informado" : "Sin informe"}</span>
+                        <ChevronRight className="size-4 text-muted-foreground" />
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </Seccion>
+        </>
+      )}
+
+      {elegir && (
+        <Modal titulo="¿A qué paciente le carga el MAPA?" onCerrar={() => setElegir(false)}>
+          <div className="space-y-3">
+            <input autoFocus value={buscaPac} onChange={(ev) => setBuscaPac(ev.target.value)} placeholder="Nombre o cédula" className={inp} />
+            <ul className="max-h-80 divide-y divide-border/60 overflow-y-auto rounded-xl border border-border/70 dark:border-white/10">
+              {pacFiltrados.length === 0 ? <li className="px-4 py-6 text-center text-sm text-muted-foreground">No se encontró el paciente. Regístrelo primero en Pacientes.</li> : pacFiltrados.map((p) => (
+                <li key={p.id}><button type="button" onClick={() => { setCargarPara(p); setElegir(false); setBuscaPac(""); }} className="flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left text-sm hover:bg-secondary"><b>{nombrePropio(p.nombre)}</b><span className="text-xs text-muted-foreground">{p.dni ? `C.C. ${p.dni}` : ""}</span></button></li>
+              ))}
+            </ul>
+          </div>
+        </Modal>
+      )}
+      {cargarPara && (
+        <CargarMapa
+          p={cargarPara}
+          user={user}
+          onCerrar={() => setCargarPara(null)}
+          onGuardar={(e) => {
+            setTodos((l) => [e, ...l]);
+            log("MAPA cargado en la historia clínica", `${cargarPara.nombre} · ${fechaLarga(e.fecha)}`);
+            setCargarPara(null);
+            toast.success("MAPA guardado en la historia clínica del paciente.");
+          }}
+        />
+      )}
+    </div>
   );
 }
 

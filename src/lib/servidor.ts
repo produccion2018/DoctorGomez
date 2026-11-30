@@ -89,6 +89,20 @@ export const guardarDatoServidor = createServerFn({ method: "POST" })
     }
     const sql = await db();
     let json = data.valor;
+    if (data.clave === "gb_automatizaciones" && u.rol !== "medico" && u.area !== AREA_DIRECCION && !permiteModulo(await permisosGuardados(), u.area ?? "", "Automatizaciones", "editar", u.id))
+      return { ok: false, error: "Su área no tiene permiso para modificar las automatizaciones." };
+    if (data.clave === "gb_firmas") {
+      // Firmas: cada persona solo carga o cambia SU firma (y su registro médico); nunca la de otro
+      const nuevo = JSON.parse(data.valor || "{}") as Record<string, unknown>;
+      const filas = (await sql`SELECT valor FROM datos WHERE clave = 'gb_firmas'`) as { valor: Record<string, unknown> | null }[];
+      const actual: Record<string, unknown> = { ...(filas[0]?.valor ?? {}) };
+      const propias = [u.id, `rm:${u.id}`];
+      for (const k of propias) {
+        if (k in nuevo) actual[k] = nuevo[k];
+        else delete actual[k];
+      }
+      json = JSON.stringify(actual);
+    }
     if (data.clave === "gb_agenda") {
       // Cada médico solo puede guardar SU agenda: se toma su parte y se conserva la del otro
       // Cada médico solo cambia SU agenda; las de los demás profesionales las cambian
@@ -1003,6 +1017,14 @@ export const reservarTurnoPublico = createServerFn({ method: "POST" })
     };
     if (!/^\d{4}-\d{2}-\d{2}$/.test(t.fecha) || !/^\d{2}:\d{2}$/.test(t.hora) || t.paciente.length < 3 || !t.telefono) return { ok: false, error: "Faltan datos de la cita." };
     if (t.dni.length < 5) return { ok: false, error: "El número de documento es obligatorio." };
+    // Freno anti-spam: máximo 6 solicitudes por hora desde la misma conexión
+    try {
+      const { getRequestIP } = await import("@tanstack/react-start/server");
+      const ip = getRequestIP({ xForwardedFor: true }) ?? "";
+      if (ip && (await (await acceso()).excedeLimite(`web:${ip}`, 6, 60))) return { ok: false, error: "Se hicieron demasiadas solicitudes desde esta conexión. Intente de nuevo más tarde o escríbanos por WhatsApp." };
+    } catch {
+      /* sin IP disponible: se sigue */
+    }
     const servicio = data.servicio ? limpio(data.servicio, 80) : undefined;
     const malo = await validarHorario(t.doctor, t.fecha, t.hora, servicio);
     if (malo) return { ok: false, error: malo };
