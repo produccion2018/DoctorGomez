@@ -232,6 +232,42 @@ export const verificar2faServidor = createServerFn({ method: "POST" })
     return { ok: true, usuario };
   });
 
+/** Perdió el celular y los códigos de respaldo: con la contraseña (ticket) + la clave de recuperación de la clínica
+ *  (CLAVE_RECUPERACION en Vercel, la guardan los dueños) se borra la verificación vieja y se configura de nuevo con un QR nuevo. */
+export const recuperar2faServidor = createServerFn({ method: "POST" })
+  .validator((d: { ticket: string; clave: string }) => d)
+  .handler(async ({ data }): Promise<Resultado<{ usuario: UsuarioServidor; falta2fa: boolean }>> => {
+    const maestra = (process.env["CLAVE_RECUPERACION"] ?? "").trim().toUpperCase();
+    if (!maestra) return { ok: false, error: "La clave de recuperación no está configurada. Pida al otro médico que le restablezca la verificación desde Permisos." };
+    const { db } = await modulo();
+    const a = await acceso();
+    const sql = await db();
+    const filas = (await sql`SELECT u.id, u.nombre, u.rol, u.area FROM desafios d JOIN usuarios u ON u.id = d.usuario_id
+      WHERE d.token = ${a.sha(data.ticket)} AND d.expira > now() AND u.activo = true`) as { id: string; nombre: string; rol: string; area: string | null }[];
+    const f = filas[0];
+    if (!f) return { ok: false, error: "El ingreso venció. Vuelva a poner su contraseña." };
+    const llave = `rec2fa:${f.id}`;
+    const freno = await a.bloqueado(llave);
+    if (freno) return { ok: false, error: freno };
+    const dada = data.clave.trim().toUpperCase().replace(/\s+/g, "");
+    const { timingSafeEqual } = await import("node:crypto");
+    const x = Buffer.from(a.sha(dada)), y = Buffer.from(a.sha(maestra.replace(/\s+/g, "")));
+    if (x.length !== y.length || !timingSafeEqual(x, y)) {
+      await a.registrarFallo(llave);
+      await a.auditar(f.nombre, "Clave de recuperación incorrecta", "");
+      return { ok: false, error: (await a.bloqueado(llave)) ?? "La clave de recuperación no es correcta." };
+    }
+    await a.limpiarFallos(llave);
+    await sql`UPDATE usuarios SET totp = NULL, totp_ok = false, respaldo = NULL WHERE id = ${f.id}`;
+    await sql`DELETE FROM desafios WHERE usuario_id = ${f.id}`;
+    await sql`DELETE FROM sesiones WHERE usuario_id = ${f.id}`;
+    const usuario = a.aUsuario(f);
+    const falta = a.exige2fa(usuario);
+    await a.abrirSesion(f.id, falta);
+    await a.auditar(f.nombre, "Restableció su verificación en dos pasos con la clave de recuperación", "Configura un QR nuevo");
+    return { ok: true, usuario, falta2fa: falta };
+  });
+
 /** Estado de seguridad del usuario conectado (2FA y correo). */
 export const seguridadServidor = createServerFn({ method: "GET" }).handler(async (): Promise<Resultado<{ activo: boolean; obligatorio: boolean; email: string; respaldos: number; correoListo: boolean }>> => {
   const a = await acceso();

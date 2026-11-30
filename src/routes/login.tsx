@@ -21,7 +21,7 @@ import {
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import heroDoctors from "@/assets/hero-doctors.jpg";
-import { pedirRecupero, usarRecupero, verificar2fa } from "@/lib/auth-local";
+import { pedirRecupero, recuperar2fa, usarRecupero, verificar2fa } from "@/lib/auth-local";
 import { ADMINS, aceptarInvitacion, areaDe, crearClave, iniciarBackend, ingresar, leerInvitacion, listarEnfermeras, sesionActual, tieneClave, validarSesion, type Enfermera, type Personal, type Rol } from "@/lib/auth-local";
 
 import logoClinica from "@/assets/logo.png";
@@ -540,7 +540,22 @@ function LoginNormal() {
 function PasoCodigo({ ticket, onOk, onVolver }: { ticket: string; onOk: () => void; onVolver: () => void }) {
   const [codigo, setCodigo] = useState("");
   const [respaldo, setRespaldo] = useState(false);
+  const [maestra, setMaestra] = useState(false);
+  const [clave, setClave] = useState("");
   const [cargando, setCargando] = useState(false);
+  const recuperar = async (e: FormEvent) => {
+    e.preventDefault();
+    setCargando(true);
+    const r = await recuperar2fa(ticket, clave);
+    setCargando(false);
+    if (!r.ok) {
+      toast.error(r.error);
+      if (r.error.includes("venció")) onVolver();
+      return;
+    }
+    toast.success("Listo. Ahora escanee el código QR nuevo con su celular.");
+    onOk();
+  };
   const enviar = async (e: FormEvent) => {
     e.preventDefault();
     setCargando(true);
@@ -554,6 +569,30 @@ function PasoCodigo({ ticket, onOk, onVolver }: { ticket: string; onOk: () => vo
     toast.success("Bienvenido al panel.");
     onOk();
   };
+  if (maestra)
+    return (
+      <form onSubmit={recuperar} className="lg-up mt-8 space-y-5">
+        <div className="flex items-center gap-4 rounded-2xl bg-secondary/70 p-4">
+          <span className="flex size-12 shrink-0 items-center justify-center rounded-2xl gradient-deep text-white"><Smartphone className="size-5" /></span>
+          <p className="text-sm">¿Perdió el celular y los códigos de respaldo? Escriba la <b>clave de recuperación de la clínica</b>. Se borra la verificación anterior y le aparece un código QR nuevo para escanear.</p>
+        </div>
+        <input
+          autoFocus
+          value={clave}
+          onChange={(e) => setClave(e.target.value.toUpperCase())}
+          placeholder="Clave de recuperación"
+          autoComplete="off"
+          className="h-14 w-full rounded-2xl border border-input bg-background text-center font-mono text-lg tracking-[0.15em] outline-none transition focus:border-primary focus:ring-4 focus:ring-primary/15"
+        />
+        <Button type="submit" size="lg" disabled={cargando || clave.trim().length < 8} className="lg-btn h-12 w-full rounded-xl">
+          {cargando ? "Verificando..." : "Restablecer y configurar de nuevo"}
+        </Button>
+        <div className="flex items-center justify-between text-sm">
+          <button type="button" onClick={() => { setMaestra(false); setClave(""); }} className="text-muted-foreground hover:text-foreground">← Volver</button>
+          <span className="text-xs text-muted-foreground">Los dueños también pueden restablecerla entre ellos desde Permisos.</span>
+        </div>
+      </form>
+    );
   return (
     <form onSubmit={enviar} className="lg-up mt-8 space-y-5">
       <div className="flex items-center gap-4 rounded-2xl bg-secondary/70 p-4">
@@ -579,6 +618,11 @@ function PasoCodigo({ ticket, onOk, onVolver }: { ticket: string; onOk: () => vo
           {respaldo ? "Usar la app" : "Perdí el celular"}
         </button>
       </div>
+      {respaldo && (
+        <button type="button" onClick={() => setMaestra(true)} className="w-full text-center text-sm font-medium text-primary hover:underline">
+          Tampoco tengo los códigos de respaldo
+        </button>
+      )}
     </form>
   );
 }

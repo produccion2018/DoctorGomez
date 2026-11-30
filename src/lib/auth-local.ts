@@ -9,6 +9,7 @@ import {
   guardarPersonalServidor,
   ingresarServidor,
   verificar2faServidor,
+  recuperar2faServidor,
   seguridadServidor,
   iniciar2faServidor,
   confirmar2faServidor,
@@ -1351,6 +1352,16 @@ export async function verificar2fa(ticket: string, codigo: string): Promise<Resu
   if (!r.ok) return r;
   localStorage.setItem(SESSION_KEY, JSON.stringify(r.usuario));
   localStorage.removeItem(FALTA2FA_KEY);
+  return { ok: true };
+}
+/** Perdió el celular y los códigos: borra la verificación vieja con la clave de recuperación y entra a configurar el QR nuevo. */
+export async function recuperar2fa(ticket: string, clave: string): Promise<Result> {
+  if (!(await iniciarBackend())) return sinServidor;
+  const r = await recuperar2faServidor({ data: { ticket, clave } }).catch(err);
+  if (!r.ok) return r;
+  localStorage.setItem(SESSION_KEY, JSON.stringify(r.usuario));
+  if (r.falta2fa) localStorage.setItem(FALTA2FA_KEY, "1");
+  else localStorage.removeItem(FALTA2FA_KEY);
   return { ok: true };
 }
 export async function estadoSeguridad() {
