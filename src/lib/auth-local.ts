@@ -489,7 +489,7 @@ export async function ocupadosServidor(desde: string) {
 }
 
 /** Manda por correo (Resend) la invitación al portal. Reintenta unos segundos por si el paciente recién creado todavía se está guardando. */
-export async function invitarPortalPorCorreo(id: string): Promise<{ ok: true; para: string } | { ok: false; error: string }> {
+export async function invitarPortalPorCorreo(id: string): Promise<{ ok: true; para: string; prueba?: string } | { ok: false; error: string }> {
   if (!(await iniciarBackend())) return { ok: false, error: "El envío de correos funciona con el servidor (en la página publicada)." };
   for (let i = 0; i < 4; i++) {
     const r = await invitarPortalCorreo({ data: { id } }).catch((e: Error) => ({ ok: false as const, error: e.message }));

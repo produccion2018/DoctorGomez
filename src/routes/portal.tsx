@@ -327,8 +327,7 @@ function Login({ onOk }: { onOk: (id: string) => void }) {
         <div className="mx-auto flex w-full max-w-sm flex-1 flex-col justify-center py-10 animate-in fade-in slide-in-from-bottom-4 duration-700">
           <span className="flex size-14 items-center justify-center rounded-2xl gradient-deep text-white shadow-lg"><KeyRound className="size-6" /></span>
           <h2 className="mt-6 text-3xl">Ingrese a su portal</h2>
-          <InstalarApp nombre="la app del paciente" className="mt-3" />
-          <p className="mt-1 text-sm text-muted-foreground">Use su cédula y el código que le envió la clínica por WhatsApp.</p>
+          <p className="mt-2 text-sm text-muted-foreground">Use su cédula y el código que le envió la clínica por WhatsApp.</p>
           <form onSubmit={ingresar} className="mt-8 space-y-4">
             <label className="block space-y-1.5"><span className="text-xs font-medium text-muted-foreground">Cédula o correo</span>
               <input autoFocus required value={usuario} onChange={(e) => setUsuario(e.target.value)} placeholder="Ej: 30123456" className={inp} /></label>
@@ -347,6 +346,7 @@ function Login({ onOk }: { onOk: (id: string) => void }) {
             ¿Todavía no tiene código? La clínica se lo envía cuando habilita su acceso.{" "}
             <a href={waLink("Hola, quiero acceso al Portal del paciente.")} target="_blank" rel="noreferrer" className="font-semibold text-emerald-600 hover:underline dark:text-emerald-400">Pídalo por WhatsApp</a>.
           </div>
+          <div className="mt-5 flex justify-center"><InstalarApp nombre="la app del paciente" /></div>
         </div>
       </div>
     </div>

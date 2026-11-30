@@ -362,6 +362,14 @@ export const pedirRecuperoServidor = createServerFn({ method: "POST" })
         body: JSON.stringify({ from: process.env["RESEND_FROM"] ?? "HEGO <onboarding@resend.dev>", to: [email], subject: "Restablecer su contraseña · HEGO", html }),
       }).catch(() => null);
       await a.auditar(f[0].nombre, "Pidió restablecer contraseña", r?.ok ? "Correo enviado" : `No se pudo enviar (${r?.status ?? "sin respuesta"})`);
+      // Resend en modo prueba (sin dominio propio): el link no puede llegar a este correo. Se avisa en pantalla
+      // en vez de dejar a la persona esperando un correo que no va a llegar.
+      if (!r?.ok) {
+        const texto = r ? await r.text().catch(() => "") : "";
+        if (/testing emails|verify a domain|own email/i.test(texto))
+          return { ok: false, error: "Por ahora el correo está en modo de prueba y no puede enviarle el link. Pídale a un médico o a Dirección que le restablezca la contraseña desde Permisos." };
+        return { ok: false, error: "No se pudo enviar el correo en este momento. Intente de nuevo en unos minutos." };
+      }
     }
     return { ok: true };
   });
@@ -857,7 +865,7 @@ export const aplicarCambios = createServerFn({ method: "POST" })
         return { ok: false, error: `Su área (${q.area || "sin área"}) no tiene permiso para modificar esto. Pídaselo a un médico administrador.` };
       }
       // Médicos invitados: solo cambian o borran lo que cargaron ellos (nunca lo de otra especialidad)
-      const AUTOR: Record<string, string> = { gb_evoluciones: "doctor", gb_recetas: "doctor", gb_laboratorio: "doctor", gb_estudios: "cargadoPor" };
+      const AUTOR: Record<string, string> = { gb_evoluciones: "doctor", gb_recetas: "doctor", gb_laboratorio: "doctor", gb_estudios: "cargadoPor", gb_estudios_dx: "cargadoPor" };
       const campoAutor = AUTOR[data.coleccion];
       if (campoAutor && AREAS_MEDICAS.includes(q.area)) {
         for (const id of [...filas.map((f) => f.id), ...data.borrar]) {
@@ -1152,7 +1160,7 @@ export const enviarReciboCorreo = createServerFn({ method: "POST" })
 /** Envía por correo (Resend) la invitación al Portal del paciente. Solo personal del panel. */
 export const invitarPortalCorreo = createServerFn({ method: "POST" })
   .validator((d: { id: string }) => d)
-  .handler(async ({ data }): Promise<Resultado<{ para: string }>> => {
+  .handler(async ({ data }): Promise<Resultado<{ para: string; prueba?: string }>> => {
     const u = await (await acceso()).usuarioActual();
     if (!u) return { ok: false, error: "Su sesión venció. Vuelva a ingresar." };
     const p = await (await colecciones()).uno("gb_pacientes", String(data.id ?? ""));
@@ -1160,8 +1168,8 @@ export const invitarPortalCorreo = createServerFn({ method: "POST" })
     if (!p["email"]) return { ok: false, error: "Este paciente no tiene correo cargado." };
     const r = await (await avisos()).invitarPortalPorCorreo(p);
     if (!r.ok) return r;
-    await (await acceso()).auditar(u.nombre, "Invitación al portal enviada por correo", `${p["nombre"]} · ${p["email"]}`);
-    return { ok: true, para: String(p["email"]) };
+    await (await acceso()).auditar(u.nombre, "Invitación al portal enviada por correo", `${p["nombre"]} · ${p["email"]}${r.redirigidoA ? ` (prueba: llegó a ${r.redirigidoA})` : ""}`);
+    return { ok: true, para: String(p["email"]), ...(r.redirigidoA ? { prueba: r.redirigidoA } : {}) };
   });
 
 /* ===================================================================== */

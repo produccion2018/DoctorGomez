@@ -5436,7 +5436,8 @@ function PacientesTab({ user, log, turnos }: { user: SessionUser; log: LogFn; tu
     const r = await invitarPortalPorCorreo(p.id);
     setEnviando(null);
     if (r.ok) {
-      toast.success(`Invitación enviada a ${r.para}`);
+      if (r.prueba) toast.success(`Modo de prueba: la invitación para ${r.para} llegó a ${r.prueba}.`, { duration: 7000 });
+      else toast.success(`Invitación enviada a ${r.para}`);
       log("Invitación enviada", `${p.nombre} · correo`);
     } else if (!silencioso || !/modo de prueba/.test(r.error)) toast.error(r.error, { duration: 8000 });
     else toast.message("El correo de invitación no salió", { description: r.error, duration: 8000 });
@@ -14816,12 +14817,12 @@ function AsistenteVoz({ user, log }: { user: SessionUser; log: LogFn }) {
   return (
     <>
       {!abierto && (
-        <button onClick={() => setAbierto(true)} aria-label="Asistente de IA" className="group fixed bottom-24 right-4 z-40 flex items-center gap-2 rounded-full bg-gradient-to-br from-indigo-500 via-violet-600 to-fuchsia-600 p-1.5 pr-4 text-white shadow-[0_18px_40px_-12px_rgba(124,58,237,.8)] transition hover:-translate-y-0.5 lg:bottom-6 lg:right-6">
+        <button onClick={() => setAbierto(true)} aria-label="Asistente de IA" className="group fixed bottom-24 right-4 z-40 flex items-center gap-2 rounded-full bg-gradient-to-br from-indigo-500 via-violet-600 to-fuchsia-600 p-1.5 text-white sm:pr-4 shadow-[0_18px_40px_-12px_rgba(124,58,237,.8)] transition hover:-translate-y-0.5 lg:bottom-6 lg:right-6">
           <span className="relative flex size-11 items-center justify-center rounded-full bg-white/15 ring-1 ring-white/30">
             <span className="absolute inset-0 animate-ping rounded-full bg-white/20" />
             <Mic className="relative size-5" />
           </span>
-          <span className="text-left leading-tight"><span className="block text-sm font-semibold">Asistente IA</span><span className="block text-[11px] text-white/75">Háblele o escríbale</span></span>
+          <span className="hidden text-left leading-tight sm:block"><span className="block text-sm font-semibold">Asistente IA</span><span className="block text-[11px] text-white/75">Háblele o escríbale</span></span>
         </button>
       )}
 
