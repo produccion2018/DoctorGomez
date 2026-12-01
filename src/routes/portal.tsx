@@ -94,6 +94,8 @@ import {
   type PacientePortal,
   type TurnoClinica,
   KEY_SITIO,
+  fijarCierres,
+  type DatosSitio,
   sitioDe,
   leerDato, ocupadosServidor, salirPortal,
   KEY_DOCUMENTOS, CATEGORIAS_DOC, subirDocumento, abrirDocumento, borrarDocumento, type DocumentoPaciente } from "@/lib/auth-local";
@@ -906,6 +908,8 @@ function Inicio({ ctx }: { ctx: Ctx }) {
 
 function Turnos({ ctx }: { ctx: Ctx }) {
   const [agendas] = useDato<Agendas>(KEY_AGENDA, {});
+  const [sitioCierres] = useDato<Partial<DatosSitio>>(KEY_SITIO, {});
+  fijarCierres((sitioCierres.cierres ?? []).map((c) => c.fecha));
   const [propios] = useDato<TurnoClinica[]>(KEY_TURNOS, []);
   const [ajenos, setAjenos] = useState<TurnoClinica[]>([]);
   useEffect(() => {
@@ -940,7 +944,7 @@ function Turnos({ ctx }: { ctx: Ctx }) {
     const ahora = new Date();
     const hhmm = `${String(ahora.getHours()).padStart(2, "0")}:${String(ahora.getMinutes()).padStart(2, "0")}`;
     return horariosDelDia(agenda, fecha, servicio).map((h) => ({ h, libre: !todos.some((t) => t.doctor === nom && t.fecha === fecha && t.hora === h && t.estado !== "Cancelado") && !(fecha === isoDe(ahora) && h <= hhmm) }));
-  }, [agenda, doctor, fecha, todos, servicio]);
+  }, [agenda, doctor, fecha, todos, servicio, sitioCierres]);
 
   const reset = () => { setPidiendo(false); setEsp(""); setDoc(""); setFecha(""); setHora(""); setNota(""); };
 

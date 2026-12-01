@@ -751,9 +751,14 @@ export function bloqueoEn(a: AgendaDoctor, fecha: string): Bloqueo | undefined {
   return a.bloqueos.find((b) => fecha >= b.desde && fecha <= b.hasta);
 }
 
+/** Días en que la clínica no atiende (Sitio web → días sin atención). La web y el portal no ofrecen citas esos días. */
+let cierresClinica = new Set<string>();
+export function fijarCierres(fechas: string[]) {
+  cierresClinica = new Set(fechas);
+}
 export function atiendeEl(a: AgendaDoctor, fecha: string, servicio?: string | null): boolean {
   const d = new Date(fecha + "T12:00:00").getDay();
-  return a.activo && !bloqueoEn(a, fecha) && bloquesDe(a).some((b) => b.dia === d && bloqueSirve(b, servicio) && horasDeBloque(b).length > 0);
+  return a.activo && !cierresClinica.has(fecha) && !bloqueoEn(a, fecha) && bloquesDe(a).some((b) => b.dia === d && bloqueSirve(b, servicio) && horasDeBloque(b).length > 0);
 }
 
 /** Próximos días en que el doctor atiende (ese servicio, si se indica). */
@@ -1443,6 +1448,9 @@ export function nombrePropio(s: string): string {
 }
 /** Solo números y letras del documento (sin puntos ni espacios). */
 export const limpiarDoc = (s: string) => String(s ?? "").replace(/[^\dA-Za-z]/g, "").toUpperCase().slice(0, 15);
+/** Cédula, tarjeta de identidad y registro civil son solo números; extranjería, pasaporte y PPT pueden llevar letras. */
+export const DOC_NUMERICO = ["CC", "TI", "RC"];
+export const limpiarDocTipo = (s: string, tipo: string) => (DOC_NUMERICO.includes(tipo) ? limpiarDoc(s).replace(/\D/g, "") : limpiarDoc(s));
 
 
 /* ---------- Documentos que sube el paciente (o la clínica): laboratorios, imágenes, informes ---------- */

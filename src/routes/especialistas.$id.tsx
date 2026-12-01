@@ -1,7 +1,7 @@
 import { createFileRoute, Link, notFound } from "@tanstack/react-router";
-import { ArrowUpRight, CalendarDays, CalendarPlus, Check, CheckCircle2, GraduationCap, HeartPulse, MessageCircle, Stethoscope } from "lucide-react";
+import { ArrowUpRight, CalendarDays, CalendarPlus, Check, CheckCircle2, GraduationCap, MessageCircle, Stethoscope } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Curriculum, FondoInfo, InsigniaCardiologia, PageHero, PublicLayout, acentoDoctor, useReveal, waLink } from "@/components/site/PublicLayout";
+import { Curriculum, FondoInfo, PageHero, PublicLayout, acentoDoctor, useReveal, waLink } from "@/components/site/PublicLayout";
 import { DOCTORS, ESPECIALIDADES, fotoDoctor, iconoEspecialidad } from "@/data/clinic";
 import { KEY_AGENDA, agendaDe, horariosDelDia, isoDe, proximosDias, resumenAgenda, useDato, type Agendas } from "@/lib/auth-local";
 
@@ -59,26 +59,6 @@ function PerfilDoctor() {
 
         <div className="relative space-y-8 rounded-[2.25rem] p-0 lg:-m-6 lg:p-6">
           <FondoInfo foto={doctor.foto} />
-          {doctor.especialidades.includes("Cardiología") && (
-            <div data-reveal className="relative overflow-hidden rounded-3xl bg-[oklch(0.17_0.05_262)] p-7 text-white shadow-[0_40px_80px_-45px_rgba(10,25,70,.9)] sm:p-8">
-              <span className="pointer-events-none absolute -right-16 -top-16 size-64 rounded-full bg-rose-500/25 blur-3xl" />
-              <span className="pointer-events-none absolute -bottom-20 -left-10 size-64 rounded-full bg-sky-500/20 blur-3xl" />
-              <div className="relative grid items-center gap-7 sm:grid-cols-[auto_1fr]">
-                <InsigniaCardiologia className="animate-hero-float mx-auto w-52 sm:w-56 lg:w-60" />
-                <div className="text-center sm:text-left">
-                  <p className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.2em] text-rose-300"><HeartPulse className="animate-heartbeat size-4" /> Cardiología</p>
-                  <h2 className="mt-2 font-display text-3xl leading-tight text-white">Ciencia para un corazón <span className="italic text-sky-300">más saludable</span></h2>
-                  <p className="mt-3 text-sm leading-relaxed text-white/75">Médico internista, cardiólogo y ecocardiografista. Prevención, diagnóstico y tratamiento de las enfermedades del corazón.</p>
-                  <div className="mt-5 flex flex-wrap justify-center gap-2 sm:justify-start">
-                    {["Prevención", "Diagnóstico", "Tratamiento", "Vida"].map((x) => (
-                      <span key={x} className="rounded-full bg-white/10 px-3 py-1 text-xs font-semibold ring-1 ring-white/15">{x}</span>
-                    ))}
-                  </div>
-                  <Button asChild className="btn-glow mt-6 rounded-full"><Link to="/turnos" search={{ doctor: doctor.id }}><CalendarPlus className="size-4" /> Solicitar cita de cardiología</Link></Button>
-                </div>
-              </div>
-            </div>
-          )}
           <div className="relative overflow-hidden rounded-3xl border border-border/70 bg-card/85 shadow-card backdrop-blur-sm">
             <div className="flex flex-wrap items-center justify-between gap-3 gradient-deep px-7 py-5 text-white">
               <h2 className="flex items-center gap-2 font-sans text-lg font-semibold text-white"><CalendarDays className="size-5" /> Días y horarios de atención</h2>

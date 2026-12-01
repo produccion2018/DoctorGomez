@@ -970,11 +970,21 @@ export const aplicarCambios = createServerFn({ method: "POST" })
           if (f["estado"] === "Cancelado") await c.guardar("gb_turnos", { ...previo, estado: "Cancelado" } as typeof f);
           continue;
         }
-        const t: Record<string, unknown> & { id: string } = { ...f, pacienteId: q.id, paciente: q.nombre, estado: "Pendiente", origen: "portal" };
+        // Solo los datos de una solicitud: el paciente no puede marcarla como pagada, confirmada, etc.
+        const ficha = await c.uno("gb_pacientes", q.id);
+        const txt = (v: unknown, n: number) => String(v ?? "").trim().slice(0, n);
+        const t: Record<string, unknown> & { id: string } = {
+          id: txt(f.id, 40), fecha: txt(f["fecha"], 10), hora: txt(f["hora"], 5), doctor: txt(f["doctor"], 120), motivo: txt(f["motivo"], 300),
+          telefono: txt(ficha?.["telefono"] ?? f["telefono"], 40), email: txt(ficha?.["email"] ?? f["email"], 120).toLowerCase(),
+          ...(ficha?.["dni"] ? { dni: String(ficha["dni"]) } : {}),
+          pacienteId: q.id, paciente: q.nombre, estado: "Pendiente", origen: "portal",
+        };
+        if (!t.id || !/^\d{4}-\d{2}-\d{2}$/.test(String(t["fecha"])) || !/^\d{2}:\d{2}$/.test(String(t["hora"]))) return { ok: false, error: "Faltan datos de la cita." };
         const servicioPortal = String(t["motivo"] ?? "").split(" · ")[0]?.trim() || undefined;
         const malo = await validarHorario(String(t["doctor"]), String(t["fecha"]), String(t["hora"]), servicioPortal);
         if (malo) return { ok: false, error: malo };
         if (await c.horarioOcupado(String(t["doctor"]), String(t["fecha"]), String(t["hora"]))) return { ok: false, error: "Ese horario se acaba de ocupar. Elija otro." };
+        if (await yaTieneCitaEseDia(String(t["doctor"]), String(t["fecha"]), { pacienteId: q.id, dni: String(t["dni"] ?? "") })) return { ok: false, error: "Ya tiene una cita ese día con ese profesional. Si necesita cambiarla, cancele la anterior primero." };
         const choque = await guardarCita(c, t);
         if (choque) return { ok: false, error: choque };
         await sinRomper((await avisos()).avisarCitaNueva(t, "el Portal del paciente"));
@@ -1008,12 +1018,27 @@ async function validarHorario(doctor: string, fecha: string, hora: string, servi
   const L = await import("./auth-local");
   const prof = L.profesionalesAgenda(agendas).find((p) => p.nombre === doctor);
   if (!prof) return "Ese profesional no tiene agenda publicada.";
+  const sitio = (await sql`SELECT valor FROM datos WHERE clave = 'gb_sitio'`) as { valor: { cierres?: { fecha: string; motivo?: string }[] } | null }[];
+  const cierre = (sitio[0]?.valor?.cierres ?? []).find((x) => x.fecha === fecha);
+  if (cierre) return `Ese día la clínica no atiende${cierre.motivo ? ` (${cierre.motivo})` : ""}. Elija otra fecha.`;
   const a = L.agendaDe(agendas, prof.id);
   if (!L.atiendeEl(a, fecha, servicio)) return "Ese día el profesional no atiende esa especialidad. Elija otra fecha.";
   if (!L.horariosDelDia(a, fecha, servicio).includes(hora)) return "Ese horario no está en la agenda del profesional.";
   const ya = ahoraColombia();
   if (fecha < ya.fecha || (fecha === ya.fecha && hora <= ya.hora)) return "Ese horario ya pasó. Elija otro.";
   return null;
+}
+
+/** ¿La persona ya tiene una cita (no cancelada) ese mismo día con ese profesional? Evita reservas repetidas. */
+async function yaTieneCitaEseDia(doctor: string, fecha: string, quien: { dni?: string; pacienteId?: string }) {
+  const dni = (quien.dni ?? "").replace(/\D/g, "");
+  const pid = quien.pacienteId ?? "";
+  if (!dni && !pid) return false;
+  const sql = await (await modulo()).db();
+  const filas = (await sql`SELECT 1 FROM registros WHERE coleccion = 'gb_turnos'
+    AND valor->>'doctor' = ${doctor} AND valor->>'fecha' = ${fecha} AND coalesce(valor->>'estado','') <> 'Cancelado'
+    AND ((${dni} <> '' AND regexp_replace(coalesce(valor->>'dni',''), '\\D', '', 'g') = ${dni}) OR (${pid} <> '' AND valor->>'pacienteId' = ${pid})) LIMIT 1`) as unknown[];
+  return filas.length > 0;
 }
 
 /** Guarda una cita y traduce el choque con el índice único en un mensaje claro. */
@@ -1061,6 +1086,7 @@ export const reservarTurnoPublico = createServerFn({ method: "POST" })
     };
     if (!/^\d{4}-\d{2}-\d{2}$/.test(t.fecha) || !/^\d{2}:\d{2}$/.test(t.hora) || t.paciente.length < 3 || !t.telefono) return { ok: false, error: "Faltan datos de la cita." };
     if (t.dni.length < 5) return { ok: false, error: "El número de documento es obligatorio." };
+    if (["CC", "TI", "RC"].includes(t.tipoDoc) && !/^\d+$/.test(t.dni)) return { ok: false, error: "La cédula, tarjeta de identidad o registro civil lleva solo números." };
     // Freno anti-spam: máximo 6 solicitudes por hora desde la misma conexión
     try {
       const { getRequestIP } = await import("@tanstack/react-start/server");
@@ -1073,6 +1099,7 @@ export const reservarTurnoPublico = createServerFn({ method: "POST" })
     const malo = await validarHorario(t.doctor, t.fecha, t.hora, servicio);
     if (malo) return { ok: false, error: malo };
     if (await c.horarioOcupado(t.doctor, t.fecha, t.hora)) return { ok: false, error: "Ese horario se acaba de ocupar. Elija otro, por favor." };
+    if (await yaTieneCitaEseDia(t.doctor, t.fecha, { dni: t.dni })) return { ok: false, error: "Ya tiene una cita pedida ese día con ese profesional. Si necesita cambiarla, escríbanos por WhatsApp." };
     const choque = await guardarCita(c, servicio ? { ...t, servicio } : t);
     if (choque) return { ok: false, error: choque };
     await (await acceso()).auditar("Web", "Cita solicitada desde la web", `${t.paciente} · ${t.fecha} ${t.hora} · ${t.doctor}`);

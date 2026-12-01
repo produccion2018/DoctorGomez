@@ -27,7 +27,7 @@ import {
   Waves,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { PublicLayout, FondoDoctor, Electro, VisualEspecialidad, InsigniaCardiologia } from "@/components/site/PublicLayout";
+import { PublicLayout, FondoDoctor, Electro, VisualEspecialidad } from "@/components/site/PublicLayout";
 import { DOCTORS, ESPECIALIDADES, SERVICIOS, imagenEspecialidad } from "@/data/clinic";
 import heroDoctors from "@/assets/hero-doctors.jpg";
 import imgInterna from "@/assets/esp-medicina-interna.jpg";
@@ -590,7 +590,6 @@ function Home() {
               <img src={a.img} alt={a.titulo} loading="lazy" className="absolute inset-0 size-full object-cover transition-transform duration-[1500ms] ease-out group-hover:scale-110" />
               <div className="absolute inset-0 bg-gradient-to-t from-[oklch(0.15_0.05_260)] via-[oklch(0.15_0.05_260/0.75)] to-transparent" />
               <div className={`absolute -bottom-20 -left-10 size-72 rounded-full ${a.glow} blur-3xl transition-opacity duration-700 group-hover:opacity-100 opacity-60`} />
-              {a.slug === "cardiologia" && <div className="absolute inset-x-0 top-6 z-10 flex justify-center sm:top-8"><InsigniaCardiologia className="animate-hero-float w-28 sm:w-40 lg:w-44" /></div>}
               <div className="relative flex h-full min-h-[520px] flex-col justify-end p-8 text-white sm:p-10">
                 <span className={`mb-5 flex size-14 items-center justify-center rounded-2xl bg-gradient-to-br ${a.color} shadow-xl ring-1 ring-white/20 transition-transform duration-500 group-hover:-rotate-6 group-hover:scale-110`}><a.icon className="size-6" /></span>
                 <h3 className="font-display text-4xl font-semibold">{a.titulo}</h3>

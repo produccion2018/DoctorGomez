@@ -17,7 +17,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { CalendarioMes, SelectorHorarios, PageHero, PublicLayout, waLink } from "@/components/site/PublicLayout";
 import { DOCTORS, ESPECIALIDADES, fotoDoctor, iconoEspecialidad } from "@/data/clinic";
-import { ADMINS, KEY_AGENDA, TIPOS_DOC, nombrePropio, limpiarDoc, hora12, agendaDe, atiendeEl, auditar, horariosDelDia, proximosDias, resumenAgenda, proximoDiaTexto, profesionalesAgenda, useDato, type Agendas, ocupadosServidor, reservarTurnoWeb } from "@/lib/auth-local";
+import { ADMINS, KEY_AGENDA, KEY_SITIO, fijarCierres, type DatosSitio, TIPOS_DOC, nombrePropio, limpiarDoc, limpiarDocTipo, hora12, agendaDe, atiendeEl, auditar, horariosDelDia, proximosDias, resumenAgenda, proximoDiaTexto, profesionalesAgenda, useDato, type Agendas, ocupadosServidor, reservarTurnoWeb } from "@/lib/auth-local";
 
 type Busqueda = { doctor?: string | undefined; especialidad?: string | undefined };
 
@@ -81,6 +81,8 @@ function Turnos() {
   const [ocupados, setOcupados] = useState<TurnoGuardado[]>([]);
   const [listo, setListo] = useState<TurnoGuardado | null>(null);
   const [agendas] = useDato<Agendas>(KEY_AGENDA, {});
+  const [sitioCierres] = useDato<Partial<DatosSitio>>(KEY_SITIO, {});
+  fijarCierres((sitioCierres.cierres ?? []).map((c) => c.fecha));
 
   // Preselección desde los links (?especialidad= o ?doctor=)
   useEffect(() => {
@@ -147,7 +149,7 @@ function Turnos() {
 
   const agenda = doctor ? agendaDe(agendas, doctor.agendaId) : null;
   const servicio = especialidad?.nombre ?? null;
-  const fechas = useMemo(() => (agenda ? proximosDias(agenda, 60, servicio).map((f) => new Date(f + "T12:00:00")) : ([] as Date[])), [agenda, servicio]);
+  const fechas = useMemo(() => (agenda ? proximosDias(agenda, 60, servicio).map((f) => new Date(f + "T12:00:00")) : ([] as Date[])), [agenda, servicio, sitioCierres]);
   /** ¿Algún profesional atiende esa especialidad en línea? */
   const disponible = (nombre: string, ids: string[]) =>
     todos.some((d) => (d.esp === null ? ids.includes(d.id) : sinTilde(d.esp) === sinTilde(nombre)) && proximosDias(agendaDe(agendas, d.agendaId), 1, nombre).length > 0);
@@ -162,7 +164,7 @@ function Turnos() {
       h,
       libre: !ocupados.some((t) => t.doctor === nom && t.fecha === fecha && t.hora === h && t.estado !== "Cancelado") && !(esHoy && h <= hhmm),
     }));
-  }, [doctor, fecha, ocupados, agenda, servicio]);
+  }, [doctor, fecha, ocupados, agenda, servicio, sitioCierres]);
 
   const confirmar = async (e: FormEvent) => {
     e.preventDefault();
@@ -393,11 +395,11 @@ function Turnos() {
                   <div className="grid gap-5 p-5 sm:grid-cols-2 sm:p-7">
                     <p className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.16em] text-primary sm:col-span-2 dark:text-sky-300"><span className="grid size-6 place-items-center rounded-full gradient-deep text-[10px] text-white">1</span> Identificación del paciente</p>
                     <label className="space-y-1.5"><span className="text-xs font-medium text-muted-foreground">Tipo de documento *</span>
-                      <select value={datos.tipoDoc} onChange={(e) => setDatos({ ...datos, tipoDoc: e.target.value })} className={inp}>
+                      <select value={datos.tipoDoc} onChange={(e) => setDatos({ ...datos, tipoDoc: e.target.value, dni: limpiarDocTipo(datos.dni, e.target.value) })} className={inp}>
                         {TIPOS_DOC.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
                       </select></label>
                     <label className="space-y-1.5"><span className="text-xs font-medium text-muted-foreground">Número de documento *</span>
-                      <input required inputMode={datos.tipoDoc === "PA" || datos.tipoDoc === "CE" || datos.tipoDoc === "PPT" ? "text" : "numeric"} minLength={5} placeholder="Ej.: 1002240625" value={datos.dni} onChange={(e) => setDatos({ ...datos, dni: limpiarDoc(e.target.value) })} className={inp + " tabular-nums"} /></label>
+                      <input required inputMode={datos.tipoDoc === "PA" || datos.tipoDoc === "CE" || datos.tipoDoc === "PPT" ? "text" : "numeric"} minLength={5} placeholder="Ej.: 1002240625" value={datos.dni} onChange={(e) => setDatos({ ...datos, dni: limpiarDocTipo(e.target.value, datos.tipoDoc) })} className={inp + " tabular-nums"} /></label>
                     <label className="space-y-1.5 sm:col-span-2"><span className="text-xs font-medium text-muted-foreground">Nombres y apellidos *</span>
                       <input required minLength={3} autoComplete="name" placeholder="Ej.: María Fernanda López Gómez" value={datos.nombre} onChange={(e) => setDatos({ ...datos, nombre: nombrePropio(e.target.value) })} className={inp} /></label>
                     <span className="h-px bg-border sm:col-span-2 dark:bg-white/10" />
