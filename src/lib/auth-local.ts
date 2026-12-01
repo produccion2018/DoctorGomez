@@ -258,7 +258,7 @@ async function hash(texto: string): Promise<string> {
 
 export function leerAuditoria(): Evento[] {
   try {
-    return JSON.parse(localStorage.getItem(AUDIT_KEY) ?? "[]") as Evento[];
+    return leerDato<Evento[]>(AUDIT_KEY, []);
   } catch {
     return [];
   }
@@ -357,10 +357,26 @@ export function cerrarSesion() {
 
 const EVT = "gb-store";
 
+/** Si el navegador se queda sin lugar (listas muy grandes), los datos quedan en memoria y el panel sigue funcionando. */
+const enMemoria = new Map<string, string>();
+function guardarLocal(key: string, raw: string) {
+  try {
+    localStorage.setItem(key, raw);
+    enMemoria.delete(key);
+  } catch {
+    try {
+      localStorage.removeItem(key);
+    } catch {
+      /* nada */
+    }
+    enMemoria.set(key, raw);
+  }
+}
+
 export function leerDato<T>(key: string, fallback: T): T {
   if (typeof window === "undefined") return fallback;
   try {
-    const raw = localStorage.getItem(key);
+    const raw = enMemoria.get(key) ?? localStorage.getItem(key);
     return raw ? (JSON.parse(raw) as T) : fallback;
   } catch {
     return fallback;
@@ -368,7 +384,7 @@ export function leerDato<T>(key: string, fallback: T): T {
 }
 
 export function guardarDato<T>(key: string, val: T) {
-  localStorage.setItem(key, JSON.stringify(val));
+  guardarLocal(key, JSON.stringify(val));
   window.dispatchEvent(new CustomEvent(EVT, { detail: key }));
 }
 
@@ -428,14 +444,61 @@ export async function refrescarAgendaYCitas() {
 export async function refrescarTodo() {
   if (!(await iniciarBackend())) return;
   for (const k of INTERNOS) traidos.delete(k);
+  marcas.clear();
   await Promise.all([...INTERNOS.map((k) => traerDelServidor(k)), ...COLECCIONES.map((k) => traerColeccion(k))]);
 }
 
-async function traerColeccion(key: string) {
+/** Última sincronización de cada colección (por persona conectada): después se baja solo lo que cambió. */
+const marcas = new Map<string, string>();
+const quienEsta = () => sesionActual()?.id ?? (localStorage.getItem("gb_sesion_paciente") ? "pac" : "");
+const enCurso = new Map<string, Promise<void>>();
+
+function traerColeccion(key: string): Promise<void> {
+  const ya = enCurso.get(key);
+  if (ya) return ya;
+  const p = traerColeccionAhora(key).finally(() => enCurso.delete(key));
+  enCurso.set(key, p);
+  return p;
+}
+
+/** Trae la colección: la primera vez en partes; después, solo lo que cambió (y saca lo que se borró). */
+async function bajarColeccion(key: string): Promise<ConId[] | null> {
+  const idMarca = `${quienEsta()}|${key}`;
+  const marca = marcas.get(idMarca);
+  if (marca) {
+    const r = await leerColeccion({ data: { coleccion: key, desde: marca } }).catch(() => null);
+    if (!r || !r.ok) return null;
+    if (r.marca) marcas.set(idMarca, r.marca);
+    if (!r.ids) return JSON.parse(r.json) as ConId[];
+    const cambios = JSON.parse(r.json) as ConId[];
+    const ids = new Set(JSON.parse(r.ids) as string[]);
+    const porId = new Map(cambios.map((x) => [x.id, x]));
+    const fusion = leerDato<ConId[]>(key, []).filter((x) => x && ids.has(x.id)).map((x) => porId.get(x.id) ?? x);
+    const presentes = new Set(fusion.map((x) => x.id));
+    for (const x of cambios) if (ids.has(x.id) && !presentes.has(x.id)) { fusion.push(x); presentes.add(x.id); }
+    return fusion;
+  }
+  const todas: ConId[] = [];
+  let marcaNueva: string | undefined;
+  let desde = 0;
+  for (let vuelta = 0; vuelta < 500; vuelta++) {
+    const r = await leerColeccion({ data: { coleccion: key, pagina: desde } }).catch(() => null);
+    if (!r || !r.ok) return null;
+    if (vuelta === 0) marcaNueva = r.marca;
+    todas.push(...(JSON.parse(r.json) as ConId[]));
+    if (!r.mas || typeof r.siguiente !== "number" || r.siguiente <= desde) break;
+    desde = r.siguiente;
+  }
+  if (marcaNueva) marcas.set(idMarca, marcaNueva);
+  const unicas = new Map<string, ConId>();
+  for (const x of todas) if (x && x.id) unicas.set(x.id, x);
+  return todas.length === unicas.size ? todas : [...unicas.values()];
+}
+
+async function traerColeccionAhora(key: string) {
   if (!(await iniciarBackend()) || !hayQuien()) return;
-  const r = await leerColeccion({ data: { coleccion: key } }).catch(() => null);
-  if (!r || !r.ok) return;
-  const remoto = JSON.parse(r.json) as ConId[];
+  const remoto = await bajarColeccion(key);
+  if (!remoto) return;
   const local = leerDato<ConId[]>(key, []);
   const s = sesionActual();
   // Primera vez con backend: un médico sube lo que tenía cargado en su navegador
@@ -444,8 +507,9 @@ async function traerColeccion(key: string) {
     await enviarCambios(key, [], local);
     return;
   }
-  if (JSON.stringify(remoto) !== JSON.stringify(local)) {
-    localStorage.setItem(key, JSON.stringify(remoto));
+  const nuevo = JSON.stringify(remoto);
+  if (nuevo !== JSON.stringify(local)) {
+    guardarLocal(key, nuevo);
     window.dispatchEvent(new CustomEvent(EVT, { detail: key }));
   }
 }
@@ -459,6 +523,7 @@ async function enviarCambios(key: string, antes: ConId[], despues: ConId[]) {
   const r = await aplicarCambios({ data: { coleccion: key, upserts, borrar } }).catch((e: Error) => ({ ok: false as const, error: e.message }));
   if (!r.ok) {
     toast.error(r.error);
+    marcas.delete(`${quienEsta()}|${key}`); // se rechazó: se vuelve a bajar todo para descartar el cambio local
     void traerColeccion(key);
   }
 }

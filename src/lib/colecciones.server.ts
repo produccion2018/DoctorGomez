@@ -29,6 +29,24 @@ export async function leer(col: Coleccion): Promise<Fila[]> {
   return filas.map((f) => f.valor);
 }
 
+/** Hora del servidor de base de datos (marca para la sincronización incremental). */
+export async function marcaAhora(): Promise<string> {
+  const sql = await db();
+  const f = (await sql`SELECT now() AS ahora`) as { ahora: string | Date }[];
+  return new Date(f[0]!.ahora).toISOString();
+}
+
+/** Sincronización incremental: filas cambiadas desde la marca (con 2 minutos de margen) + todos los ids (para ver lo borrado). */
+export async function leerDesde(col: Coleccion, desde: string): Promise<{ filas: Fila[]; ids: string[]; marca: string }> {
+  const sql = await db();
+  const marca = await marcaAhora();
+  const [cambios, ids] = await Promise.all([
+    sql`SELECT valor FROM registros WHERE coleccion = ${col} AND actualizado > (${desde}::timestamptz - interval '2 minutes') ORDER BY actualizado`,
+    sql`SELECT id FROM registros WHERE coleccion = ${col}`,
+  ]);
+  return { filas: (cambios as { valor: Fila }[]).map((f) => f.valor), ids: (ids as { id: string }[]).map((f) => f.id), marca };
+}
+
 export async function uno(col: Coleccion, id: string): Promise<Fila | null> {
   const sql = await db();
   const filas = (await sql`SELECT valor FROM registros WHERE coleccion = ${col} AND id = ${id}`) as { valor: Fila }[];

@@ -813,9 +813,11 @@ async function ambitoEspecialidad(c: Awaited<ReturnType<typeof colecciones>>, q:
 }
 
 /** Lee una colección. Los médicos ven todo, el personal según su área y el paciente solo lo suyo. */
+/** Tamaño máximo de cada parte en la primera carga: el límite de Vercel es 4,5 MB por respuesta y el envío agrega ~50 %. */
+const TAM_PARTE = 1_500_000;
 export const leerColeccion = createServerFn({ method: "GET" })
-  .validator((d: { coleccion: string }) => d)
-  .handler(async ({ data }): Promise<Resultado<{ json: string }>> => {
+  .validator((d: { coleccion: string; desde?: string; pagina?: number }) => d)
+  .handler(async ({ data }): Promise<Resultado<{ json: string; ids?: string; marca?: string; mas?: boolean; siguiente?: number }>> => {
     const { hayBase } = await modulo();
     if (!hayBase()) return { ok: false, error: "Sin base de datos." };
     const c = await colecciones();
@@ -835,6 +837,14 @@ export const leerColeccion = createServerFn({ method: "GET" })
       return { ok: true, json: JSON.stringify(todos.filter(visible)) };
     }
     if (q.tipo === "staff" && !(await areaPermite(q, data.coleccion, "ver"))) return { ok: true, json: "[]" };
+    const sinDocs = <T extends Record<string, unknown>>(l: T[]) => (data.coleccion === "gb_documentos" ? l.map(({ url: _u, acceso: _a, nube: _n, ...resto }) => resto as unknown as T) : l);
+    // Personal que ve toda la colección: solo se baja lo que cambió desde la última vez (rápido y liviano con miles de pacientes)
+    const filtrada = q.tipo === "paciente" || (q.tipo === "staff" && !q.medico && AREAS_MEDICAS.includes(q.area) && COLECCIONES_CON_PACIENTE.includes(data.coleccion));
+    if (data.desde && !Number.isNaN(Date.parse(data.desde)) && !filtrada && data.coleccion !== "gb_audit") {
+      const r = await c.leerDesde(data.coleccion, new Date(data.desde).toISOString());
+      return { ok: true, json: JSON.stringify(await nombresBienEscritos(data.coleccion, sinDocs(r.filas))), ids: JSON.stringify(r.ids), marca: r.marca };
+    }
+    const marca = await c.marcaAhora();
     let filas = await c.leer(data.coleccion);
     // Médicos invitados: solo los pacientes de su especialidad (los dueños y Dirección ven todo)
     if (q.tipo === "staff" && !q.medico && AREAS_MEDICAS.includes(q.area) && COLECCIONES_CON_PACIENTE.includes(data.coleccion)) {
@@ -846,8 +856,21 @@ export const leerColeccion = createServerFn({ method: "GET" })
       else if (c.DEL_PACIENTE.includes(data.coleccion)) filas = filas.filter((t) => t["pacienteId"] === q.id);
       else filas = [];
     }
-    if (data.coleccion === "gb_documentos") filas = filas.map(({ url: _u, acceso: _a, nube: _n, ...resto }) => resto as typeof filas[number]);
-    return { ok: true, json: JSON.stringify(await nombresBienEscritos(data.coleccion, filas)) };
+    filas = sinDocs(filas);
+    if (typeof data.pagina === "number" && data.pagina >= 0) {
+      // «pagina» = desde qué fila; se corta cada parte por tamaño, no por cantidad
+      const lista = await nombresBienEscritos(data.coleccion, filas);
+      const partes: string[] = [];
+      let i = Math.floor(data.pagina), largo = 2;
+      for (; i < lista.length; i++) {
+        const s = JSON.stringify(lista[i]);
+        if (partes.length && largo + s.length + 1 > TAM_PARTE) break;
+        partes.push(s);
+        largo += s.length + 1;
+      }
+      return { ok: true, json: `[${partes.join(",")}]`, marca, mas: i < lista.length, siguiente: i };
+    }
+    return { ok: true, json: JSON.stringify(await nombresBienEscritos(data.coleccion, filas)), marca };
   });
 
 /** Nombres de pacientes siempre con mayúscula inicial ("maría pérez" → "María Pérez"), vengan de donde vengan. */

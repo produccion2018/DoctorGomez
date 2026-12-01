@@ -17,7 +17,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { CalendarioMes, SelectorHorarios, PageHero, PublicLayout, waLink } from "@/components/site/PublicLayout";
 import { DOCTORS, ESPECIALIDADES, fotoDoctor, iconoEspecialidad } from "@/data/clinic";
-import { ADMINS, KEY_AGENDA, KEY_SITIO, fijarCierres, type DatosSitio, TIPOS_DOC, nombrePropio, limpiarDoc, limpiarDocTipo, hora12, agendaDe, atiendeEl, auditar, horariosDelDia, proximosDias, resumenAgenda, proximoDiaTexto, profesionalesAgenda, useDato, type Agendas, ocupadosServidor, reservarTurnoWeb } from "@/lib/auth-local";
+import { ADMINS, leerDato, KEY_AGENDA, KEY_SITIO, fijarCierres, type DatosSitio, TIPOS_DOC, nombrePropio, limpiarDoc, limpiarDocTipo, hora12, agendaDe, atiendeEl, auditar, horariosDelDia, proximosDias, resumenAgenda, proximoDiaTexto, profesionalesAgenda, useDato, type Agendas, ocupadosServidor, reservarTurnoWeb } from "@/lib/auth-local";
 
 type Busqueda = { doctor?: string | undefined; especialidad?: string | undefined };
 
@@ -55,7 +55,7 @@ const PASOS = ["Especialidad", "Profesional", "Día y hora", "Sus datos"];
 const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 const leer = (): TurnoGuardado[] => {
   try {
-    return JSON.parse(localStorage.getItem(KEY) ?? "[]") as TurnoGuardado[];
+    return leerDato<TurnoGuardado[]>(KEY, []);
   } catch {
     return [];
   }
