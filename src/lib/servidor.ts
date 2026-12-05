@@ -609,8 +609,95 @@ export const subirAudioServidor = createServerFn({ method: "POST" })
 /* ===================================================================== */
 
 const MAX_DOC_MB = 15;
+/** Hasta este tamaño el archivo viaja dentro de la respuesta (en base64 ocupa un 33 % más y Vercel corta en 4,5 MB). */
+const LIMITE_RESPUESTA = 3 * 1024 * 1024;
 
-/** Sube un documento. El paciente sube a su propio portal; el personal, a la carpeta de un paciente. */
+type MetaDoc = { nombre: string; tipo: string; categoria: string; fechaEstudio?: string; nota?: string; pacienteId?: string };
+
+/** A qué paciente va el documento y si quien sube tiene permiso. */
+async function destinoDocumento(q: NonNullable<Quien>, pacienteIdPedido?: string): Promise<{ ok: true; pacienteId: string; paciente: string } | { ok: false; error: string }> {
+  if (q.tipo === "paciente") return { ok: true, pacienteId: q.id, paciente: q.nombre };
+  if (!(await areaPermite(q, "gb_documentos", "editar"))) return { ok: false, error: "Su área no tiene permiso para cargar documentos." };
+  const c = await colecciones();
+  const pacienteId = String(pacienteIdPedido ?? "");
+  const p = (await c.uno("gb_padron", pacienteId)) ?? (await c.uno("gb_pacientes", pacienteId));
+  if (!p) return { ok: false, error: "No se encontró el paciente." };
+  return { ok: true, pacienteId, paciente: String(p["nombre"] ?? "") };
+}
+
+/** Guarda la ficha del documento ya subido y devuelve la parte que ve el navegador. */
+async function registrarDocumento(q: NonNullable<Quien>, data: MetaDoc, d: { pacienteId: string; paciente: string }, tamano: number, archivo: { url: string; acceso: "private" | "public" | "cloudinary"; nube?: import("./cloudinary.server").ArchivoNube }): Promise<{ ok: true; json: string }> {
+  const c = await colecciones();
+  const doc = {
+    id: (await modulo()).tokenAleatorio(6),
+    pacienteId: d.pacienteId,
+    paciente: d.paciente,
+    categoria: String(data.categoria || "Otro").slice(0, 60),
+    nombre: String(data.nombre || "documento").slice(0, 140),
+    tipo: String(data.tipo || "application/octet-stream").slice(0, 120),
+    tamano,
+    ...(data.fechaEstudio ? { fechaEstudio: String(data.fechaEstudio).slice(0, 10) } : {}),
+    ...(data.nota?.trim() ? { nota: data.nota.trim().slice(0, 500) } : {}),
+    subidoPor: q.nombre,
+    origen: q.tipo === "paciente" ? "paciente" : "clinica",
+    fecha: new Date().toISOString(),
+    url: archivo.url,
+    acceso: archivo.acceso,
+    ...(archivo.nube ? { nube: archivo.nube } : {}),
+  };
+  await c.guardar("gb_documentos", doc);
+  await (await acceso_()).auditar(q.nombre, q.tipo === "paciente" ? "Documento subido desde el portal" : "Documento cargado al paciente", `${d.paciente} · ${doc.categoria} · ${doc.nombre}`);
+  const { url: _u, acceso: _a, nube: _n, ...publico } = doc as typeof doc & { nube?: unknown };
+  return { ok: true, json: JSON.stringify(publico) };
+}
+
+/**
+ * Paso 1 de la subida directa: el servidor revisa el permiso y firma la subida.
+ * El navegador manda el archivo DIRECTO a Cloudinary (privado), sin pasar por el servidor,
+ * así no hay límite de tamaño de Vercel (4,5 MB).
+ */
+export const firmarSubidaDocumento = createServerFn({ method: "POST" })
+  .validator((d: { nombre: string; tipo: string; tamano: number; pacienteId?: string }) => d)
+  .handler(async ({ data }): Promise<Resultado<{ url: string; campos: Record<string, string> }> | { ok: true; directo: false }> => {
+    const q = await quienSoy();
+    if (!q) return { ok: false, error: "Su sesión venció. Vuelva a ingresar." };
+    const nube = await import("./cloudinary.server");
+    if (!nube.configCloudinary()) return { ok: true, directo: false };
+    if (!(Number(data.tamano) > 0)) return { ok: false, error: "El archivo está vacío." };
+    if (Number(data.tamano) > MAX_DOC_MB * 1024 * 1024) return { ok: false, error: `El archivo supera ${MAX_DOC_MB} MB. Si es una foto, envíela con menos resolución o en PDF.` };
+    const d = await destinoDocumento(q, data.pacienteId);
+    if (!d.ok) return d;
+    return { ok: true, ...nube.firmaDocumentoPrivado(String(data.tipo || ""), String(data.nombre || "documento"), `hego/documentos/${d.pacienteId}`, (await modulo()).tokenAleatorio(8)) };
+  });
+
+/** Paso 2 de la subida directa: confirma con la firma de Cloudinary que el archivo llegó y guarda la ficha. */
+export const confirmarSubidaDocumento = createServerFn({ method: "POST" })
+  .validator((d: MetaDoc & { tamano: number; nube: { rt: "image" | "raw"; pid: string; fmt?: string; version: string; firma: string } }) => d)
+  .handler(async ({ data }): Promise<Resultado<{ json: string }>> => {
+    const q = await quienSoy();
+    if (!q) return { ok: false, error: "Su sesión venció. Vuelva a ingresar." };
+    const d = await destinoDocumento(q, data.pacienteId);
+    if (!d.ok) return d;
+    const n = data.nube ?? ({} as typeof data.nube);
+    const rt = n.rt === "image" ? "image" : "raw";
+    const pid = String(n.pid ?? "");
+    if (!pid.startsWith(`hego/documentos/${d.pacienteId}/`)) return { ok: false, error: "El archivo no corresponde a este paciente." };
+    const nubeMod = await import("./cloudinary.server");
+    // Se confirma con Cloudinary que el archivo existe (y su tamaño real); si no responde, vale la firma de la subida
+    const real = await nubeMod.datosArchivo(rt, pid);
+    if (real === null) return { ok: false, error: "No se encontró el archivo subido. Intente de nuevo." };
+    if (real === "error" && !nubeMod.respuestaValida(pid, String(n.version ?? ""), String(n.firma ?? ""))) return { ok: false, error: "No se pudo confirmar la subida. Intente de nuevo." };
+    const tamano = real === "error" ? Math.max(0, Number(data.tamano) || 0) : real.bytes;
+    const fmt = real !== "error" && real.fmt ? real.fmt : n.fmt;
+    const archivo = { rt, pid, ...(fmt ? { fmt: String(fmt).slice(0, 12) } : {}) } as const;
+    if (tamano > MAX_DOC_MB * 1024 * 1024) {
+      await nubeMod.borrarCloudinary(archivo);
+      return { ok: false, error: `El archivo supera ${MAX_DOC_MB} MB.` };
+    }
+    return registrarDocumento(q, data, d, tamano, { url: "", acceso: "cloudinary", nube: archivo });
+  });
+
+/** Sube un documento pasando por el servidor (archivos chicos, o cuando no hay Cloudinary). */
 export const subirDocumentoServidor = createServerFn({ method: "POST" })
   .validator((d: { nombre: string; tipo: string; base64: string; categoria: string; fechaEstudio?: string; nota?: string; pacienteId?: string }) => d)
   .handler(async ({ data }): Promise<Resultado<{ json: string }>> => {
@@ -618,19 +705,9 @@ export const subirDocumentoServidor = createServerFn({ method: "POST" })
     if (!q) return { ok: false, error: "Su sesión venció. Vuelva a ingresar." };
     const nubeCfg = (await import("./cloudinary.server")).configCloudinary();
     if (!nubeCfg && !process.env["BLOB_READ_WRITE_TOKEN"]) return { ok: false, error: "El almacenamiento de archivos no está configurado." };
-    const c = await colecciones();
-    let pacienteId = "";
-    let paciente = "";
-    if (q.tipo === "paciente") {
-      pacienteId = q.id;
-      paciente = q.nombre;
-    } else {
-      if (!(await areaPermite(q, "gb_documentos", "editar"))) return { ok: false, error: "Su área no tiene permiso para cargar documentos." };
-      pacienteId = String(data.pacienteId ?? "");
-      const p = (await c.uno("gb_padron", pacienteId)) ?? (await c.uno("gb_pacientes", pacienteId));
-      if (!p) return { ok: false, error: "No se encontró el paciente." };
-      paciente = String(p["nombre"] ?? "");
-    }
+    const dest = await destinoDocumento(q, data.pacienteId);
+    if (!dest.ok) return dest;
+    const { pacienteId } = dest;
     const buf = Buffer.from(String(data.base64 ?? ""), "base64");
     if (!buf.length) return { ok: false, error: "El archivo está vacío." };
     if (buf.length > MAX_DOC_MB * 1024 * 1024) return { ok: false, error: `El archivo supera ${MAX_DOC_MB} MB. Si es una foto, envíela con menos resolución o en PDF.` };
@@ -638,7 +715,7 @@ export const subirDocumentoServidor = createServerFn({ method: "POST" })
     const ruta = `documentos/${pacienteId}/${(await modulo()).tokenAleatorio(8)}-${limpio}`;
     const tipo = String(data.tipo || "application/octet-stream").slice(0, 120);
     let r: { url: string } = { url: "" };
-    let acceso: "private" | "public" | "cloudinary" = "private";
+    let acceso: "private" | "cloudinary" = "private";
     let nube: import("./cloudinary.server").ArchivoNube | undefined;
     if (nubeCfg) {
       // Cloudinary: archivo privado, solo lo entrega el servidor
@@ -651,42 +728,22 @@ export const subirDocumentoServidor = createServerFn({ method: "POST" })
       }
     }
     if (!nube) {
+      // Documentos clínicos: solo privados. Si el almacenamiento no los admite, no se guarda.
       const { put } = await import("@vercel/blob");
       try {
         r = await put(ruta, buf, { access: "private", contentType: tipo, addRandomSuffix: true });
-      } catch {
-        // Si el almacenamiento no admite archivos privados, se guarda con dirección secreta y solo se entrega por el servidor
-        acceso = "public";
-        r = await put(ruta, buf, { access: "public", contentType: tipo, addRandomSuffix: true });
+      } catch (e) {
+        console.error("Blob privado:", e);
+        return { ok: false, error: "No se pudo guardar el archivo de forma privada. Intente de nuevo en un momento." };
       }
     }
-    const doc = {
-      id: (await modulo()).tokenAleatorio(6),
-      pacienteId,
-      paciente,
-      categoria: String(data.categoria || "Otro").slice(0, 60),
-      nombre: String(data.nombre || "documento").slice(0, 140),
-      tipo,
-      tamano: buf.length,
-      ...(data.fechaEstudio ? { fechaEstudio: String(data.fechaEstudio).slice(0, 10) } : {}),
-      ...(data.nota?.trim() ? { nota: data.nota.trim().slice(0, 500) } : {}),
-      subidoPor: q.nombre,
-      origen: q.tipo === "paciente" ? "paciente" : "clinica",
-      fecha: new Date().toISOString(),
-      url: r.url,
-      acceso,
-      ...(nube ? { nube } : {}),
-    };
-    await c.guardar("gb_documentos", doc);
-    await (await acceso_()).auditar(q.nombre, q.tipo === "paciente" ? "Documento subido desde el portal" : "Documento cargado al paciente", `${paciente} · ${doc.categoria} · ${doc.nombre}`);
-    const { url: _u, acceso: _a, nube: _n, ...publico } = doc as typeof doc & { nube?: unknown };
-    return { ok: true, json: JSON.stringify(publico) };
+    return registrarDocumento(q, data, dest, buf.length, { url: r.url, acceso, ...(nube ? { nube } : {}) });
   });
 
 /** Entrega el archivo solo a quien puede verlo: el propio paciente o el personal autorizado. */
 export const verDocumentoServidor = createServerFn({ method: "POST" })
   .validator((d: { id: string }) => d)
-  .handler(async ({ data }): Promise<Resultado<{ base64: string; tipo: string; nombre: string }>> => {
+  .handler(async ({ data }): Promise<Resultado<{ base64: string; tipo: string; nombre: string; enlace?: string }>> => {
     const q = await quienSoy();
     if (!q) return { ok: false, error: "Su sesión venció. Vuelva a ingresar." };
     const c = await colecciones();
@@ -694,6 +751,18 @@ export const verDocumentoServidor = createServerFn({ method: "POST" })
     if (!doc) return { ok: false, error: "El documento ya no existe." };
     if (q.tipo === "paciente" ? doc["pacienteId"] !== q.id : !(await areaPermite(q, "gb_documentos", "ver"))) return { ok: false, error: "No tiene permiso para ver este documento." };
     if (q.tipo === "staff" && !q.medico && AREAS_MEDICAS.includes(q.area) && !(await ambitoEspecialidad(c, q))(doc, "gb_documentos")) return { ok: false, error: "Este paciente no es de su especialidad." };
+    const tipoDoc = String(doc["tipo"] ?? "application/octet-stream");
+    const nombreDoc = String(doc["nombre"] ?? "documento");
+    const marcarVisto = async () => {
+      if (q.tipo === "staff" && doc["origen"] === "paciente" && !doc["vistoPor"]) await c.guardar("gb_documentos", { ...doc, vistoPor: q.nombre, vistoEl: new Date().toISOString() });
+    };
+    // Archivos grandes: enlace firmado que vence en 5 minutos (la respuesta del servidor no puede pasar de 4,5 MB)
+    if (doc["acceso"] === "cloudinary" && doc["nube"] && Number(doc["tamano"] ?? 0) > LIMITE_RESPUESTA) {
+      const enlace = (await import("./cloudinary.server")).enlaceTemporal(doc["nube"] as import("./cloudinary.server").ArchivoNube, 300);
+      if (!enlace) return { ok: false, error: "No se pudo abrir el archivo." };
+      await marcarVisto();
+      return { ok: true, base64: "", tipo: tipoDoc, nombre: nombreDoc, enlace };
+    }
     let buf: Buffer;
     if (doc["acceso"] === "cloudinary" && doc["nube"]) {
       const b = await (await import("./cloudinary.server")).bajarCloudinary(doc["nube"] as import("./cloudinary.server").ArchivoNube).catch((e: Error) => { console.error("Cloudinary:", e); return null; });
@@ -705,8 +774,8 @@ export const verDocumentoServidor = createServerFn({ method: "POST" })
       if (!r || !("stream" in r) || !r.stream) return { ok: false, error: "No se pudo abrir el archivo." };
       buf = Buffer.from(await new Response(r.stream as ReadableStream).arrayBuffer());
     }
-    if (q.tipo === "staff" && doc["origen"] === "paciente" && !doc["vistoPor"]) await c.guardar("gb_documentos", { ...doc, vistoPor: q.nombre, vistoEl: new Date().toISOString() });
-    return { ok: true, base64: buf.toString("base64"), tipo: String(doc["tipo"] ?? "application/octet-stream"), nombre: String(doc["nombre"] ?? "documento") };
+    await marcarVisto();
+    return { ok: true, base64: buf.toString("base64"), tipo: tipoDoc, nombre: nombreDoc };
   });
 
 /** Borra un documento: el paciente solo los suyos que la clínica todavía no revisó; el personal con permiso, cualquiera. */

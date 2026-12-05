@@ -30,6 +30,8 @@ import {
   enviarReciboCorreo,
   siguienteComprobante,
   subirDocumentoServidor,
+  firmarSubidaDocumento,
+  confirmarSubidaDocumento,
   verDocumentoServidor,
   borrarDocumentoServidor,
   reservarTurnoPublico,
@@ -117,8 +119,10 @@ export async function validarSesion(): Promise<SessionUser | null> {
   if (!(await iniciarBackend())) return sesionActual();
   const r = await sesionServidor().catch(() => null);
   if (!r) {
+    const habia = !!localStorage.getItem(SESSION_KEY);
     localStorage.removeItem(SESSION_KEY);
     localStorage.removeItem(FALTA2FA_KEY);
+    if (habia) borrarDatosLocales();
     return null;
   }
   localStorage.setItem(SESSION_KEY, JSON.stringify(r.usuario));
@@ -348,6 +352,32 @@ export function cerrarSesion() {
   localStorage.removeItem(SESSION_KEY);
   localStorage.removeItem(FALTA2FA_KEY);
   if (modoServidor()) void salirServidor().catch(() => undefined);
+  borrarDatosLocales();
+}
+
+/**
+ * Al salir, borra de este navegador la copia de pacientes, historias y demás datos internos.
+ * Solo con servidor: ahí los datos viven en la base y se vuelven a bajar al ingresar.
+ * (Sin servidor el navegador ES la base, así que no se toca.)
+ */
+export function borrarDatosLocales() {
+  if (typeof window === "undefined" || !modoServidor()) return;
+  const claves = [...COLECCIONES, ...INTERNOS];
+  for (let i = localStorage.length - 1; i >= 0; i--) {
+    const k = localStorage.key(i);
+    if (k && (k.startsWith("gb_recordatorios_") || k.startsWith("gb_subido_"))) claves.push(k);
+  }
+  for (const k of claves) {
+    try {
+      localStorage.removeItem(k);
+    } catch {
+      /* nada */
+    }
+    enMemoria.delete(k);
+    traidos.delete(k);
+  }
+  marcas.clear();
+  for (const k of claves) window.dispatchEvent(new CustomEvent(EVT, { detail: k }));
 }
 
 /* =====================================================================
@@ -591,6 +621,7 @@ export async function reservarTurnoWeb(t: { fecha: string; hora: string; pacient
 export async function salirPortal() {
   localStorage.removeItem("gb_sesion_paciente");
   if (modoServidor()) await salirPacienteServidor().catch(() => undefined);
+  borrarDatosLocales();
 }
 
 /**
@@ -1550,8 +1581,30 @@ const aBase64 = (f: File) =>
 export async function subirDocumento(f: File, meta: { categoria: string; fechaEstudio?: string; nota?: string; pacienteId?: string }): Promise<{ ok: true; doc: DocumentoPaciente } | { ok: false; error: string }> {
   if (!(await iniciarBackend())) return { ok: false, error: "Subir archivos funciona con el servidor (en la página publicada)." };
   if (f.size > 15 * 1024 * 1024) return { ok: false, error: `"${f.name}" pesa más de 15 MB. Si es una foto, mándela con menos resolución o en PDF.` };
-  const base64 = await aBase64(f);
-  const r = await subirDocumentoServidor({ data: { nombre: f.name, tipo: f.type || "application/octet-stream", base64, ...meta } }).catch((e: Error) => ({ ok: false as const, error: e.message }));
+  const tipo = f.type || "application/octet-stream";
+  // Subida directa al almacenamiento privado: no pasa por el servidor, así no hay límite de 4,5 MB
+  const firma = await firmarSubidaDocumento({ data: { nombre: f.name, tipo, tamano: f.size, ...(meta.pacienteId ? { pacienteId: meta.pacienteId } : {}) } }).catch((e: Error) => ({ ok: false as const, error: e.message }));
+  if (!firma.ok) return firma;
+  let r: { ok: true; json: string } | { ok: false; error: string };
+  if ("url" in firma) {
+    const form = new FormData();
+    Object.entries(firma.campos).forEach(([k, v]) => form.append(k, v));
+    form.append("file", f);
+    const resp = await fetch(firma.url, { method: "POST", body: form }).catch(() => null);
+    const j = (await resp?.json().catch(() => ({}))) as { public_id?: string; version?: number | string; signature?: string; format?: string; resource_type?: string; error?: { message?: string } } | undefined;
+    if (!resp?.ok || !j?.public_id) {
+      const msg = j?.error?.message ?? "";
+      return { ok: false, error: /too large|size/i.test(msg) ? `"${f.name}" supera el tamaño que admite el almacenamiento. Si es una foto, mándela con menos resolución o en PDF.` : "No se pudo subir el archivo. Revise la conexión e intente de nuevo." };
+    }
+    r = await confirmarSubidaDocumento({
+      data: { nombre: f.name, tipo, tamano: f.size, ...meta, nube: { rt: j.resource_type === "image" ? "image" : "raw", pid: j.public_id, ...(j.format ? { fmt: j.format } : {}), version: String(j.version ?? ""), firma: String(j.signature ?? "") } },
+    }).catch((e: Error) => ({ ok: false as const, error: e.message }));
+  } else {
+    // Sin almacenamiento directo: el archivo viaja por el servidor (hasta ~3 MB)
+    if (f.size > 3 * 1024 * 1024) return { ok: false, error: `"${f.name}" pesa más de 3 MB. Mándelo con menos resolución o en PDF.` };
+    const base64 = await aBase64(f);
+    r = await subirDocumentoServidor({ data: { nombre: f.name, tipo, base64, ...meta } }).catch((e: Error) => ({ ok: false as const, error: e.message }));
+  }
   if (!r.ok) return r;
   const doc = JSON.parse(r.json) as DocumentoPaciente;
   const lista = leerDato<DocumentoPaciente[]>(KEY_DOCUMENTOS, []);
@@ -1567,6 +1620,12 @@ export async function abrirDocumento(id: string): Promise<{ ok: true } | { ok: f
   if (!r.ok) {
     ventana?.close();
     return r;
+  }
+  if (r.enlace) {
+    // Archivo grande: se abre con un enlace privado que vence en pocos minutos
+    if (ventana) ventana.location.href = r.enlace;
+    else window.location.href = r.enlace;
+    return { ok: true };
   }
   const bytes = Uint8Array.from(atob(r.base64), (ch) => ch.charCodeAt(0));
   const url = URL.createObjectURL(new Blob([bytes], { type: r.tipo }));

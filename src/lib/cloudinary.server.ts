@@ -94,3 +94,65 @@ export async function borrarCloudinary(a: ArchivoNube): Promise<void> {
   const form = new URLSearchParams({ ...p, api_key: c.clave, signature: firmar(p, c.secreto) });
   await fetch(`https://api.cloudinary.com/v1_1/${c.nube}/${a.rt}/destroy`, { method: "POST", body: form }).catch(() => undefined);
 }
+
+/** Nombre del archivo tal como lo guarda Cloudinary (las fotos sin extensión; los demás con extensión). */
+const nombreBase = (nombre: string) =>
+  nombre.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9.]+/g, "-").replace(/^-+|-+$/g, "").slice(-70) || "archivo";
+
+/**
+ * Firma para que el navegador suba un documento PRIVADO directo a Cloudinary.
+ * La ruta completa va en public_id (funciona igual con carpetas fijas o dinámicas).
+ */
+export function firmaDocumentoPrivado(tipo: string, nombre: string, carpeta: string, token: string): { url: string; campos: Record<string, string> } {
+  const c = configCloudinary();
+  if (!c) throw new Error("Cloudinary no está configurado.");
+  const rt: ArchivoNube["rt"] = tipo.startsWith("image/") && !/svg/.test(tipo) ? "image" : "raw";
+  const base = nombreBase(nombre);
+  const params: Record<string, string> = {
+    public_id: `${carpeta}/${token}-${rt === "raw" ? base : base.replace(/\.[^.]+$/, "") || "archivo"}`,
+    timestamp: String(Math.floor(Date.now() / 1000)),
+    type: "private",
+  };
+  return { url: `https://api.cloudinary.com/v1_1/${c.nube}/${rt}/upload`, campos: { ...params, api_key: c.clave, signature: firmar(params, c.secreto) } };
+}
+
+/** Confirma que la respuesta de una subida vino de Cloudinary (firma de public_id + version). */
+export function respuestaValida(pid: string, version: string, firma: string): boolean {
+  const c = configCloudinary();
+  if (!c || !pid || !version || !/^[a-f0-9]{40}$/i.test(firma)) return false;
+  const esperada = createHash("sha1").update(`public_id=${pid}&version=${version}${c.secreto}`).digest("hex");
+  return esperada === firma.toLowerCase();
+}
+
+/** Enlace firmado para ver un archivo privado; vence a los `segundos` indicados. */
+export function enlaceTemporal(a: ArchivoNube, segundos: number): string | null {
+  const c = configCloudinary();
+  if (!c) return null;
+  const p: Record<string, string> = {
+    public_id: a.pid,
+    timestamp: String(Math.floor(Date.now() / 1000)),
+    expires_at: String(Math.floor(Date.now() / 1000) + segundos),
+    type: "private",
+    ...(a.fmt ? { format: a.fmt } : {}),
+  };
+  const q = new URLSearchParams({ ...p, api_key: c.clave, signature: firmar(p, c.secreto) });
+  return `https://api.cloudinary.com/v1_1/${c.nube}/${a.rt}/download?${q}`;
+}
+
+/**
+ * Pregunta a Cloudinary si el archivo privado existe y cuánto pesa.
+ * null = no existe; "error" = no se pudo consultar.
+ */
+export async function datosArchivo(rt: ArchivoNube["rt"], pid: string): Promise<{ bytes: number; fmt?: string } | null | "error"> {
+  const c = configCloudinary();
+  if (!c) return "error";
+  const ruta = pid.split("/").map(encodeURIComponent).join("/");
+  const r = await fetch(`https://api.cloudinary.com/v1_1/${c.nube}/resources/${rt}/private/${ruta}`, {
+    headers: { Authorization: `Basic ${Buffer.from(`${c.clave}:${c.secreto}`).toString("base64")}` },
+  }).catch(() => null);
+  if (!r) return "error";
+  if (r.status === 404) return null;
+  if (!r.ok) return "error";
+  const j = (await r.json().catch(() => ({}))) as { bytes?: number; format?: string };
+  return { bytes: Number(j.bytes) || 0, ...(j.format ? { fmt: j.format } : {}) };
+}
