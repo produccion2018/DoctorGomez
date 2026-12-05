@@ -1067,7 +1067,6 @@ function Inicio({ ctx }: { ctx: Ctx }) {
                 </li>
               ))}
             </ul>
-            <p className="mt-4 text-xs text-muted-foreground">Recomendaciones generales. Si su médico le indicó otra cosa, siga la indicación de su médico.</p>
           </Tarjeta>
         </div>
       </div>
@@ -1575,6 +1574,7 @@ function Medicacion({ ctx }: { ctx: Ctx }) {
                 <p className="text-xs text-muted-foreground">Cumplimiento<br />últimos 7 días</p>
               </div>
             </div>
+            <p className={`mb-4 mt-3 flex items-start gap-2 rounded-2xl px-4 py-3 text-sm ring-1 ${TONO.azul}`}><AlertTriangle className="mt-0.5 size-4 shrink-0" /> No modifique las dosis ni los horarios de su medicación sin indicación de su médico.</p>
             {activos.length === 0 && <Vacio icon={Pill} texto="Registre sus medicamentos para recibir los recordatorios de cada toma." />}
             <div className="space-y-3">
               {activos.map((m) => (
@@ -1695,7 +1695,6 @@ function Medicacion({ ctx }: { ctx: Ctx }) {
               )}
             </div>
             <Button type="submit" className="h-12 w-full rounded-xl"><Check className="size-4" /> Guardar medicamento</Button>
-            <p className={`rounded-2xl p-3 text-xs ring-1 ${TONO.azul}`}>Nunca suspenda ni cambie la dosis sin hablar con su médico. Lleve esta lista a cada consulta.</p>
           </form>
         </Tarjeta>
         </div>
@@ -1867,7 +1866,6 @@ function Estudios({ ctx }: { ctx: Ctx }) {
             </details>
           ))}
         </div>
-        <p className="mt-4 text-xs text-muted-foreground">Son indicaciones generales. Si su médico le dio otras, siga las de su médico.</p>
       </Tarjeta>
     </div>
   );
