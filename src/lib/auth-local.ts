@@ -1055,7 +1055,16 @@ export type Autorizacion = {
   respuesta?: string;
   respondidoPor?: string;
   fechaRespuesta?: string;
+  /** Órdenes de la institución que se gestionan ante la EPS (no las ve ni las tramita el paciente). */
+  etapa?: EtapaOrden;
+  eps?: string;
+  estudios?: string[];
+  numeroEps?: string;
+  historial?: { fecha: string; por: string; etapa: EtapaOrden; nota?: string }[];
 };
+/** Circuito de una orden de estudio: profesional → institución → EPS → realización → resultado. */
+export const ETAPAS_ORDEN = ["Orden generada", "Documentación recibida", "Radicada ante la EPS", "Autorizada por la EPS", "Estudio programado", "Resultado cargado"] as const;
+export type EtapaOrden = (typeof ETAPAS_ORDEN)[number] | "Negada por la EPS";
 export const KEY_AUT = "gb_autorizaciones";
 
 /* ---------- Cobros a pacientes, equipo y control de caja ---------- */

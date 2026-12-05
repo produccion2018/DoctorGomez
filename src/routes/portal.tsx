@@ -128,6 +128,9 @@ export const Route = createFileRoute("/portal")({
 type Seccion = "inicio" | "turnos" | "mdpa" | "controles" | "medicacion" | "estudios" | "pagos" | "autorizaciones" | "ficha";
 type Tono = "verde" | "ambar" | "naranja" | "rojo" | "critico" | "azul" | "violeta" | "gris";
 
+/** Secciones visibles pero deshabilitadas para el paciente (preparadas para una etapa futura). */
+const DESHABILITADAS: Seccion[] = ["autorizaciones"];
+
 const SECCIONES: { id: Seccion; label: string; icon: LucideIcon; grupo: string }[] = [
   { id: "inicio", label: "Inicio", icon: Home, grupo: "Mi salud" },
   { id: "turnos", label: "Mis citas", icon: CalendarDays, grupo: "Mi salud" },
@@ -417,6 +420,7 @@ function Interior({ paciente, onSalir, vista = false }: { paciente: PacientePort
     mdpa: todosMdpa.filter((m) => m.pacienteId === id).sort((a, b) => b.creado.localeCompare(a.creado)),
     setMdpa,
     ir: (s) => {
+      if (DESHABILITADAS.includes(s)) return;
       if (s === "estudios") setFiltroEstudios("todos");
       setSec(s);
       setCampana(false);
@@ -436,7 +440,7 @@ function Interior({ paciente, onSalir, vista = false }: { paciente: PacientePort
   const iniciales = paciente.nombre.split(" ").slice(0, 2).map((x) => x[0]).join("");
   const grupos = Array.from(new Set(SECCIONES.map((s) => s.grupo)));
   const badge = (s: Seccion) =>
-    s === "autorizaciones" ? ctx.auts.filter((a) => a.estado === "Pendiente" && a.origen === "Clínica").length : s === "pagos" ? (ctx.cobros.some((c) => saldoDe(c) > 0) ? 1 : 0) : 0;
+    s === "pagos" ? (ctx.cobros.some((c) => saldoDe(c) > 0) ? 1 : 0) : 0;
 
   const interiorSidebar = (
     <>
@@ -458,6 +462,14 @@ function Interior({ paciente, onSalir, vista = false }: { paciente: PacientePort
                 {SECCIONES.filter((s) => s.grupo === g).map((s) => {
                   const on = sec === s.id;
                   const n = badge(s.id);
+                  if (DESHABILITADAS.includes(s.id))
+                    return (
+                      <div key={s.id} aria-disabled="true" title="Esta sección todavía no está disponible" className="mb-0.5 flex w-full cursor-not-allowed select-none items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium text-muted-foreground/50">
+                        <s.icon className="size-[18px]" />
+                        <span className="flex-1 text-left">{s.label}</span>
+                        <span className="rounded-full bg-white/5 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider ring-1 ring-white/10">Próximamente</span>
+                      </div>
+                    );
                   return (
                     <button key={s.id} onClick={() => { ctx.ir(s.id); setMenu(false); }}
                       className={`group mb-0.5 flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-all ${on ? "bg-gradient-to-r from-sky-500 to-blue-600 text-white shadow-[0_10px_24px_-10px_rgba(14,165,233,.8)]" : "text-muted-foreground hover:bg-secondary hover:text-foreground dark:hover:bg-white/5"}`}>
@@ -562,7 +574,7 @@ function Interior({ paciente, onSalir, vista = false }: { paciente: PacientePort
               <button onClick={() => setMenu(true)} className="relative flex flex-col items-center gap-0.5 rounded-xl py-1.5 text-[11px] font-semibold text-muted-foreground">
                 <span className="flex h-8 w-12 items-center justify-center rounded-full"><Menu className="size-5" /></span>
                 Más
-                {(badge("autorizaciones") > 0 || badge("pagos") > 0) && <span className="absolute right-3 top-1 size-2 rounded-full bg-amber-400" />}
+                {badge("pagos") > 0 && <span className="absolute right-3 top-1 size-2 rounded-full bg-amber-400" />}
               </button>
             </div>
           </nav>
@@ -575,7 +587,7 @@ function Interior({ paciente, onSalir, vista = false }: { paciente: PacientePort
             {sec === "medicacion" && <Medicacion ctx={ctx} />}
             {sec === "estudios" && <Estudios ctx={ctx} />}
             {sec === "pagos" && <Pagos ctx={ctx} />}
-            {sec === "autorizaciones" && <Autorizaciones ctx={ctx} />}
+            {sec === "autorizaciones" && !DESHABILITADAS.includes("autorizaciones") && <Autorizaciones ctx={ctx} />}
             {sec === "ficha" && <Ficha ctx={ctx} />}
             <p className="mt-12 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-center text-xs text-muted-foreground">
               <span>{CLINICA.nombre}</span>{sitioDe(leerDato(KEY_SITIO, {})).telefono && <span>{sitioDe(leerDato(KEY_SITIO, {})).telefono}</span>}<span>Ante una emergencia, llame a la línea 123</span>
@@ -755,10 +767,7 @@ function useAvisos(ctx: Ctx) {
   const hoy = hoyIso();
   const prox = proximos(ctx.turnos)[0];
   if (prox) out.push({ titulo: `Cita ${cuandoFalta(prox.fecha, prox.hora)}`, texto: `${fechaCorta(prox.fecha)} ${hora12(prox.hora)} · ${doctorDePanel(prox.doctor)?.nombre ?? prox.doctor}`, icon: CalendarCheck, tono: "azul", ir: "turnos" });
-  ctx.auts.filter((a) => a.estado === "Pendiente" && a.origen === "Clínica").forEach((a) => out.push({ titulo: "Autorización pendiente", texto: a.titulo, icon: ShieldCheck, tono: "ambar", ir: "autorizaciones" }));
-  ctx.auts
-    .filter((a) => a.origen === "Paciente" && a.estado !== "Pendiente" && a.fechaRespuesta && Date.now() - new Date(a.fechaRespuesta).getTime() < 7 * 86400000)
-    .forEach((a) => out.push({ titulo: a.estado === "Autorizada" ? "¡Le autorizaron!" : "Su pedido fue rechazado", texto: a.titulo + (a.respuesta ? ` · ${a.respuesta}` : ""), icon: a.estado === "Autorizada" ? CheckCircle2 : Ban, tono: a.estado === "Autorizada" ? "verde" : "rojo", ir: "autorizaciones" }));
+  // Las autorizaciones las gestiona la institución ante la EPS: no generan avisos al paciente.
   const saldo = ctx.cobros.reduce((a, c) => a + saldoDe(c), 0);
   if (saldo > 0) out.push({ titulo: "Tiene un saldo pendiente", texto: ars(saldo), icon: Wallet, tono: "naranja", ir: "pagos" });
   const ahora = `${String(new Date().getHours()).padStart(2, "0")}:${String(new Date().getMinutes()).padStart(2, "0")}`;
@@ -901,7 +910,7 @@ function Inicio({ ctx }: { ctx: Ctx }) {
   const hoy = hoyIso();
   const tomasHoy = ctx.meds.filter((m) => m.activo).flatMap((m) => m.horarios.map((h) => ({ m, h, ok: !!m.tomas[`${hoy}|${h}`] }))).sort((a, b) => a.h.localeCompare(b.h));
   const hechas = tomasHoy.filter((x) => x.ok).length;
-  const pend = ctx.auts.filter((a) => a.estado === "Pendiente" && a.origen === "Clínica");
+  const pend: Autorizacion[] = []; // las autorizaciones las gestiona la institución ante la EPS
   const saldo = ctx.cobros.reduce((a, c) => a + saldoDe(c), 0);
   const hora = new Date().getHours();
   const d0 = p0 ? doctorDePanel(p0.doctor) : undefined;

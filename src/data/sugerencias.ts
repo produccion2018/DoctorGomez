@@ -148,3 +148,49 @@ const ESTUDIOS_DATOS: { tipo: TipoOrden; grupo: string; filas: string[] }[] = [
   ] },
 ];
 export const ESTUDIOS_DIAGNOSTICOS: EstudioCat[] = ESTUDIOS_DATOS.flatMap(({ tipo, grupo, filas }) => filas.map((f) => { const [nombre, sin] = f.split("|"); return { nombre: nombre!, sin: (sin ?? "").split(",").map((x) => x.trim()).filter(Boolean), tipo, grupo }; }));
+
+/* ───────────── Selector de estudios por categoría (órdenes para gestionar con la EPS) ───────────── */
+/**
+ * Catálogo ordenado para elegir un estudio en dos pasos: categoría → estudio.
+ * En radiografías se elige además el lado (si corresponde) y las proyecciones.
+ * Para sumar estudios, agregue filas a la categoría que corresponda.
+ */
+export type EstudioOpcion = { nombre: string; lado?: boolean; proyecciones?: string[] };
+export type CategoriaEstudio = { id: string; nombre: string; tipo: TipoOrden; estudios: EstudioOpcion[] };
+
+const PROY_STD = ["Frente", "Lateral", "Oblicua"];
+const rx = (region: string, lado = false, proyecciones: string[] = ["Frente", "Lateral"]): EstudioOpcion => ({ nombre: `Radiografía de ${region}`, lado, proyecciones });
+const deGrupo = (grupo: string) => ESTUDIOS_DIAGNOSTICOS.filter((x) => x.grupo === grupo).map((x) => ({ nombre: x.nombre }));
+
+export const CATEGORIAS_ESTUDIO: CategoriaEstudio[] = [
+  {
+    id: "rx", nombre: "Radiología (radiografías)", tipo: "Imágenes diagnósticas", estudios: [
+      rx("tórax", false, ["PA", "Lateral", "AP"]), rx("abdomen simple", false, ["AP de pie", "AP acostado"]),
+      rx("cráneo", false, ["Frente", "Lateral", "Towne"]), rx("senos paranasales", false, ["Waters", "Caldwell", "Lateral"]),
+      rx("columna cervical", false, ["Frente", "Lateral", "Oblicuas", "Transoral (odontoides)"]), rx("columna dorsal"),
+      rx("columna lumbosacra", false, ["Frente", "Lateral", "Oblicuas"]), rx("columna sacra y cóccix"),
+      rx("pelvis", false, ["Frente"]), rx("cadera", true, ["Frente", "Lateral (axial)"]),
+      rx("hombro", true, ["Frente", "Axial", "Oblicua"]), rx("clavícula", true, ["Frente", "Oblicua"]),
+      rx("brazo (húmero)", true), rx("codo", true, PROY_STD), rx("antebrazo", true), rx("muñeca", true, PROY_STD),
+      rx("mano", true, ["Frente", "Oblicua", "Lateral"]), rx("dedo de la mano", true, PROY_STD),
+      rx("fémur", true), rx("rodilla", true, ["Frente", "Lateral", "Axial de rótula"]), rx("pierna (tibia y peroné)", true),
+      rx("tobillo", true, PROY_STD), rx("pie", true, ["Frente", "Oblicua", "Lateral"]), rx("dedo del pie", true, PROY_STD), rx("calcáneo", true, ["Lateral", "Axial"]),
+      { nombre: "Urografía excretora" }, { nombre: "Esofagograma" },
+    ],
+  },
+  { id: "tac", nombre: "Tomografía (TAC)", tipo: "Imágenes diagnósticas", estudios: deGrupo("Tomografía (TAC)") },
+  { id: "rm", nombre: "Resonancia magnética", tipo: "Imágenes diagnósticas", estudios: deGrupo("Resonancia magnética") },
+  { id: "eco", nombre: "Ecografía y Doppler", tipo: "Imágenes diagnósticas", estudios: deGrupo("Ecografía") },
+  { id: "cardio", nombre: "Estudios cardiológicos", tipo: "Estudios cardiológicos", estudios: deGrupo("Cardiología") },
+  { id: "img", nombre: "Otros estudios de imagen", tipo: "Imágenes diagnósticas", estudios: deGrupo("Otros estudios de imagen") },
+  { id: "otros", nombre: "Otros estudios diagnósticos", tipo: "Otros estudios diagnósticos", estudios: deGrupo("Otros") },
+];
+
+export const LADOS_ESTUDIO = ["Derecho", "Izquierdo", "Bilateral"] as const;
+/** "Radiografía de mano, lado derecho · Frente y oblicua" */
+export function nombreEstudioOrden(e: EstudioOpcion, lado?: string, proyecciones: string[] = []) {
+  const base = !lado ? e.nombre : lado === "Bilateral" ? `${e.nombre}, bilateral` : `${e.nombre}, lado ${lado.toLowerCase()}`;
+  if (!proyecciones.length) return base;
+  const p = proyecciones.map((x, i) => (i ? x.toLowerCase() : x));
+  return `${base} · ${p.length > 1 ? `${p.slice(0, -1).join(", ")} y ${p[p.length - 1]}` : p[0]}`;
+}
