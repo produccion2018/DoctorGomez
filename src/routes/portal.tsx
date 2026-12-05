@@ -701,6 +701,32 @@ function useRecordatoriosMedicacion(ctx: Ctx, habilitado: boolean) {
   }, [habilitado, id]);
 }
 
+/* ---------- Consejos médicos (Inicio) ---------- */
+/** Para sumar una recomendación nueva, agregue un elemento a esta lista: se muestra sola en el Inicio del portal. */
+const CONSEJOS_MEDICOS: { id: string; categoria: string; icon: LucideIcon; tono: string; texto: string }[] = [
+  {
+    id: "presion",
+    categoria: "Control de presión arterial",
+    icon: HeartPulse,
+    tono: "bg-rose-500/10 text-rose-600 dark:text-rose-400",
+    texto: "Mida su presión arterial regularmente y a la misma hora, sentado y después de cinco minutos de reposo.",
+  },
+  {
+    id: "renal",
+    categoria: "Cuidado renal",
+    icon: Droplets,
+    tono: "bg-sky-500/10 text-sky-600 dark:text-sky-400",
+    texto: "Evite tomar antiinflamatorios (diclofenaco, ibuprofeno, entre otros) sin indicación médica. Disminuya o elimine el consumo de sal y mantenga una adecuada hidratación, con una ingesta de agua de al menos 2 litros diarios, salvo indicación médica diferente.",
+  },
+  {
+    id: "peso",
+    categoria: "Control del peso",
+    icon: Scale,
+    tono: "bg-amber-500/10 text-amber-600 dark:text-amber-400",
+    texto: "Si aumenta más de 2 kilos de peso en pocos días o presenta hinchazón en los pies, informe a su médico.",
+  },
+];
+
 /* ---------- Avisos (campana) ---------- */
 function useAvisos(ctx: Ctx) {
   const out: { titulo: string; texto: string; icon: LucideIcon; tono: Tono; ir: Seccion }[] = [];
@@ -1003,16 +1029,22 @@ function Inicio({ ctx }: { ctx: Ctx }) {
             </div>
           </Tarjeta>
           <Tarjeta>
-            <Subtitulo icon={Stethoscope}>Consejos de sus médicos</Subtitulo>
-            <ul className="space-y-3 text-sm">
-              {[
-                { i: HeartPulse, c: "text-rose-500", t: "Mida su presión siempre a la misma hora, sentado y después de 5 minutos de reposo." },
-                { i: Droplets, c: "text-sky-500", t: "Cuide sus riñones: evite los antiinflamatorios sin indicación médica y modere la sal." },
-                { i: Scale, c: "text-amber-500", t: "Si sube más de 2 kg en pocos días o se le hinchan los pies, avísele a su médico." },
-              ].map((x) => (
-                <li key={x.t} className="flex gap-3"><x.i className={`mt-0.5 size-4 shrink-0 ${x.c}`} /><span className="text-muted-foreground">{x.t}</span></li>
+            <div className="mb-4 flex items-center justify-between gap-3 [&>h2]:mb-0">
+              <Subtitulo icon={Stethoscope}>Consejos médicos</Subtitulo>
+              <span className="rounded-full bg-secondary px-2.5 py-1 text-[11px] font-semibold text-muted-foreground dark:bg-white/5">{CONSEJOS_MEDICOS.length} recomendaciones</span>
+            </div>
+            <ul className="space-y-3">
+              {CONSEJOS_MEDICOS.map((x) => (
+                <li key={x.id} className="flex gap-3 rounded-2xl border border-border/60 bg-background/50 p-3.5 dark:border-white/10 dark:bg-white/[0.02]">
+                  <span className={`flex size-9 shrink-0 items-center justify-center rounded-xl ${x.tono}`}><x.icon className="size-4" /></span>
+                  <span className="min-w-0">
+                    <span className="block text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{x.categoria}</span>
+                    <span className="mt-0.5 block text-sm leading-relaxed text-foreground/85">{x.texto}</span>
+                  </span>
+                </li>
               ))}
             </ul>
+            <p className="mt-4 text-xs text-muted-foreground">Recomendaciones generales. Si su médico le indicó otra cosa, siga la indicación de su médico.</p>
           </Tarjeta>
         </div>
       </div>
