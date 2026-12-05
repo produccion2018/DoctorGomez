@@ -8,6 +8,7 @@ import {
   Check,
   CheckCircle2,
   Clock,
+  MapPin,
   MessageCircle,
   ShieldCheck,
   Stethoscope,
@@ -17,7 +18,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { CalendarioMes, SelectorHorarios, PageHero, PublicLayout, waLink } from "@/components/site/PublicLayout";
 import { DOCTORS, ESPECIALIDADES, fotoDoctor, iconoEspecialidad } from "@/data/clinic";
-import { ADMINS, leerDato, KEY_AGENDA, KEY_SITIO, fijarCierres, type DatosSitio, TIPOS_DOC, nombrePropio, limpiarDoc, limpiarDocTipo, hora12, agendaDe, atiendeEl, auditar, horariosDelDia, proximosDias, resumenAgenda, proximoDiaTexto, profesionalesAgenda, useDato, type Agendas, ocupadosServidor, reservarTurnoWeb } from "@/lib/auth-local";
+import { ADMINS, leerDato, KEY_AGENDA, KEY_SITIO, fijarCierres, type DatosSitio, TIPOS_DOC, nombrePropio, limpiarDoc, limpiarDocTipo, hora12, agendaDe, atiendeEl, auditar, horariosDelDia, proximosDias, resumenAgenda, proximoDiaTexto, profesionalesAgenda, useDato, type Agendas, KEY_SUCURSALES, sucursalesDe, agendaEnSucursal, type Sucursal, ocupadosServidor, reservarTurnoWeb } from "@/lib/auth-local";
 
 type Busqueda = { doctor?: string | undefined; especialidad?: string | undefined };
 
@@ -82,6 +83,14 @@ function Turnos() {
   const [listo, setListo] = useState<TurnoGuardado | null>(null);
   const [agendas] = useDato<Agendas>(KEY_AGENDA, {});
   const [sitioCierres] = useDato<Partial<DatosSitio>>(KEY_SITIO, {});
+  // Sedes: si hay más de una activa, el paciente elige primero dónde quiere atenderse
+  const [sucursalesDato] = useDato<Sucursal[]>(KEY_SUCURSALES, []);
+  const todasSedes = sucursalesDe(sucursalesDato);
+  const principal = todasSedes[0]!.id;
+  const sedes = todasSedes.filter((x, i) => i === 0 || x.activa);
+  const [sede, setSede] = useState<string | null>(null);
+  const sedeElegida = sedes.length > 1 ? sede : null;
+  const agendaDeSede = (id: string) => agendaEnSucursal(agendaDe(agendas, id), sedeElegida, principal);
   fijarCierres((sitioCierres.cierres ?? []).map((c) => c.fecha));
 
   // Preselección desde los links (?especialidad= o ?doctor=)
@@ -147,12 +156,12 @@ function Turnos() {
     ? todos.filter((d) => (d.esp === null ? especialidad.doctorIds.includes(d.id) : sinTilde(d.esp) === sinTilde(especialidad.nombre)))
     : todos;
 
-  const agenda = doctor ? agendaDe(agendas, doctor.agendaId) : null;
+  const agenda = doctor ? agendaDeSede(doctor.agendaId) : null;
   const servicio = especialidad?.nombre ?? null;
-  const fechas = useMemo(() => (agenda ? proximosDias(agenda, 60, servicio).map((f) => new Date(f + "T12:00:00")) : ([] as Date[])), [agenda, servicio, sitioCierres]);
+  const fechas = useMemo(() => (agenda ? proximosDias(agenda, 60, servicio).map((f) => new Date(f + "T12:00:00")) : ([] as Date[])), [agenda, servicio, sitioCierres, sedeElegida]);
   /** ¿Algún profesional atiende esa especialidad en línea? */
   const disponible = (nombre: string, ids: string[]) =>
-    todos.some((d) => (d.esp === null ? ids.includes(d.id) : sinTilde(d.esp) === sinTilde(nombre)) && proximosDias(agendaDe(agendas, d.agendaId), 1, nombre).length > 0);
+    todos.some((d) => (d.esp === null ? ids.includes(d.id) : sinTilde(d.esp) === sinTilde(nombre)) && proximosDias(agendaDeSede(d.agendaId), 1, nombre).length > 0);
 
   const horarios = useMemo(() => {
     if (!doctor || !fecha || !agenda || !atiendeEl(agenda, fecha, servicio)) return [] as { h: string; libre: boolean }[];
@@ -164,7 +173,7 @@ function Turnos() {
       h,
       libre: !ocupados.some((t) => t.doctor === nom && t.fecha === fecha && t.hora === h && t.estado !== "Cancelado") && !(esHoy && h <= hhmm),
     }));
-  }, [doctor, fecha, ocupados, agenda, servicio, sitioCierres]);
+  }, [doctor, fecha, ocupados, agenda, servicio, sitioCierres, sedeElegida]);
 
   const confirmar = async (e: FormEvent) => {
     e.preventDefault();
@@ -251,7 +260,7 @@ function Turnos() {
     );
   }
 
-  const puedeSeguir = [!!esp, !!doc, !!fecha && !!hora, true][paso];
+  const puedeSeguir = [!!esp && (sedes.length < 2 || !!sede), !!doc, !!fecha && !!hora, true][paso];
 
   return (
     <PublicLayout>
@@ -290,6 +299,26 @@ function Turnos() {
           <div key={paso} className="min-w-0 animate-in fade-in slide-in-from-right-4 duration-500">
             {paso === 0 && (
               <div>
+                {sedes.length > 1 && (
+                  <div className="mb-8">
+                    <h2 className="text-2xl">¿En qué sede quiere atenderse?</h2>
+                    <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                      {sedes.map((x) => {
+                        const on = sede === x.id;
+                        return (
+                          <button key={x.id} type="button" onClick={() => { setSede(x.id); setDoc(null); setFecha(null); setHora(null); }} className={`flex items-center gap-3 rounded-2xl border p-4 text-left transition-all duration-300 ${on ? "border-primary bg-secondary/60 shadow-elevated ring-4 ring-primary/10" : "border-border bg-card hover:border-primary/40"}`}>
+                            <span className={`flex size-10 shrink-0 items-center justify-center rounded-xl ${on ? "gradient-deep text-white" : "bg-secondary text-primary"}`}><MapPin className="size-5" /></span>
+                            <span className="min-w-0">
+                              <span className="block font-semibold leading-tight">{x.nombre}</span>
+                              {(x.direccion || x.ciudad) && <span className="mt-0.5 block truncate text-xs text-muted-foreground">{[x.direccion, x.ciudad].filter(Boolean).join(" · ")}</span>}
+                            </span>
+                            {on && <CheckCircle2 className="ml-auto size-5 shrink-0 text-primary" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
                 <h2 className="text-2xl">¿Qué especialidad necesita?</h2>
                 <div className="mt-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
                   {ESPECIALIDADES.map((e) => {
@@ -326,7 +355,7 @@ function Turnos() {
                 <div className="mt-6 grid gap-5 md:grid-cols-2">
                   {doctoresDisp.map((d) => {
                     const on = doc === d.id;
-                    const ag = agendaDe(agendas, d.agendaId);
+                    const ag = agendaDeSede(d.agendaId);
                     const sinAgenda = !ag.activo || proximosDias(ag, 15, servicio).length === 0;
                     return (
                       <button
@@ -451,6 +480,15 @@ function Turnos() {
                     <p className="font-medium">{doctor?.nombre ?? "—"}</p>
                   </div>
                 </div>
+                {sedes.length > 1 && (
+                  <div className="flex items-center gap-3">
+                    <span className="flex size-11 items-center justify-center rounded-xl bg-secondary text-primary"><MapPin className="size-5" /></span>
+                    <div>
+                      <p className="text-xs text-muted-foreground">Sede</p>
+                      <p className="font-medium">{sedes.find((x) => x.id === sede)?.nombre ?? "—"}</p>
+                    </div>
+                  </div>
+                )}
                 <div className="flex items-center gap-3">
                   <span className="flex size-11 items-center justify-center rounded-xl bg-secondary text-primary"><CalendarDays className="size-5" /></span>
                   <div>

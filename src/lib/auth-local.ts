@@ -420,7 +420,7 @@ export function guardarDato<T>(key: string, val: T) {
 }
 
 /** Datos que viven en el servidor y se ven en la web pública. */
-const SINCRONIZADOS = ["gb_sitio", "gb_agenda", "gb_firmas", "gb_automatizaciones", "gb_automatizaciones_hechas", "gb_permisos", "gb_interop", "gb_facturacion", "gb_tarifas"];
+const SINCRONIZADOS = ["gb_sitio", "gb_agenda", "gb_sucursales", "gb_firmas", "gb_automatizaciones", "gb_automatizaciones_hechas", "gb_permisos", "gb_interop", "gb_facturacion", "gb_tarifas"];
 const INTERNOS = ["gb_firmas", "gb_automatizaciones", "gb_automatizaciones_hechas", "gb_permisos", "gb_interop", "gb_facturacion", "gb_tarifas"];
 const traidos = new Map<string, Promise<void>>();
 
@@ -750,7 +750,7 @@ export type AgendaDoctor = {
 };
 export type RangoDia = { desde: string; hasta: string; pausaDesde?: string; pausaHasta?: string };
 /** servicio "*" = agenda vieja sin especialidad: sirve para cualquiera de sus especialidades. */
-export type BloqueAgenda = { id: string; dia: number; desde: string; hasta: string; servicio: string; duracion: number };
+export type BloqueAgenda = { id: string; dia: number; desde: string; hasta: string; servicio: string; duracion: number; /** Sede donde atiende ese bloque (vacío = sede principal). */ sucursalId?: string };
 export type Agendas = Record<string, AgendaDoctor>;
 export const KEY_AGENDA = "gb_agenda";
 export const NOMBRES_DIA = ["Domingo", "Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado"];
@@ -895,6 +895,51 @@ export function proximoDiaTexto(a: AgendaDoctor, servicio?: string | null): stri
   return f ? new Date(f + "T12:00:00").toLocaleDateString("es-CO", { weekday: "short", day: "numeric", month: "short" }) : null;
 }
 
+/* ---------- Sucursales (una sola organización con varias sedes) ---------- */
+export type Sucursal = {
+  id: string;
+  nombre: string;
+  ciudad: string;
+  direccion: string;
+  telefono: string;
+  horario: string;
+  activa: boolean;
+  /** Personal (ids) que trabaja SOLO en esta sede. Quien no figura en ninguna, ve todas. */
+  personal?: string[];
+  creada?: string;
+};
+export const KEY_SUCURSALES = "gb_sucursales";
+export const SUCURSAL_PRINCIPAL: Sucursal = { id: "valledupar", nombre: "Valledupar", ciudad: "Valledupar", direccion: "", telefono: "", horario: "", activa: true };
+/** Lista de sedes: si todavía no se cargó ninguna, existe la principal (Valledupar). */
+export function sucursalesDe(lista: Sucursal[] | null | undefined): Sucursal[] {
+  return lista && lista.length ? lista : [SUCURSAL_PRINCIPAL];
+}
+/** La primera sede es la principal: los datos viejos sin sede le pertenecen. */
+export const principalDe = (lista: Sucursal[] | null | undefined) => sucursalesDe(lista)[0]!.id;
+export const sucursalDe = (x: { sucursalId?: string | undefined } | null | undefined, lista: Sucursal[] | null | undefined) => x?.sucursalId || principalDe(lista);
+/** Sedes donde puede trabajar una persona (todas si no está asignada a ninguna). */
+export function sucursalesDePersona(lista: Sucursal[] | null | undefined, personaId: string | undefined): string[] {
+  const todas = sucursalesDe(lista);
+  const suyas = personaId ? todas.filter((s) => s.personal?.includes(personaId)).map((s) => s.id) : [];
+  return suyas.length ? suyas : todas.map((s) => s.id);
+}
+/** La agenda del profesional solo con los bloques de esa sede (sin sede = todas). */
+export function agendaEnSucursal(a: AgendaDoctor, sucursalId: string | null | undefined, principal: string): AgendaDoctor {
+  if (!sucursalId) return a;
+  return { ...a, bloques: bloquesDe(a).filter((b) => (b.sucursalId || principal) === sucursalId) };
+}
+/** Sede de un horario de la agenda (la del bloque que contiene esa hora). */
+export function sucursalEn(a: AgendaDoctor, fecha: string, hora: string, principal: string): string {
+  const dia = new Date(fecha + "T12:00:00").getDay();
+  const b = bloquesDe(a).find((x) => x.dia === dia && horasDeBloque(x).includes(hora));
+  return b?.sucursalId || principal;
+}
+/** Sedes donde atiende un profesional (según sus bloques). */
+export function sucursalesDeAgenda(a: AgendaDoctor, principal: string): string[] {
+  const ids = [...new Set(bloquesDe(a).map((b) => b.sucursalId || principal))];
+  return ids.length ? ids : [principal];
+}
+
 /* ---------- Portal del paciente ---------- */
 export type EstadoAcceso = "Invitado" | "Activo" | "Revocado";
 export type PacientePortal = {
@@ -1033,6 +1078,8 @@ export type Cobro = {
   valor: number;
   pagos: PagoParcial[];
   obraSocial?: string;
+  /** Sede donde se cobró (vacío = sede principal). */
+  sucursalId?: string;
   /** Atención por EPS: qué paga el paciente (cuota moderadora o copago), cuánto queda a cargo de la EPS y la autorización. */
   tipoPagoEps?: (typeof TIPOS_PAGO_EPS)[number];
   aCargoEps?: number;
@@ -1050,6 +1097,8 @@ export type CierreCaja = {
   nota: string;
   registradoPor: string;
   creado: string;
+  /** Sede de esta caja (vacío = sede principal). */
+  sucursalId?: string;
 };
 export const KEY_COBROS = "gb_cobros";
 export const KEY_EQUIPO = "gb_equipo";

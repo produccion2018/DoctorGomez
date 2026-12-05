@@ -9,13 +9,13 @@ export type PersonalServidor = { id: string; nombre: string; documento?: string;
 type Resultado<T = object> = ({ ok: true } & T) | { ok: false; error: string };
 
 /** Datos que cualquiera puede leer (se muestran en la web pública). */
-const PUBLICOS = ["gb_sitio", "gb_agenda"] as const;
+const PUBLICOS = ["gb_sitio", "gb_agenda", "gb_sucursales"] as const;
 /** Datos internos: los lee y guarda cualquier persona del equipo con sesión. */
 const PRIVADOS = ["gb_firmas", "gb_automatizaciones", "gb_automatizaciones_hechas"] as const;
 /** Datos internos que solo los médicos pueden modificar. */
 const PRIVADOS_MEDICOS = ["gb_permisos", "gb_interop", "gb_facturacion", "gb_tarifas"] as const;
 /** Datos que solo los médicos administradores pueden modificar. */
-const SOLO_MEDICOS = ["gb_sitio", "gb_agenda"] as const;
+const SOLO_MEDICOS = ["gb_sitio", "gb_agenda", "gb_sucursales"] as const;
 const ADMINS_IDS = ["alonso", "alberto"];
 
 import { permiteColeccion, nivelPersona, AREA_DIRECCION, AREAS_MEDICAS, type Permisos } from "./permisos";
@@ -911,7 +911,8 @@ export const leerColeccion = createServerFn({ method: "GET" })
       : data.coleccion === "gb_pacientes" ? l.map((x) => sinClave(x) as T)
       : l;
     // Personal que ve toda la colección: solo se baja lo que cambió desde la última vez (rápido y liviano con miles de pacientes)
-    const filtrada = q.tipo === "paciente" || (q.tipo === "staff" && !q.medico && AREAS_MEDICAS.includes(q.area) && COLECCIONES_CON_PACIENTE.includes(data.coleccion));
+    const sedes = POR_SEDE.includes(data.coleccion) ? await sedesDe(q) : null;
+    const filtrada = !!sedes || q.tipo === "paciente" || (q.tipo === "staff" && !q.medico && AREAS_MEDICAS.includes(q.area) && COLECCIONES_CON_PACIENTE.includes(data.coleccion));
     if (data.desde && !Number.isNaN(Date.parse(data.desde)) && !filtrada && data.coleccion !== "gb_audit") {
       const r = await c.leerDesde(data.coleccion, new Date(data.desde).toISOString());
       return { ok: true, json: JSON.stringify(await nombresBienEscritos(data.coleccion, sinDocs(r.filas))), ids: JSON.stringify(r.ids), marca: r.marca };
@@ -923,6 +924,8 @@ export const leerColeccion = createServerFn({ method: "GET" })
       const ambito = await ambitoEspecialidad(c, q);
       filas = filas.filter((f) => ambito(f, data.coleccion));
     }
+    // Personal asignado a una o más sedes: solo las citas, cobros y cajas de esas sedes
+    if (sedes) filas = filas.filter((f) => enSede(f, sedes));
     if (q.tipo === "paciente") {
       if (data.coleccion === "gb_pacientes") filas = filas.filter((p) => p.id === q.id);
       else if (c.DEL_PACIENTE.includes(data.coleccion)) filas = filas.filter((t) => t["pacienteId"] === q.id);
@@ -1002,6 +1005,21 @@ export const aplicarCambios = createServerFn({ method: "POST" })
       if (!(await areaPermite(q, data.coleccion, "editar"))) {
         await (await acceso()).auditar(q.nombre, "Cambio bloqueado por permisos", `${q.area || "Sin área"} · ${data.coleccion.replace("gb_", "")}`);
         return { ok: false, error: `Su área (${q.area || "sin área"}) no tiene permiso para modificar esto. Pídaselo a un médico administrador.` };
+      }
+      // Personal asignado a sedes: no toca citas, cobros ni cajas de otra sede
+      const sedesQ = POR_SEDE.includes(data.coleccion) ? await sedesDe(q) : null;
+      if (sedesQ) {
+        for (const f of filas) {
+          const previo = await c.uno(data.coleccion, f.id);
+          if (previo && !enSede(previo, sedesQ)) return { ok: false, error: "Ese registro es de otra sede." };
+          if (!f["sucursalId"]) f["sucursalId"] = sedesQ.ids[0];
+          if (data.coleccion === "gb_turnos") await fijarSucursal(f); // la sede la define la agenda del profesional
+          if (!enSede(f, sedesQ)) return { ok: false, error: "Ese horario es de otra sede." };
+        }
+        for (const id of data.borrar) {
+          const previo = await c.uno(data.coleccion, id);
+          if (previo && !enSede(previo, sedesQ)) return { ok: false, error: "Ese registro es de otra sede." };
+        }
       }
       // Médicos invitados: solo cambian o borran lo que cargaron ellos (nunca lo de otra especialidad)
       const AUTOR: Record<string, string> = { gb_evoluciones: "doctor", gb_recetas: "doctor", gb_laboratorio: "doctor", gb_estudios: "cargadoPor", gb_estudios_dx: "cargadoPor" };
@@ -1161,7 +1179,40 @@ async function yaTieneCitaEseDia(doctor: string, fecha: string, quien: { dni?: s
 }
 
 /** Guarda una cita y traduce el choque con el índice único en un mensaje claro. */
+/** Colecciones que se separan por sede. */
+const POR_SEDE = ["gb_turnos", "gb_cobros", "gb_cierres"];
+/** Sedes que puede ver una persona del equipo: null = todas (médicos, Dirección y quien no está asignado a ninguna). */
+async function sedesDe(q: NonNullable<Quien>): Promise<{ ids: string[]; principal: string } | null> {
+  if (q.tipo !== "staff" || q.medico || q.area === AREA_DIRECCION) return null;
+  const lista = await sucursalesGuardadas();
+  const suyas = lista.filter((x) => x.personal?.includes(q.id)).map((x) => x.id);
+  return suyas.length && suyas.length < lista.length ? { ids: suyas, principal: lista[0]!.id } : null;
+}
+const enSede = (f: Record<string, unknown>, s: { ids: string[]; principal: string }) => s.ids.includes(String(f["sucursalId"] || s.principal));
+
+/** Sedes guardadas (la primera es la principal). */
+async function sucursalesGuardadas() {
+  const sql = await (await modulo()).db();
+  const filas = (await sql`SELECT valor FROM datos WHERE clave = 'gb_sucursales'`) as { valor: import("./auth-local").Sucursal[] | null }[];
+  return (await import("./auth-local")).sucursalesDe(filas[0]?.valor);
+}
+
+/** La sede de una cita sale de la agenda del profesional (el bloque de ese horario). Sobreturnos: la que vino o la principal. */
+async function fijarSucursal(t: Record<string, unknown>) {
+  const L = await import("./auth-local");
+  const lista = await sucursalesGuardadas();
+  const principal = lista[0]!.id;
+  const sql = await (await modulo()).db();
+  const filas = (await sql`SELECT valor FROM datos WHERE clave = 'gb_agenda'`) as { valor: Record<string, never> | null }[];
+  const agendas = filas[0]?.valor ?? {};
+  const prof = L.profesionalesAgenda(agendas).find((p) => p.nombre === t["doctor"]);
+  const enAgenda = prof && L.horariosDelDia(L.agendaDe(agendas, prof.id), String(t["fecha"])).includes(String(t["hora"]));
+  if (prof && enAgenda) t["sucursalId"] = L.sucursalEn(L.agendaDe(agendas, prof.id), String(t["fecha"]), String(t["hora"]), principal);
+  else if (!lista.some((x) => x.id === t["sucursalId"])) t["sucursalId"] = principal;
+}
+
 async function guardarCita(c: Awaited<ReturnType<typeof colecciones>>, t: Record<string, unknown> & { id: string }, verificar = true) {
+  await fijarSucursal(t);
   try {
     if (verificar && t["estado"] !== "Cancelado") {
       if (!(await c.guardarCitaUnica(t))) return "Ese horario se acaba de ocupar. Elija otro.";

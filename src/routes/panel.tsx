@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type FormEvent, type PointerEvent as RPointerEvent, type ReactNode, type SetStateAction, type CSSProperties } from "react";
+import { Fragment, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type Dispatch, type FormEvent, type PointerEvent as RPointerEvent, type ReactNode, type SetStateAction, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { subirAudioServidor, firmaSubidaMusica, asistenteIA, ejecutarIA, buscarMedicamentosInvima, type PrincipioInvima, type ProductoInvima } from "@/lib/servidor";
@@ -133,6 +133,7 @@ import {
   Moon,
   Sun,
   Gauge,
+  MapPin,
 } from "lucide-react";
 import { buscarExamenes, examenPorNombre, normExamen, type TipoMuestra, CURACIONES, ZONAS_CUERPO, ZONA_FEMENINA, MATERIALES_CURACION, sugerir } from "@/data/examenes";
 import { MOTIVOS_CONSULTA, SINTOMAS, EXAMEN_FISICO, CONDUCTA, FRECUENCIAS, DURACIONES, VIAS, sugerirFrase, completarFrase, frasesDe, horariosDeFrecuencia, ESTUDIOS_DIAGNOSTICOS, type TipoOrden } from "@/data/sugerencias";
@@ -198,6 +199,13 @@ import {
   subirDocumento,
   abrirDocumento,
   codigoReceta,
+  KEY_SUCURSALES,
+  SUCURSAL_PRINCIPAL,
+  sucursalesDe,
+  sucursalesDePersona,
+  agendaEnSucursal,
+  sucursalesDeAgenda,
+  type Sucursal,
   exportarPaciente,
   borrarDocumento,
   type DocumentoPaciente,
@@ -321,7 +329,7 @@ export const Route = createFileRoute("/panel")({
 
 /* ---------- Tipos y datos de ejemplo ---------- */
 type Estado = "Pendiente" | "Confirmado" | "Atendido" | "Cancelado" | "Vencida";
-type Turno = { id: string; fecha: string; hora: string; paciente: string; doctor: string; motivo: string; estado: Estado; telefono?: string; email?: string; origen?: "web" | "panel" | "portal"; pacienteId?: string; dni?: string; tipoDoc?: string; recordado1?: string; recordado2?: string; recordado1Canal?: string; recordado2Canal?: string; llegada?: string; enAtencion?: string; finAtencion?: string; ausente?: boolean; reprogramadaDe?: string };
+type Turno = { id: string; fecha: string; hora: string; paciente: string; doctor: string; motivo: string; estado: Estado; sucursalId?: string; telefono?: string; email?: string; origen?: "web" | "panel" | "portal"; pacienteId?: string; dni?: string; tipoDoc?: string; recordado1?: string; recordado2?: string; recordado1Canal?: string; recordado2Canal?: string; llegada?: string; enAtencion?: string; finAtencion?: string; ausente?: boolean; reprogramadaDe?: string };
 type Mov = { id: string; fecha: string; concepto: string; tipo: "Ingreso" | "Egreso"; monto: number };
 type Tab = "resumen" | "turnos" | "triage" | "padron" | "historia" | "recetas" | "laboratorio" | "horarios" | "pacientes" | "finanzas" | "facturacion" | "analitica" | "automatizaciones" | "permisos" | "asistente" | "auditoria" | "sitio" | "comunicacion" | "ministerio" | "estudios";
 type LogFn = (accion: string, detalle?: string) => void;
@@ -571,6 +579,46 @@ const TITULOS: Record<Tab, [string, string]> = {
   sitio: ["Sitio web", "Datos de contacto, horario de la clínica y música de espera que se ven en la web."],
 };
 
+/* ---------- Sede que se está mirando en el panel (solo cuando hay más de una) ---------- */
+type SedeVista = { vista: string | null; principal: string; lista: Sucursal[] };
+const SedeCtx = createContext<SedeVista>({ vista: null, principal: SUCURSAL_PRINCIPAL.id, lista: [SUCURSAL_PRINCIPAL] });
+/**
+ * Como useDato, pero muestra solo lo de la sede elegida. Los cambios se aplican sobre la lista completa
+ * y lo nuevo queda en la sede elegida (o en la de la cita, si tiene).
+ */
+function useDatoSede<T extends { id: string; sucursalId?: string; turnoId?: string }>(key: string, fallback: T[]) {
+  const { vista, principal } = useContext(SedeCtx);
+  const [todos, setTodos] = useDato<T[]>(key, fallback);
+  const visibles = useMemo(() => (vista ? todos.filter((x) => (x.sucursalId || principal) === vista) : todos), [todos, vista, principal]);
+  const set = useCallback(
+    (fn: (prev: T[]) => T[]) =>
+      setTodos((prev) => {
+        const antes = new Set(prev.map((x) => x.id));
+        const out = fn(prev);
+        const citas = out.some((x) => !antes.has(x.id) && !x.sucursalId && x.turnoId) ? leerDato<Turno[]>("gb_turnos", []) : [];
+        return out.map((x) => {
+          if (antes.has(x.id) || x.sucursalId) return x;
+          const deCita = x.turnoId ? citas.find((t) => t.id === x.turnoId)?.sucursalId : undefined;
+          const sede = deCita || vista;
+          return sede ? { ...x, sucursalId: sede } : x;
+        });
+      }),
+    [setTodos, vista],
+  );
+  return [visibles, set] as const;
+}
+
+/** Agendas de los profesionales vistas desde la sede elegida (solo los horarios de esa sede). */
+function useAgendasSede(): Agendas {
+  const { vista, principal } = useContext(SedeCtx);
+  const [agendas] = useDato<Agendas>(KEY_AGENDA, {});
+  return useMemo(() => {
+    if (!vista) return agendas;
+    const ids = [...new Set([...Object.keys(agendas), ...profesionalesAgenda(agendas).map((p) => p.id)])];
+    return Object.fromEntries(ids.map((id) => [id, agendaEnSucursal(agendaDe(agendas, id), vista, principal)]));
+  }, [agendas, vista, principal]);
+}
+
 /* ---------- Panel principal ---------- */
 function Panel() {
   const navigate = useNavigate();
@@ -586,7 +634,28 @@ function Panel() {
   const [pacSel, setPacSel] = useState<string | null>(null);
   const [focoTurnos, setFocoTurnos] = useState<FocoTurnos>(null);
   const [turnos, setTurnosDato] = useDato<Turno[]>("gb_turnos", SEED_TURNOS);
-  const setTurnos = useCallback((v: SetStateAction<Turno[]>) => setTurnosDato((p) => (typeof v === "function" ? (v as (x: Turno[]) => Turno[])(p) : v)), [setTurnosDato]);
+  // Sedes: el selector aparece solo cuando hay más de una
+  const [sucursalesDato] = useDato<Sucursal[]>(KEY_SUCURSALES, []);
+  const sedes = useMemo(() => sucursalesDe(sucursalesDato).filter((x, i) => i === 0 || x.activa), [sucursalesDato]);
+  const principalSede = sedes[0]!.id;
+  const [vistaGuardada, setVistaGuardada] = useState<string>(() => (typeof window !== "undefined" ? localStorage.getItem("gb_sede_vista") ?? "" : ""));
+  const sedesMias = useMemo(() => (!user ? [] : user.rol === "medico" || user.area === "Dirección general" ? sedes.map((x) => x.id) : sucursalesDePersona(sedes, user.id)), [sedes, user]);
+  const vistaSede = sedes.length < 2 ? null : sedesMias.length === 1 ? sedesMias[0]! : sedesMias.includes(vistaGuardada) ? vistaGuardada : null;
+  const elegirSede = (id: string) => { setVistaGuardada(id); try { localStorage.setItem("gb_sede_vista", id); } catch { /* nada */ } };
+  const sedeCtx = useMemo<SedeVista>(() => ({ vista: vistaSede, principal: principalSede, lista: sedes }), [vistaSede, principalSede, sedes]);
+  const turnosSede = useMemo(() => (vistaSede ? turnos.filter((t) => (t.sucursalId || principalSede) === vistaSede) : turnos), [turnos, vistaSede, principalSede]);
+  // Citas nuevas (sobreturnos incluidos) quedan en la sede que se está mirando; las de agenda las corrige el servidor
+  const setTurnos = useCallback(
+    (v: SetStateAction<Turno[]>) =>
+      setTurnosDato((p) => {
+        const out = typeof v === "function" ? (v as (x: Turno[]) => Turno[])(p) : v;
+        if (!vistaSede) return out;
+        const antes = new Set(p.map((t) => t.id));
+        return out.map((t) => (antes.has(t.id) || t.sucursalId ? t : { ...t, sucursalId: vistaSede }));
+      }),
+    [setTurnosDato, vistaSede],
+  );
+
   const [movsTodos, setMovsDato] = useDato<Mov[]>("gb_movs", []);
   const movs = useMemo(() => movsTodos.filter((m) => !esEjemploMov(m)), [movsTodos]);
   const setMovs = useCallback((v: SetStateAction<Mov[]>) => setMovsDato((p) => (typeof v === "function" ? (v as (x: Mov[]) => Mov[])(p.filter((m) => !esEjemploMov(m))) : v)), [setMovsDato]);
@@ -882,6 +951,7 @@ function Panel() {
   );
 
   return (
+    <SedeCtx.Provider value={sedeCtx}>
     <div className="saas pn-root pn-bg isolate min-h-screen bg-[#eaf0f9] text-foreground lg:grid lg:grid-cols-[280px_1fr] dark:bg-[#070d1a]" style={{ ["--acc" as string]: FONDOS[tab].a }}>
       <style>{`
         @keyframes pn-up { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: translateY(0); } }
@@ -1083,29 +1153,42 @@ function Panel() {
               <p className="text-sm text-muted-foreground">{subtitulo}</p>
             </div>
           </div>
+          <div className="flex flex-wrap items-center gap-2">
+          {sedes.length > 1 && (sedesMias.length > 1 ? (
+            <label className="inline-flex items-center gap-2 rounded-full border border-border bg-card/80 py-1 pl-3 pr-1 text-xs text-muted-foreground shadow-sm backdrop-blur">
+              <MapPin className="size-3.5" /> Sede
+              <select value={vistaSede ?? ""} onChange={(e) => elegirSede(e.target.value)} className="h-7 rounded-full bg-transparent px-2 text-xs font-semibold text-foreground outline-none" aria-label="Sede que se muestra">
+                <option value="">Todas</option>
+                {sedes.filter((x) => sedesMias.includes(x.id)).map((x) => <option key={x.id} value={x.id}>{x.nombre}</option>)}
+              </select>
+            </label>
+          ) : (
+            <span className="inline-flex items-center gap-2 rounded-full border border-border bg-card/80 px-3 py-1.5 text-xs font-semibold shadow-sm backdrop-blur"><MapPin className="size-3.5" /> {sedes.find((x) => x.id === vistaSede)?.nombre}</span>
+          ))}
           <span className="inline-flex items-center gap-2 rounded-full border border-border bg-card/80 px-3 py-1.5 text-xs text-muted-foreground shadow-sm backdrop-blur">
             <span className="pn-online relative size-2 rounded-full bg-emerald-500" /> Datos actualizados
           </span>
+          </div>
         </div>
 
         {esEnf && TABS_ENF.length === 0 && (
           <section className="pn-card p-6"><Vacio icon={KeyRound} titulo="Sin módulos habilitados" texto={`Pídale a un médico que le habilite módulos en Permisos → ${areaUsuario}.`} /></section>
         )}
-        {(!esEnf || TABS_ENF.length > 0) && tabVisible === "resumen" && <Resumen turnos={turnos} movs={movs} audit={audit} irA={setTab} abrirTurnos={(f) => { setFocoTurnos(f); irTab("turnos"); }} />}
-        {tabVisible === "turnos" && soloLectura("turnos") && <TurnosLectura turnos={turnos} />}
-        {tabVisible === "turnos" && !soloLectura("turnos") && <TurnosTab key={focoTurnos ?? "t"} turnos={turnos} setTurnos={setTurnos} log={log} user={user} foco={focoTurnos} irHorarios={permitido("horarios") ? irHorarios : undefined} />}
-        {tabVisible === "triage" && <TriageTab user={user} log={log} turnos={turnos} esMedico={!esEnf || esAreaMedica(user.area)} soloLectura={soloLectura("triage")} abrirHistoria={(id) => abrirPaciente("historia", id)} />}
+        {(!esEnf || TABS_ENF.length > 0) && tabVisible === "resumen" && <Resumen turnos={turnosSede} movs={movs} audit={audit} irA={setTab} abrirTurnos={(f) => { setFocoTurnos(f); irTab("turnos"); }} />}
+        {tabVisible === "turnos" && soloLectura("turnos") && <TurnosLectura turnos={turnosSede} />}
+        {tabVisible === "turnos" && !soloLectura("turnos") && <TurnosTab key={focoTurnos ?? "t"} turnos={turnosSede} setTurnos={setTurnos} log={log} user={user} foco={focoTurnos} irHorarios={permitido("horarios") ? irHorarios : undefined} />}
+        {tabVisible === "triage" && <TriageTab user={user} log={log} turnos={turnosSede} esMedico={!esEnf || esAreaMedica(user.area)} soloLectura={soloLectura("triage")} abrirHistoria={(id) => abrirPaciente("historia", id)} />}
         {tabVisible === "padron" && <PacientesDiaPadron key={pacSel ?? "pad"} user={user} log={log} turnos={turnos} setTurnos={setTurnos} abrir={abrirPaciente} inicial={pacSel} soloLectura={soloLectura("padron")} />}
         {tabVisible === "historia" && <HistoriaTab key={pacSel ?? "hc"} user={user} log={log} turnos={turnos} inicial={pacSel} soloLectura={soloLectura("historia") || (esEnf && !esAreaMedica(user.area))} notasEnf={esEnf && !esAreaMedica(user.area) && TABS_ENF.includes("triage") && !soloLectura("triage")} />}
         {tabVisible === "recetas" && <RecetasTab key={pacSel ?? "rx"} user={user} log={log} turnos={turnos} inicial={pacSel} />}
         {tabVisible === "laboratorio" && <LaboratorioTab key={pacSel ?? "lab"} user={user} log={log} turnos={turnos} inicial={pacSel} />}
         {tabVisible === "estudios" && <EstudiosTab user={user} log={log} turnos={turnos} soloLectura={soloLectura("estudios")} abrirEnHistoria={(id) => abrirPaciente("historia", id)} />}
         {tabVisible === "facturacion" && <FacturacionTab user={user} log={log} turnos={turnos} vista={factVista} setVista={setFactVista} />}
-        {tabVisible === "analitica" && <AnaliticaTab log={log} turnos={turnos} />}
+        {tabVisible === "analitica" && <AnaliticaTab log={log} turnos={turnosSede} />}
         {tabVisible === "automatizaciones" && <AutomatizacionesTab log={log} turnos={turnos} irA={irTab} />}
         {tabVisible === "horarios" && <HorariosTab key={horarioSel ?? "h"} user={user} log={log} puedeEditarOtros={!soloLectura("horarios")} inicial={horarioSel} />}
         {tabVisible === "pacientes" && <PacientesTab user={user} log={log} turnos={turnos} />}
-        {tabVisible === "finanzas" && <FinanzasTab movs={movs} setMovs={setMovs} log={log} turnos={turnos} user={user} vista={finVista} setVista={setFinVista} />}
+        {tabVisible === "finanzas" && <FinanzasTab movs={movs} setMovs={setMovs} log={log} turnos={turnosSede} user={user} vista={finVista} setVista={setFinVista} />}
         {tabVisible === "permisos" && <PermisosTab permisos={permisos} setPermisos={setPermisos} log={log} user={user} />}
         {tabVisible === "asistente" && <AsistenteTab turnos={turnos} movs={movs} permisos={permisos} audit={audit} log={log} user={user} />}
         {tabVisible === "auditoria" && <AuditoriaTab audit={audit} log={log} />}
@@ -1116,6 +1199,7 @@ function Panel() {
         {(user.rol === "medico" || user.area === "Dirección general") && <AsistenteVoz user={user} log={log} />}
       </main>
     </div>
+    </SedeCtx.Provider>
   );
 }
 
@@ -2188,7 +2272,7 @@ function RecordatoriosMedico({ turnos, columnas, irDia, irHorarios, log }: { tur
 
 function AgendaDia({ turnos, setTurnos, log, onCargaManual, irHorarios }: { turnos: Turno[]; setTurnos: Dispatch<SetStateAction<Turno[]>>; log: LogFn; onCargaManual: () => void; irHorarios?: ((id: string) => void) | undefined }) {
   const yo = sesionActual();
-  const [agendas] = useDato<Agendas>(KEY_AGENDA, {});
+  const agendas = useAgendasSede();
   const [dia, setDia] = useState(hoy());
   const [asignando, setAsignando] = useState<string | null>(null); // "doctor|hora"
   const [rapido, setRapido] = useState({ paciente: "", dni: "", telefono: "", motivo: "Consulta" });
@@ -2604,7 +2688,7 @@ function cruceCita(turnos: Turno[], agendas: Agendas, c: { id?: string; doctor: 
 
 /* ---------- Nueva cita (desde el botón del encabezado) ---------- */
 function NuevaCitaModal({ turnos, setTurnos, log, user, onCerrar, onCreada }: { turnos: Turno[]; setTurnos: Dispatch<SetStateAction<Turno[]>>; log: LogFn; user: SessionUser; onCerrar: () => void; onCreada: () => void }) {
-  const [agendas] = useDato<Agendas>(KEY_AGENDA, {});
+  const agendas = useAgendasSede();
   const conocidos = usePacientesClinica(turnos);
   const [esp, setEsp] = useState("");
   const [doc, setDoc] = useState("");
@@ -2792,7 +2876,7 @@ function TurnosTab({ turnos, setTurnos, log, user, foco = null, irHorarios }: { 
   }, [foco]);
   const [f, setF] = useState({ fecha: hoy(), hora: "", paciente: "", dni: "", telefono: "", doctor: ADMINS[0]!.nombre, motivo: "" });
   const conocidos = usePacientesClinica(turnos);
-  const [agendas] = useDato<Agendas>(KEY_AGENDA, {});
+  const agendas = useAgendasSede();
   const [otraHora, setOtraHora] = useState(false);
   const [manual, setManual] = useState(false);
   const profs = profesionalesAgenda(agendas);
@@ -3593,7 +3677,7 @@ function FinanzasResumen({ movs, setMovs, log }: { movs: Mov[]; setMovs: Dispatc
 type VistaFin = "resumen" | "cobros" | "caja";
 
 function FinanzasTab({ movs, setMovs, log, turnos, user, vista, setVista }: { movs: Mov[]; setMovs: Dispatch<SetStateAction<Mov[]>>; log: LogFn; turnos: Turno[]; user: SessionUser; vista: VistaFin; setVista: (v: VistaFin) => void }) {
-  const [cobros] = useDato<Cobro[]>(KEY_COBROS, []);
+  const [cobros] = useDatoSede<Cobro>(KEY_COBROS, []);
   // Los pagos de pacientes también cuentan como ingresos en el resumen.
   const movsTodos: Mov[] = [
     ...movs,
@@ -3780,8 +3864,8 @@ async function exportarFacturacionExcel(mes: string, facturas: Factura[]) {
 }
 
 function CobrosVista({ turnos, user, log }: { turnos: Turno[]; user: SessionUser; log: LogFn }) {
-  const [cobros, setCobros] = useDato<Cobro[]>(KEY_COBROS, []);
-  const [cierres] = useDato<CierreCaja[]>(KEY_CIERRES, []);
+  const [cobros, setCobros] = useDatoSede<Cobro>(KEY_COBROS, []);
+  const [cierres] = useDatoSede<CierreCaja>(KEY_CIERRES, []);
   const [padron] = useDato<PacienteClinica[]>(KEY_PADRON, []);
   const [tarifasG] = useDato<Tarifa[]>(KEY_TARIFAS, []);
   const quienes = useQuienCobra();
@@ -4122,9 +4206,9 @@ function nombrePanelDe(doctorId: string) {
 }
 
 function CajaVista({ user, log }: { user: SessionUser; log: LogFn }) {
-  const [cobros] = useDato<Cobro[]>(KEY_COBROS, []);
+  const [cobros] = useDatoSede<Cobro>(KEY_COBROS, []);
   const [equipo, setEquipo] = useDato<Persona[]>(KEY_EQUIPO, EQUIPO_INICIAL);
-  const [cierres, setCierres] = useDato<CierreCaja[]>(KEY_CIERRES, []);
+  const [cierres, setCierres] = useDatoSede<CierreCaja>(KEY_CIERRES, []);
   const quienes = useQuienCobra();
   const [dia, setDia] = useState(hoy());
   const [nuevo, setNuevo] = useState({ nombre: "", rol: "Secretaria" });
@@ -4747,6 +4831,7 @@ function SelectorHora({ value, onChange, label }: { value: string; onChange: (v:
 }
 
 function HorariosTab({ user, log, puedeEditarOtros, inicial = null }: { user: SessionUser; log: LogFn; puedeEditarOtros: boolean; inicial?: string | null }) {
+  const { lista: sedesAg, principal: principalAg } = useContext(SedeCtx);
   const [agendas, setAgendas] = useDato<Agendas>(KEY_AGENDA, {});
   const [personal] = useDato<Personal[]>(KEY_ENFERMERIA, []);
   const esAdmin = ADMIN_IDS.includes(user.id);
@@ -5164,6 +5249,14 @@ function HorariosTab({ user, log, puedeEditarOtros, inicial = null }: { user: Se
                                 </select>
                                 <button type="button" onClick={() => quitarBloque(b.id)} aria-label="Quitar horario" className="flex size-11 items-center justify-center rounded-xl text-rose-600 ring-1 ring-border hover:bg-rose-50"><Trash2 className="size-4" /></button>
                               </div>
+                              {sedesAg.length > 1 && (
+                                <label className="mt-2 flex items-center gap-2 px-1 text-xs text-muted-foreground">
+                                  <MapPin className="size-3.5" /> Sede
+                                  <select aria-label="Sede de este horario" value={b.sucursalId || principalAg} onChange={(e) => cambiarBloque(b.id, { sucursalId: e.target.value })} className={inp.replace("w-full", "") + " h-9 min-w-0 flex-1 cursor-pointer px-2.5 text-sm font-semibold"}>
+                                    {sedesAg.map((x) => <option key={x.id} value={x.id}>{x.nombre}</option>)}
+                                  </select>
+                                </label>
+                              )}
                               <p className="mt-1.5 px-1 text-[11px] text-muted-foreground">{n > 0 ? `${n} ${n === 1 ? "cita" : "citas"} de ${b.duracion} min` : "Con esas horas no entra ninguna cita"}</p>
                             </div>
                           );
@@ -10853,7 +10946,7 @@ const FRANJAS = [7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18];
 
 function AnaliticaTab({ log, turnos }: { log: LogFn; turnos: Turno[] }) {
   const pacientes = usePacientesClinica(turnos);
-  const [cobros] = useDato<Cobro[]>(KEY_COBROS, []);
+  const [cobros] = useDatoSede<Cobro>(KEY_COBROS, []);
   const [facturas] = useDato<Factura[]>(KEY_FACTURAS, []);
   const [evols] = useDato<Evolucion[]>(KEY_EVOLUCIONES, []);
   const [recetas] = useDato<Receta[]>(KEY_RECETAS, []);
@@ -12889,6 +12982,88 @@ function TurnosLectura({ turnos }: { turnos: Turno[] }) {
 const MAX_AUDIO_MB = 4;
 const DIAS_ORDEN = [1, 2, 3, 4, 5, 6, 0];
 
+/* ---------- Sedes de la clínica (una organización, varias sedes) ---------- */
+function SedesSeccion({ log }: { log: LogFn }) {
+  const [guardadas, setGuardadas] = useDato<Sucursal[]>(KEY_SUCURSALES, []);
+  const sedes = sucursalesDe(guardadas);
+  const [personal] = useDato<Personal[]>(KEY_ENFERMERIA, []);
+  const equipo = personal.filter((x) => x.activo !== false);
+  const vacia: Sucursal = { id: "", nombre: "", ciudad: "", direccion: "", telefono: "", horario: "", activa: true, personal: [] };
+  const [edit, setEdit] = useState<Sucursal | null>(null);
+  const guardar = () => {
+    if (!edit) return;
+    const nombre = edit.nombre.trim();
+    if (!nombre) return void toast.error("Escriba el nombre de la sede.");
+    if (sedes.some((x) => x.id !== edit.id && x.nombre.trim().toLowerCase() === nombre.toLowerCase())) return void toast.error("Ya hay una sede con ese nombre.");
+    const nueva = !edit.id;
+    const id = edit.id || `${nombre.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 30) || "sede"}-${nuevoId().slice(0, 4)}`;
+    const fila: Sucursal = { ...edit, id, nombre, ciudad: edit.ciudad.trim(), direccion: edit.direccion.trim(), telefono: edit.telefono.trim(), horario: edit.horario.trim(), ...(nueva ? { creada: new Date().toISOString() } : {}) };
+    setGuardadas((prev) => {
+      const base = sucursalesDe(prev);
+      return nueva ? [...base, fila] : base.map((x) => (x.id === id ? fila : x));
+    });
+    log(nueva ? "Sede creada" : "Sede actualizada", `${nombre}${fila.activa ? "" : " · inactiva"}`);
+    toast.success(nueva ? `Sede ${nombre} creada.` : "Sede actualizada.");
+    setEdit(null);
+  };
+  const alternarPersona = (pid: string) => setEdit((e) => (e ? { ...e, personal: e.personal?.includes(pid) ? e.personal.filter((x) => x !== pid) : [...(e.personal ?? []), pid] } : e));
+  return (
+    <Seccion
+      icon={MapPin}
+      titulo="Sedes"
+      sub="Una sola clínica con varias sedes. Pacientes e historias son de toda la clínica; las citas, la caja y los reportes se separan por sede. La primera es la principal: los datos anteriores le pertenecen."
+      acciones={!edit ? <button type="button" onClick={() => setEdit(vacia)} className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-white/15 px-3 text-xs font-semibold ring-1 ring-white/25 hover:bg-white/25"><Plus className="size-4" /> Nueva sede</button> : undefined}
+    >
+      {edit ? (
+        <div className="space-y-4">
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Campo label="Nombre de la sede *"><input value={edit.nombre} onChange={(e) => setEdit({ ...edit, nombre: e.target.value })} placeholder="Ej.: Valledupar, Bosconia…" className={inp} /></Campo>
+            <Campo label="Ciudad"><input value={edit.ciudad} onChange={(e) => setEdit({ ...edit, ciudad: e.target.value })} className={inp} /></Campo>
+            <Campo label="Dirección" className="sm:col-span-2"><input value={edit.direccion} onChange={(e) => setEdit({ ...edit, direccion: e.target.value })} className={inp} /></Campo>
+            <Campo label="Teléfono"><input value={edit.telefono} onChange={(e) => setEdit({ ...edit, telefono: e.target.value })} className={inp} /></Campo>
+            <Campo label="Horario (texto)"><input value={edit.horario} onChange={(e) => setEdit({ ...edit, horario: e.target.value })} placeholder="Lun a Vie · 7:00 a. m. a 6:00 p. m." className={inp} /></Campo>
+          </div>
+          {sedes[0]?.id !== edit.id && (
+            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={edit.activa} onChange={(e) => setEdit({ ...edit, activa: e.target.checked })} /> Sede activa (si se desactiva, deja de ofrecerse en la web y en el panel)</label>
+          )}
+          {equipo.length > 0 && (
+            <div>
+              <p className="text-xs font-semibold text-foreground/70">Personal que trabaja solo en esta sede</p>
+              <p className="mb-2 text-xs text-muted-foreground">Quien no está marcado en ninguna sede ve todas. Los médicos y Dirección siempre ven todas; la sede de cada médico sale de sus horarios.</p>
+              <div className="flex flex-wrap gap-2">
+                {equipo.map((x) => {
+                  const on = !!edit.personal?.includes(x.id);
+                  return <button key={x.id} type="button" onClick={() => alternarPersona(x.id)} className={`rounded-full border px-3 py-1 text-xs font-medium ${on ? "border-primary bg-primary/10 text-primary" : "border-border text-muted-foreground hover:bg-secondary"}`}>{x.nombre}{x.area ? ` · ${x.area}` : ""}</button>;
+                })}
+              </div>
+            </div>
+          )}
+          <div className="flex gap-2">
+            <Button onClick={guardar} className="rounded-xl">Guardar sede</Button>
+            <Button variant="outline" onClick={() => setEdit(null)} className="rounded-xl">Cancelar</Button>
+          </div>
+        </div>
+      ) : (
+        <ul className="grid gap-3 sm:grid-cols-2">
+          {sedes.map((x, i) => (
+            <li key={x.id} className="rounded-2xl border border-border bg-card p-4">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <p className="flex items-center gap-2 font-semibold">{x.nombre}{i === 0 && <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary">Principal</span>}{!x.activa && <span className="rounded-full bg-secondary px-2 py-0.5 text-[10px] font-semibold text-muted-foreground">Inactiva</span>}</p>
+                  <p className="text-xs text-muted-foreground">{[x.direccion, x.ciudad].filter(Boolean).join(" · ") || "Sin dirección cargada"}</p>
+                  {(x.telefono || x.horario) && <p className="text-xs text-muted-foreground">{[x.telefono, x.horario].filter(Boolean).join(" · ")}</p>}
+                  {!!x.personal?.length && <p className="mt-1 text-xs text-muted-foreground">{x.personal.length} persona{x.personal.length === 1 ? "" : "s"} asignada{x.personal.length === 1 ? "" : "s"}</p>}
+                </div>
+                <button type="button" onClick={() => setEdit({ ...vacia, ...x })} className="rounded-lg px-2 py-1 text-xs font-medium text-primary hover:bg-secondary">Editar</button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Seccion>
+  );
+}
+
 function SitioTab({ log }: { log: LogFn }) {
   const [guardado, setGuardado] = useDato<Partial<DatosSitio>>(KEY_SITIO, {});
   const base = sitioDe(guardado);
@@ -13123,6 +13298,8 @@ function SitioTab({ log }: { log: LogFn }) {
           </ul>
         </Seccion>
       </div>
+
+      <SedesSeccion log={log} />
 
       <Seccion icon={Megaphone} titulo="Aviso destacado en la web" sub="Una franja arriba de todas las páginas: festivos, cambios de horario, campañas de vacunación…"
         acciones={<Interruptor on={aviso.activo} onChange={(v) => setAviso({ activo: v })} label={aviso.activo ? "Visible" : "Oculto"} />}>

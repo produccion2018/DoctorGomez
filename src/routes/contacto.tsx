@@ -4,7 +4,7 @@ import { ArrowUpRight, Clock, Mail, MapPin, MessageCircle, Navigation, Phone, Se
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { PageHero, PublicLayout, useReveal, useSitio, waLink } from "@/components/site/PublicLayout";
-import { resumenHorarioClinica } from "@/lib/auth-local";
+import { resumenHorarioClinica, useDato, KEY_SUCURSALES, sucursalesDe, type Sucursal } from "@/lib/auth-local";
 
 export const Route = createFileRoute("/contacto")({
   head: () => ({
@@ -37,6 +37,8 @@ function Contacto() {
   const cargado = SEMANA.some((x) => x.abierto);
   const [f, setF] = useState({ nombre: "", telefono: "", tema: "Consulta general", mensaje: "" });
   // La hora se lee recién en el navegador para no chocar con el render del servidor
+  const [sucursalesDato] = useDato<Sucursal[]>(KEY_SUCURSALES, []);
+  const sedes = sucursalesDe(sucursalesDato).filter((x, i) => i === 0 || x.activa);
   const [ahora, setAhora] = useState<Date | null>(null);
   useEffect(() => setAhora(new Date()), []);
   const hoy = ahora ? SEMANA.find((s) => s.dia === ahora.getDay()) : undefined;
@@ -98,6 +100,25 @@ function Contacto() {
           ))}
         </div>
       </section>
+
+      {/* ───────── SEDES (solo si hay más de una) ───────── */}
+      {sedes.length > 1 && (
+        <section className="mx-auto max-w-7xl px-4 pt-16 lg:px-8">
+          <h2 className="text-3xl">Nuestras sedes</h2>
+          <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {sedes.map((x) => (
+              <div key={x.id} className="rounded-2xl border border-border bg-card p-5 shadow-card">
+                <p className="flex items-center gap-2 font-semibold"><MapPin className="size-4 text-primary" /> {x.nombre}</p>
+                {(x.direccion || x.ciudad) && (
+                  <a href={`https://www.google.com/maps?q=${encodeURIComponent([x.direccion, x.ciudad].filter(Boolean).join(", "))}`} target="_blank" rel="noreferrer" className="mt-2 block text-sm text-muted-foreground hover:text-primary">{[x.direccion, x.ciudad].filter(Boolean).join(" · ")}</a>
+                )}
+                {x.telefono && <a href={`tel:${x.telefono.replace(/\s/g, "")}`} className="mt-1 block text-sm text-muted-foreground hover:text-primary">{x.telefono}</a>}
+                {x.horario && <p className="mt-1 flex items-center gap-1.5 text-sm text-muted-foreground"><Clock className="size-3.5" /> {x.horario}</p>}
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* ───────── FORMULARIO + HORARIOS ───────── */}
       <section className="mx-auto grid max-w-7xl gap-8 px-4 py-20 lg:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)] lg:px-8">
