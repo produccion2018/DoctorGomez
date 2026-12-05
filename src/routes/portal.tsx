@@ -392,6 +392,7 @@ function Interior({ paciente, onSalir, vista = false }: { paciente: PacientePort
   const [todosM, setMeds] = useDato<Medicamento[]>(KEY_MEDICACION, []);
   const [todosE] = useDato<Estudio[]>(KEY_ESTUDIOS, []);
   const [todosDx] = useDato<EstudioDx[]>(KEY_ESTUDIOS_DX, []);
+  const [todosDocs] = useDato<DocumentoPaciente[]>(KEY_DOCUMENTOS, []);
   const [todosCob] = useDato<Cobro[]>(KEY_COBROS, []);
   const [todosMdpa, setMdpa] = useDato<MonitoreoMdpa[]>(KEY_MDPA, []);
 
@@ -410,6 +411,7 @@ function Interior({ paciente, onSalir, vista = false }: { paciente: PacientePort
     informes: unificarEstudios(
       todosE.filter((e) => e.pacienteId === id),
       todosDx.filter((e) => e.pacienteId === id || (!!e.dni && e.dni === paciente.dni)),
+      todosDocs.filter((d) => d.pacienteId === id),
     ),
     cobros: todosCob.filter((c) => !c.anulado && (c.pacienteId === id || (!!c.dni && c.dni === paciente.dni))),
     mdpa: todosMdpa.filter((m) => m.pacienteId === id).sort((a, b) => b.creado.localeCompare(a.creado)),
@@ -599,6 +601,8 @@ type ItemEstudio = {
   informe: string;
   informadoPor: string;
   original?: Estudio;
+  /** Informe o documento escaneado que cargó la clínica (se abre con «Ver informe»). */
+  documentoId?: string;
 };
 
 const CATS: { id: CatEstudio; label: string; corto: string; icon: LucideIcon; tono: string }[] = [
@@ -617,7 +621,16 @@ function catDe(tipo: string, titulo = ""): CatEstudio {
   return "otro";
 }
 
-function unificarEstudios(clinica: Estudio[], dx: EstudioDx[]): ItemEstudio[] {
+/** Categoría de un documento cargado por la clínica (las órdenes y fórmulas no son resultados). */
+function catDeDocumento(categoria: string): CatEstudio | null {
+  if (/^laborator/i.test(categoria)) return "lab";
+  if (/electrocardiograma/i.test(categoria)) return "ecg";
+  if (/im[aá]gen|ecocardiograma/i.test(categoria)) return "imagen";
+  if (/orden|f[oó]rmula/i.test(categoria)) return null;
+  return "otro";
+}
+
+function unificarEstudios(clinica: Estudio[], dx: EstudioDx[], docs: DocumentoPaciente[] = []): ItemEstudio[] {
   const a: ItemEstudio[] = clinica.map((e) => {
     const conValores = Object.values(e.valores ?? {}).some((v) => v !== undefined);
     const cat = catDe(e.tipo, e.titulo);
@@ -627,7 +640,16 @@ function unificarEstudios(clinica: Estudio[], dx: EstudioDx[]): ItemEstudio[] {
   const b: ItemEstudio[] = dx
     .filter((e) => !e.anulado && e.informadoPor && e.informe?.trim() && (e.tipo === "ECG" || e.tipo === "Ecocardiograma"))
     .map((e) => ({ id: `dx-${e.id}`, cat: e.tipo === "ECG" ? "ecg" : "imagen", tipo: e.tipo === "ECG" ? "Electrocardiograma" : "Ecocardiograma", titulo: e.tipo === "ECG" ? "Informe de electrocardiograma" : "Informe de ecocardiograma", fecha: e.fecha, publicado: e.informadoPor!.fecha, informe: e.informe!, informadoPor: e.informadoPor!.nombre }));
-  return [...a, ...b].sort((x, y) => (y.fecha + y.publicado).localeCompare(x.fecha + x.publicado));
+  // Informes y documentos escaneados que cargó la clínica
+  const c: ItemEstudio[] = docs
+    .filter((d) => d.origen === "clinica")
+    .flatMap((d) => {
+      const cat = catDeDocumento(d.categoria);
+      if (!cat) return [];
+      const titulo = d.nota?.trim() || d.nombre.replace(/\.[a-z0-9]{2,5}$/i, "");
+      return [{ id: `doc-${d.id}`, cat, tipo: d.categoria, titulo, fecha: d.fechaEstudio ?? "", publicado: d.fecha, informe: "", informadoPor: d.subidoPor, documentoId: d.id }];
+    });
+  return [...a, ...b, ...c].sort((x, y) => ((y.fecha || y.publicado.slice(0, 10)) + y.publicado).localeCompare((x.fecha || x.publicado.slice(0, 10)) + x.publicado));
 }
 
 /** "05/12/2026 · 9:30 a. m." — la hora solo si la fecha la trae. */
@@ -1730,77 +1752,106 @@ function imprimirInforme(e: ItemEstudio, paciente: PacientePortal) {
   w.document.close();
 }
 
-function Estudios({ ctx }: { ctx: Ctx }) {
-  const [filtro, setFiltro] = useState<CatEstudio | "todos">(ctx.filtroEstudios);
-  const lista = ctx.informes.filter((e) => filtro === "todos" || e.cat === filtro);
-  const hayOtros = ctx.informes.some((e) => e.cat === "otro");
-  const filtros: [CatEstudio | "todos", string][] = [["todos", "Todos"], ["lab", "Laboratorio"], ["imagen", "Imaginológicos"], ["ecg", "Electrocardiogramas"], ...(hayOtros ? ([["otro", "Otros"]] as [CatEstudio, string][]) : [])];
-  const vacios: Record<CatEstudio | "todos", string> = {
-    todos: "Cuando la clínica cargue sus resultados, los verá aquí con la fecha y la hora de cada uno.",
-    lab: "Todavía no hay resultados de laboratorio publicados.",
-    imagen: "Todavía no hay estudios imaginológicos publicados.",
-    ecg: "Todavía no hay informes de electrocardiograma publicados.",
-    otro: "No hay otros estudios.",
+const APARTADOS: { id: CatEstudio; titulo: string; desc: string; vacio: string }[] = [
+  { id: "lab", titulo: "Laboratorio", desc: "Hemogramas, análisis de orina, urocultivos y demás exámenes de laboratorio.", vacio: "Aún no hay resultados de laboratorio." },
+  { id: "ecg", titulo: "Informe de electrocardiograma", desc: "Informe escrito de sus electrocardiogramas.", vacio: "Aún no hay informes de electrocardiograma." },
+  { id: "imagen", titulo: "Resultados imaginológicos", desc: "Tomografías, resonancias magnéticas, ecografías, ecocardiogramas y radiografías.", vacio: "Aún no hay resultados imaginológicos." },
+  { id: "otro", titulo: "Otros estudios", desc: "Otros informes cargados por la clínica.", vacio: "" },
+];
+
+function FilaResultado({ e, ctx }: { e: ItemEstudio; ctx: Ctx }) {
+  const [abierto, setAbierto] = useState(false);
+  const [abriendo, setAbriendo] = useState(false);
+  const v = e.original?.valores ?? {};
+  const hayValores = e.cat === "lab" && Object.values(v).some((x) => x !== undefined);
+  const ver = async () => {
+    if (e.documentoId) {
+      setAbriendo(true);
+      const r = await abrirDocumento(e.documentoId);
+      setAbriendo(false);
+      if (!r.ok) toast.error(r.error);
+    } else setAbierto((x) => !x);
   };
+  return (
+    <div className="rounded-2xl border border-border/60 bg-background/50 p-4 transition-colors dark:border-white/10 dark:bg-white/[0.02]">
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="min-w-0 flex-1">
+          <p className="font-semibold leading-snug">{e.titulo}</p>
+          <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+            <span className="inline-flex items-center gap-1.5"><CalendarDays className="size-3.5" /> Realizado: {e.fecha ? fechaHoraDe(e.fecha) : "no indicado"}</span>
+            <span className="inline-flex items-center gap-1.5"><Clock className="size-3.5" /> Cargado: {fechaHoraDe(e.publicado)}</span>
+          </div>
+        </div>
+        <div className="flex gap-1">
+          <Button size="sm" className="rounded-xl" onClick={() => void ver()} disabled={abriendo}>
+            {abriendo ? <Loader2 className="size-4 animate-spin" /> : e.documentoId ? <Eye className="size-4" /> : <ChevronDown className={`size-4 transition-transform ${abierto ? "rotate-180" : ""}`} />} {e.documentoId ? "Ver informe" : abierto ? "Ocultar" : "Ver informe"}
+          </Button>
+          {!e.documentoId && <Button size="sm" variant="ghost" className="rounded-xl" onClick={() => imprimirInforme(e, ctx.paciente)} aria-label="Descargar PDF"><Download className="size-4" /> PDF</Button>}
+        </div>
+      </div>
+      {abierto && !e.documentoId && (
+        <div className="mt-4 space-y-3 animate-in fade-in duration-200">
+          {hayValores && (
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+              {v.creatinina !== undefined && <Valor label="Creatinina" valor={v.creatinina} unidad="mg/dl" tono={v.creatinina <= 1.3 ? "verde" : "naranja"} />}
+              {v.potasio !== undefined && <Valor label="Potasio" valor={v.potasio} unidad="mEq/l" tono={v.potasio >= 3.5 && v.potasio <= 5 ? "verde" : "rojo"} nota={v.potasio > 5 ? "Alto" : v.potasio < 3.5 ? "Bajo" : "Normal"} />}
+              {v.urea !== undefined && <Valor label="Urea" valor={v.urea} unidad="mg/dl" tono={v.urea <= 50 ? "verde" : "naranja"} />}
+              {v.proteinuria !== undefined && <Valor label="Proteinuria" valor={v.proteinuria} unidad="mg/24h" tono={v.proteinuria < 150 ? "verde" : "naranja"} />}
+              {v.hemoglobina !== undefined && <Valor label="Hemoglobina" valor={v.hemoglobina} unidad="g/dl" tono={v.hemoglobina >= 12 ? "verde" : "ambar"} />}
+              {v.ldl !== undefined && <Valor label="Colesterol LDL" valor={v.ldl} unidad="mg/dl" tono={v.ldl < 100 ? "verde" : v.ldl < 160 ? "ambar" : "rojo"} />}
+            </div>
+          )}
+          {e.cat === "imagen" && v.fevi !== undefined && (() => { const k = clasificarFevi(v.fevi); return <div className="grid grid-cols-2 gap-2 sm:grid-cols-3"><Valor label="FEVI" valor={v.fevi} unidad="%" tono={k.tono} nota={k.texto} /></div>; })()}
+          {e.informe ? (
+            <div className="rounded-2xl bg-secondary/50 p-4 dark:bg-white/5">
+              <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Informe escrito</p>
+              <p className="whitespace-pre-line text-sm leading-relaxed">{e.informe}</p>
+            </div>
+          ) : !hayValores && <p className="text-sm text-muted-foreground">El informe escrito todavía no está disponible.</p>}
+        </div>
+      )}
+      <p className="mt-2 text-[11px] text-muted-foreground">Cargado por {e.informadoPor}</p>
+    </div>
+  );
+}
+
+function Estudios({ ctx }: { ctx: Ctx }) {
+  useEffect(() => {
+    if (ctx.filtroEstudios === "todos") return;
+    const t = window.setTimeout(() => document.getElementById(`apartado-${ctx.filtroEstudios}`)?.scrollIntoView({ behavior: "smooth", block: "start" }), 250);
+    return () => window.clearTimeout(t);
+  }, [ctx.filtroEstudios]);
 
   return (
     <div className="space-y-6">
-      <Titulo icon={FileText} titulo="Estudios y resultados" sub="Laboratorio, estudios imaginológicos e informes de electrocardiograma, con su fecha y hora." />
+      <Titulo icon={FileText} titulo="Estudios y resultados" sub="Ver sus resultados aquí." />
 
       <SubirResultados ctx={ctx} />
 
-      <div className="flex flex-wrap gap-2">
-        {filtros.map(([k, l]) => {
-          const n = k === "todos" ? ctx.informes.length : ctx.informes.filter((e) => e.cat === k).length;
-          return (
-            <button key={k} onClick={() => setFiltro(k)} className={`rounded-full px-4 py-2 text-sm font-medium transition-all ${filtro === k ? "gradient-deep text-white shadow-md" : "bg-card text-muted-foreground ring-1 ring-border hover:text-foreground dark:bg-white/5 dark:ring-white/10"}`}>
-              {l}{n > 0 && <span className="ml-1.5 tabular-nums opacity-70">{n}</span>}
-            </button>
-          );
-        })}
-      </div>
-
-      {lista.length === 0 && <Tarjeta><Vacio icon={filtro === "todos" ? FileText : catInfo(filtro).icon} texto={vacios[filtro]} /></Tarjeta>}
-      <div className="grid gap-5 lg:grid-cols-2">
-        {lista.map((e) => {
-          const info = catInfo(e.cat);
-          const v = e.original?.valores ?? {};
-          return (
-            <Tarjeta key={e.id}>
-              <div className="flex items-start gap-3">
+      {APARTADOS.map((ap) => {
+        const lista = ctx.informes.filter((e) => e.cat === ap.id);
+        if (ap.id === "otro" && lista.length === 0) return null;
+        const info = catInfo(ap.id);
+        return (
+          <section key={ap.id} id={`apartado-${ap.id}`} className="scroll-mt-24">
+            <Tarjeta>
+              <div className="mb-4 flex flex-wrap items-center gap-3">
                 <span className={`flex size-11 shrink-0 items-center justify-center rounded-2xl ${info.tono}`}><info.icon className="size-5" /></span>
                 <div className="min-w-0 flex-1">
-                  <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">{info.corto} · {e.tipo}</p>
-                  <p className="font-semibold">{e.titulo}</p>
+                  <h2 className="font-sans text-base font-semibold">{ap.titulo}</h2>
+                  <p className="text-xs text-muted-foreground">{ap.desc}</p>
                 </div>
-                <Button variant="ghost" size="sm" className="rounded-lg" onClick={() => imprimirInforme(e, ctx.paciente)}><Download className="size-4" /> PDF</Button>
+                <span className="rounded-full bg-secondary px-2.5 py-1 text-xs font-semibold tabular-nums text-muted-foreground dark:bg-white/5">{lista.length}</span>
               </div>
-              <div className="mt-3 flex flex-wrap gap-2 text-xs">
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-secondary px-2.5 py-1 font-medium text-muted-foreground dark:bg-white/5"><CalendarDays className="size-3.5" /> Realizado: {fechaHoraDe(e.fecha)}</span>
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-secondary px-2.5 py-1 font-medium text-muted-foreground dark:bg-white/5"><Clock className="size-3.5" /> Publicado: {fechaHoraDe(e.publicado)}</span>
-              </div>
-              {e.cat === "lab" && (
-                <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3">
-                  {v.creatinina !== undefined && <Valor label="Creatinina" valor={v.creatinina} unidad="mg/dl" tono={v.creatinina <= 1.3 ? "verde" : "naranja"} />}
-                  {v.potasio !== undefined && <Valor label="Potasio" valor={v.potasio} unidad="mEq/l" tono={v.potasio >= 3.5 && v.potasio <= 5 ? "verde" : "rojo"} nota={v.potasio > 5 ? "Alto" : v.potasio < 3.5 ? "Bajo" : "Normal"} />}
-                  {v.urea !== undefined && <Valor label="Urea" valor={v.urea} unidad="mg/dl" tono={v.urea <= 50 ? "verde" : "naranja"} />}
-                  {v.proteinuria !== undefined && <Valor label="Proteinuria" valor={v.proteinuria} unidad="mg/24h" tono={v.proteinuria < 150 ? "verde" : "naranja"} />}
-                  {v.hemoglobina !== undefined && <Valor label="Hemoglobina" valor={v.hemoglobina} unidad="g/dl" tono={v.hemoglobina >= 12 ? "verde" : "ambar"} />}
-                  {v.ldl !== undefined && <Valor label="Colesterol LDL" valor={v.ldl} unidad="mg/dl" tono={v.ldl < 100 ? "verde" : v.ldl < 160 ? "ambar" : "rojo"} />}
-                </div>
+              {lista.length === 0 ? (
+                <p className="rounded-2xl border border-dashed border-border px-4 py-5 text-center text-sm text-muted-foreground dark:border-white/10">{ap.vacio}</p>
+              ) : (
+                <div className="space-y-2.5">{lista.map((e) => <FilaResultado key={e.id} e={e} ctx={ctx} />)}</div>
               )}
-              {e.cat === "imagen" && v.fevi !== undefined && (() => { const k = clasificarFevi(v.fevi); return <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3"><Valor label="FEVI" valor={v.fevi} unidad="%" tono={k.tono} nota={k.texto} /></div>; })()}
-              {e.informe ? (
-                <div className="mt-4 rounded-2xl bg-secondary/50 p-4 dark:bg-white/5">
-                  {e.cat === "ecg" && <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Informe escrito</p>}
-                  <p className="whitespace-pre-line text-sm leading-relaxed">{e.informe}</p>
-                </div>
-              ) : e.cat === "ecg" && <p className="mt-4 text-sm text-muted-foreground">El informe escrito todavía no está disponible.</p>}
-              <p className="mt-3 text-xs text-muted-foreground">Informado por {e.informadoPor}. Su médico interpreta los resultados en su contexto.</p>
             </Tarjeta>
-          );
-        })}
-      </div>
+          </section>
+        );
+      })}
 
       <Tarjeta>
         <Subtitulo icon={FlaskConical}>Cómo prepararse para sus estudios</Subtitulo>
@@ -1831,7 +1882,7 @@ const iconoArchivo = (tipo: string) => (tipo.startsWith("image/") ? ImageIcon : 
 
 function SubirResultados({ ctx }: { ctx: Ctx }) {
   const [docs] = useDato<DocumentoPaciente[]>(KEY_DOCUMENTOS, []);
-  const mios = docs.filter((d) => d.pacienteId === ctx.paciente.id).sort((a, b) => b.fecha.localeCompare(a.fecha));
+  const mios = docs.filter((d) => d.pacienteId === ctx.paciente.id && d.origen === "paciente").sort((a, b) => b.fecha.localeCompare(a.fecha));
   const [archivos, setArchivos] = useState<File[]>([]);
   const [categoria, setCategoria] = useState<string>(CATEGORIAS_DOC[0]);
   const [fechaEstudio, setFechaEstudio] = useState("");

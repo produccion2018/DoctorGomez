@@ -1576,6 +1576,8 @@ export function DocumentosPaciente({ p, user, log, soloLectura = false, compacto
   const [abriendo, setAbriendo] = useState<string | null>(null);
   const [subiendo, setSubiendo] = useState(false);
   const [cat, setCat] = useState<string>(CATEGORIAS_DOC[0]);
+  const [estudio, setEstudio] = useState("");
+  const [fechaRealizado, setFechaRealizado] = useState("");
   const [abierto, setAbierto] = useState(!compacto || nuevos > 0);
   const vm = useVerMas(docs, compacto ? 4 : 8);
   const ver = async (d: DocumentoPaciente) => {
@@ -1590,12 +1592,17 @@ export function DocumentosPaciente({ p, user, log, soloLectura = false, compacto
     setSubiendo(true);
     let bien = 0;
     for (const f of Array.from(lista).slice(0, 10)) {
-      const r = await subirDocumento(f, { categoria: cat, pacienteId: p.id });
+      // Con el id del portal (si lo tiene) para que el paciente vea el informe en su portal
+      const r = await subirDocumento(f, { categoria: cat, pacienteId: p.portalId ?? p.id, ...(fechaRealizado ? { fechaEstudio: fechaRealizado } : {}), ...(estudio.trim() ? { nota: estudio.trim() } : {}) });
       if (r.ok) bien++;
       else toast.error(r.error);
     }
     setSubiendo(false);
-    if (bien) toast.success(bien === 1 ? "Documento agregado a la carpeta." : `${bien} documentos agregados.`);
+    if (bien) {
+      toast.success(bien === 1 ? "Documento agregado a la carpeta." : `${bien} documentos agregados.`);
+      setEstudio("");
+      setFechaRealizado("");
+    }
   };
   if (compacto && docs.length === 0) return null;
   const COLOR: Record<string, string> = { Laboratorio: "from-rose-500 to-red-600", "Imágenes (Rx, eco, TAC)": "from-sky-500 to-blue-700", Electrocardiograma: "from-pink-500 to-rose-600", "Holter / MAPA": "from-violet-500 to-indigo-600", Ecocardiograma: "from-cyan-500 to-sky-700", "Orden o fórmula médica": "from-amber-400 to-orange-600" };
@@ -1617,6 +1624,8 @@ export function DocumentosPaciente({ p, user, log, soloLectura = false, compacto
           {!soloLectura && !compacto && (
             <div className="mb-4 flex flex-wrap items-center gap-2 rounded-2xl bg-secondary/50 p-3 dark:bg-white/5">
               <select value={cat} onChange={(e) => setCat(e.target.value)} className={inp + " h-10 w-auto"} aria-label="Tipo de documento">{CATEGORIAS_DOC.map((c) => <option key={c}>{c}</option>)}</select>
+              <input value={estudio} onChange={(e) => setEstudio(e.target.value)} placeholder="Nombre del estudio (ej.: Tomografía de tórax)" aria-label="Nombre del estudio" className={inp + " h-10 w-auto min-w-[220px] flex-1"} />
+              <input type="date" value={fechaRealizado} max={new Date().toISOString().slice(0, 10)} onChange={(e) => setFechaRealizado(e.target.value)} aria-label="Fecha de realización" title="Fecha de realización" className={inp + " h-10 w-auto"} />
               <label className={`inline-flex h-10 cursor-pointer items-center gap-2 rounded-xl px-4 text-sm font-semibold text-white shadow-md transition gradient-deep ${subiendo ? "pointer-events-none opacity-70" : "hover:-translate-y-0.5"}`}>
                 {subiendo ? <Loader2 className="size-4 animate-spin" /> : <Upload className="size-4" />} {subiendo ? "Subiendo…" : "Cargar documento"}
                 <input type="file" multiple hidden onChange={(e) => { void subir(e.target.files); e.target.value = ""; }} />
