@@ -464,10 +464,9 @@ function Interior({ paciente, onSalir, vista = false }: { paciente: PacientePort
                   const n = badge(s.id);
                   if (DESHABILITADAS.includes(s.id))
                     return (
-                      <div key={s.id} aria-disabled="true" title="Esta sección todavía no está disponible" className="mb-0.5 flex w-full cursor-not-allowed select-none items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium text-muted-foreground/50">
+                      <div key={s.id} aria-disabled="true" className="mb-0.5 flex w-full cursor-default select-none items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium text-muted-foreground">
                         <s.icon className="size-[18px]" />
                         <span className="flex-1 text-left">{s.label}</span>
-                        <span className="rounded-full bg-white/5 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider ring-1 ring-white/10">Próximamente</span>
                       </div>
                     );
                   return (
