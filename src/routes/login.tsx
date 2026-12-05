@@ -318,22 +318,22 @@ function LoginNormal() {
 
   const onSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!adminId) return toast.error("Elija su usuario.");
+    if (!adminId) return void toast.error("Elija su usuario.");
     if (primera) {
-      if (password.length < 8) return toast.error("La contraseña debe tener al menos 8 caracteres.");
-      if (password !== password2) return toast.error("Las contraseñas no coinciden.");
+      if (password.length < 8) return void toast.error("La contraseña debe tener al menos 8 caracteres.");
+      if (password !== password2) return void toast.error("Las contraseñas no coinciden.");
     }
     setLoading(true);
     if (primera) {
       const creada = await crearClave(adminId, password);
       if (!creada.ok) {
         setLoading(false);
-        return toast.error(creada.error);
+        return void toast.error(creada.error);
       }
     }
     const res = await ingresar(adminId, password);
     setLoading(false);
-    if (!res.ok) return toast.error(res.error);
+    if (!res.ok) return void toast.error(res.error);
     if (res.ticket) {
       setTicket(res.ticket); // falta el código de la app
       return;
@@ -637,7 +637,7 @@ function OlvideClave({ onCerrar }: { onCerrar: () => void }) {
     setCargando(true);
     const r = await pedirRecupero(email);
     setCargando(false);
-    if (!r.ok) return toast.error(r.error);
+    if (!r.ok) return void toast.error(r.error);
     setEnviado(true);
   };
   return (
@@ -676,12 +676,12 @@ function RestablecerClave({ token }: { token: string }) {
   const [cargando, setCargando] = useState(false);
   const enviar = async (e: FormEvent) => {
     e.preventDefault();
-    if (p1.length < 8) return toast.error("La contraseña debe tener al menos 8 caracteres.");
-    if (p1 !== p2) return toast.error("Las contraseñas no coinciden.");
+    if (p1.length < 8) return void toast.error("La contraseña debe tener al menos 8 caracteres.");
+    if (p1 !== p2) return void toast.error("Las contraseñas no coinciden.");
     setCargando(true);
     const r = await usarRecupero(token, p1);
     setCargando(false);
-    if (!r.ok) return toast.error(r.error);
+    if (!r.ok) return void toast.error(r.error);
     toast.success("Listo: ya puede ingresar con su contraseña nueva.");
     navigate({ to: "/login", search: {} });
   };

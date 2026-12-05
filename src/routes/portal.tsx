@@ -1543,7 +1543,7 @@ function SubirResultados({ ctx }: { ctx: Ctx }) {
     setArchivos((a) => [...a, ...nuevos.filter((f) => f.size <= 15 * 1024 * 1024)].slice(0, 10));
   };
   const enviar = async () => {
-    if (!archivos.length) return toast.error("Elija al menos un archivo.");
+    if (!archivos.length) return void toast.error("Elija al menos un archivo.");
     let bien = 0;
     for (const f of archivos) {
       setSubiendo(f.name);

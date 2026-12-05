@@ -4334,7 +4334,7 @@ function PermisosTab({ permisos, setPermisos, log, user }: { permisos: Permisos;
                 onClick={async () => {
                   if (!(await preguntar({ tono: "aviso", titulo: `¿Restablecer la verificación de ${a.nombre}?`, texto: "Entrará solo con su contraseña y le aparecerá el código QR para configurarla de nuevo. Úselo únicamente si perdió o cambió el celular.", aceptar: "Restablecer" }))) return;
                   const r = await restablecer2fa(a.id);
-                  if (!r.ok) return toast.error(r.error);
+                  if (!r.ok) return void toast.error(r.error);
                   log("Restableció la verificación en dos pasos", a.nombre);
                   toast.success(`Listo. ${nombreCorto(a.nombre)} ya puede entrar con su contraseña y escanear el QR nuevo.`);
                 }}
@@ -4946,10 +4946,10 @@ function HorariosTab({ user, log, puedeEditarOtros, inicial = null }: { user: Se
     );
   const citasPorDia = bloquesRapido().filter((b) => b.dia === rap.dias[0]).reduce((n, b) => n + horasDeBloque(b).length, 0);
   const guardarRapido = () => {
-    if (!propia) return toast.error("No puede modificar estos horarios.");
-    if (rap.dias.length === 0) return toast.error("Elija los días que atiende.");
-    if (rap.desde >= rap.hasta) return toast.error("La hora de inicio tiene que ser antes que la de fin.");
-    if (rap.almuerzo && !(rap.desde < rap.almDesde && rap.almDesde < rap.almHasta && rap.almHasta < rap.hasta)) return toast.error("El almuerzo tiene que quedar dentro del horario de atención.");
+    if (!propia) return void toast.error("No puede modificar estos horarios.");
+    if (rap.dias.length === 0) return void toast.error("Elija los días que atiende.");
+    if (rap.desde >= rap.hasta) return void toast.error("La hora de inicio tiene que ser antes que la de fin.");
+    if (rap.almuerzo && !(rap.desde < rap.almDesde && rap.almDesde < rap.almHasta && rap.almHasta < rap.hasta)) return void toast.error("El almuerzo tiene que quedar dentro del horario de atención.");
     publicarAgenda({ ...draft, activo: true }, bloquesRapido(), "¡Listo! Su horario ya se ve en la web para sacar citas.");
   };
 
@@ -10712,7 +10712,7 @@ function DatosFact({ config, setConfig, puede, log }: { config: ConfigFactura; s
   const faltan = [!d.nit && "NIT", !d.direccion && "dirección", !d.resolucion && "resolución DIAN", !d.prefijo && "prefijo"].filter(Boolean) as string[];
   const guardar = (e: FormEvent) => {
     e.preventDefault();
-    if (d.desde && d.hasta && d.desde > d.hasta) return toast.error("El rango autorizado está al revés: 'desde' tiene que ser menor que 'hasta'.");
+    if (d.desde && d.hasta && d.desde > d.hasta) return void toast.error("El rango autorizado está al revés: 'desde' tiene que ser menor que 'hasta'.");
     setConfig(JSON.parse(JSON.stringify(d)) as ConfigFactura);
     log("Datos de facturación actualizados", d.nit ? `NIT ${d.nit}` : "");
     toast.success("Datos de facturación guardados.");
@@ -12790,7 +12790,7 @@ function PersonalEquipo({ user, log, areaFija }: { user: SessionUser; log: LogFn
                           onClick={async () => {
                             if (!(await preguntar({ tono: "aviso", titulo: "¿Restablecer la verificación en dos pasos?", texto: `${n.nombre} la configura de nuevo al entrar. Úselo si perdió o cambió el celular.`, aceptar: "Restablecer" }))) return;
                             const r = await restablecer2fa(n.id);
-                            if (!r.ok) return toast.error(r.error);
+                            if (!r.ok) return void toast.error(r.error);
                             log("Restableció la verificación en dos pasos", n.nombre);
                             toast.success("Listo. Ya puede entrar solo con su contraseña y volver a activarla.");
                           }}
@@ -13634,7 +13634,7 @@ function Activar2FA({ onListo }: { onListo: () => void }) {
     setCargando(true);
     const r = await iniciar2fa();
     setCargando(false);
-    if (!r.ok) return toast.error(r.error);
+    if (!r.ok) return void toast.error(r.error);
     setQr({ qr: r.qr, secreto: r.secreto });
   };
   const confirmar = async (e: FormEvent) => {
@@ -13642,7 +13642,7 @@ function Activar2FA({ onListo }: { onListo: () => void }) {
     setCargando(true);
     const r = await confirmar2fa(codigo);
     setCargando(false);
-    if (!r.ok) return toast.error(r.error);
+    if (!r.ok) return void toast.error(r.error);
     setRespaldo(r.respaldo);
     toast.success("Verificación en dos pasos activada.");
   };
@@ -13708,13 +13708,13 @@ function MiSeguridad({ user, onCerrar }: { user: SessionUser; onCerrar: () => vo
   const guardarCorreo = async (ev: FormEvent) => {
     ev.preventDefault();
     const r = await guardarEmail(email);
-    if (!r.ok) return toast.error(r.error);
+    if (!r.ok) return void toast.error(r.error);
     toast.success("Correo guardado.");
   };
   const apagar = async (ev: FormEvent) => {
     ev.preventDefault();
     const r = await desactivar2fa(codigoOff);
-    if (!r.ok) return toast.error(r.error);
+    if (!r.ok) return void toast.error(r.error);
     setCodigoOff("");
     if (estado?.obligatorio) {
       toast.success("Listo. Al volver a entrar se va a pedir escanear el QR de nuevo.");
@@ -13728,7 +13728,7 @@ function MiSeguridad({ user, onCerrar }: { user: SessionUser; onCerrar: () => vo
   const cambiar = async (ev: FormEvent) => {
     ev.preventDefault();
     const r = await cambiarClave(user.id, actual, nueva);
-    if (!r.ok) return toast.error(r.error);
+    if (!r.ok) return void toast.error(r.error);
     toast.success("Contraseña actualizada.");
     setActual("");
     setNueva("");
@@ -13821,7 +13821,7 @@ function RestablecerOtro({ user }: { user: SessionUser }) {
     const o = opciones.find((x) => x.id === id);
     if (!o || !(await preguntar({ tono: "aviso", titulo: "¿Restablecer la verificación en dos pasos?", texto: `${o.nombre} va a tener que configurarla de nuevo al entrar.`, aceptar: "Restablecer" }))) return;
     const r = await restablecer2fa(id);
-    if (!r.ok) return toast.error(r.error);
+    if (!r.ok) return void toast.error(r.error);
     toast.success("Listo. La próxima vez que entre, la configura de nuevo.");
     setId("");
   };
@@ -14293,9 +14293,9 @@ function VentanaRegistroEnf({ accion, user, log, turnos, pacientes, onCerrar, in
   };
   const guardar = (e: FormEvent) => {
     e.preventDefault();
-    if (!pac) return toast.error("Elija el paciente.");
+    if (!pac) return void toast.error("Elija el paciente.");
     const t = texto();
-    if (!t) return toast.error("Complete los datos marcados con *.");
+    if (!t) return void toast.error("Complete los datos marcados con *.");
     const n: NotaEnfermeria = { id: uid(), pacienteId: pac.id, paciente: pac.nombre, fecha: new Date().toISOString(), enfermeraId: user.id, enfermera: user.nombre, tipo: accion.id, texto: t, ...(accion.id === "Glucometría" && Number(f.valor) > 0 ? { valor: Number(f.valor), ...(f.momento ? { momento: f.momento } : {}) } : {}) };
     setNotas((x) => [...x, n]);
     log(accion.t, pac.nombre);

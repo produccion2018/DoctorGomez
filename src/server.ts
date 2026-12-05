@@ -48,6 +48,7 @@ export default {
   async fetch(request: Request, env: unknown, ctx: unknown) {
     const ruta = new URL(request.url).pathname;
     if (ruta === "/api/recordatorios") return recordatorios(request);
+    if (ruta === "/api/respaldo") return respaldo(request);
     if (ruta === "/api/notificaciones") return notificaciones(request);
     try {
       const handler = await getServerEntry();
@@ -97,6 +98,26 @@ async function recordatorios(request: Request): Promise<Response> {
     return Response.json(await enviarRecordatorios());
   } catch (error) {
     console.error("Recordatorios:", error);
+    return Response.json({ ok: false }, { status: 500 });
+  }
+}
+
+/** Copia de seguridad diaria, cifrada y fuera de Neon. Lo llama el cron de Vercel (ver nitro.config.ts). */
+async function respaldo(request: Request): Promise<Response> {
+  const secreto = process.env["CRON_SECRET"]?.trim();
+  const auth = request.headers.get("authorization") ?? "";
+  const esCron = (request.headers.get("user-agent") ?? "").startsWith("vercel-cron");
+  if (secreto ? auth !== `Bearer ${secreto}` : !esCron) return new Response("No autorizado", { status: 401 });
+  try {
+    const { hacerRespaldo } = await import("./lib/respaldo.server");
+    return Response.json(await hacerRespaldo());
+  } catch (error) {
+    console.error("Respaldo:", error);
+    try {
+      await (await import("./lib/acceso.server")).auditar("Sistema", "Respaldo diario FALLÓ", String((error as Error)?.message ?? error).slice(0, 300));
+    } catch {
+      /* nada */
+    }
     return Response.json({ ok: false }, { status: 500 });
   }
 }
