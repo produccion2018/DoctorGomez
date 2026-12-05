@@ -18,7 +18,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { CalendarioMes, SelectorHorarios, PageHero, PublicLayout, waLink } from "@/components/site/PublicLayout";
 import { DOCTORS, ESPECIALIDADES, fotoDoctor, iconoEspecialidad } from "@/data/clinic";
-import { ADMINS, leerDato, KEY_AGENDA, KEY_SITIO, fijarCierres, type DatosSitio, TIPOS_DOC, nombrePropio, limpiarDoc, limpiarDocTipo, hora12, agendaDe, atiendeEl, auditar, horariosDelDia, proximosDias, resumenAgenda, proximoDiaTexto, profesionalesAgenda, useDato, type Agendas, KEY_SUCURSALES, sucursalesDe, agendaEnSucursal, type Sucursal, ocupadosServidor, reservarTurnoWeb } from "@/lib/auth-local";
+import { ADMINS, leerDato, KEY_AGENDA, KEY_SITIO, fijarCierres, type DatosSitio, TIPOS_DOC, nombrePropio, limpiarDoc, limpiarDocTipo, hora12, agendaDe, atiendeEl, auditar, horariosDelDia, proximosDias, resumenAgenda, proximoDiaTexto, profesionalesAgenda, especialidadesDe, useDato, type Agendas, KEY_SUCURSALES, sucursalesDe, agendaEnSucursal, type Sucursal, ocupadosServidor, reservarTurnoWeb } from "@/lib/auth-local";
 
 type Busqueda = { doctor?: string | undefined; especialidad?: string | undefined };
 
@@ -66,7 +66,7 @@ const nombrePanel = (doctorId: string) => {
   return ADMINS.find((a) => a.id === d?.foto)?.nombre ?? d?.nombre ?? "";
 };
 
-type Prof = { id: string; nombre: string; titulo: string; img: string | null; agendaId: string; panel: string; esp: string | null };
+type Prof = { id: string; nombre: string; titulo: string; img: string | null; agendaId: string; panel: string; esp: string[] | null };
 
 const inp =
   "h-12 w-full rounded-xl border border-input bg-background px-4 text-sm outline-none transition placeholder:text-muted-foreground/70 focus:border-primary focus:ring-4 focus:ring-primary/15";
@@ -141,10 +141,10 @@ function Turnos() {
   // Profesionales: los dos médicos y los que la secretaría agregó a la agenda
   const todos: Prof[] = useMemo(
     () => [
-      ...DOCTORS.map((d) => ({ id: d.id, nombre: d.nombre, titulo: d.titulo, img: fotoDoctor(d.foto), agendaId: d.foto, panel: nombrePanel(d.id), esp: null as string | null })),
+      ...DOCTORS.map((d) => ({ id: d.id, nombre: d.nombre, titulo: d.titulo, img: fotoDoctor(d.foto), agendaId: d.foto, panel: nombrePanel(d.id), esp: null as string[] | null, extra: especialidadesDe(d.foto, agendas[d.foto]) })),
       ...profesionalesAgenda(agendas)
         .filter((p) => !p.admin)
-        .map((p) => ({ id: p.id, nombre: p.nombre, titulo: p.especialidad, img: null, agendaId: p.id, panel: p.nombre, esp: p.especialidad })),
+        .map((p) => ({ id: p.id, nombre: p.nombre, titulo: p.especialidades.join(" · ") || p.especialidad, img: null, agendaId: p.id, panel: p.nombre, esp: p.especialidades.length ? p.especialidades : [p.especialidad], extra: [] as string[] })),
     ],
     [agendas],
   );
@@ -152,8 +152,11 @@ function Turnos() {
   todosRef.current = todos;
   const doctor = todos.find((d) => d.id === doc);
   const sinTilde = (x: string) => x.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+  /** ¿El profesional atiende esa especialidad? (una persona, un perfil, varias especialidades) */
+  const atiendeEsp = (d: Prof & { extra?: string[] }, nombre: string, ids: string[]) =>
+    d.esp === null ? ids.includes(d.id) || (d.extra ?? []).some((x) => sinTilde(x) === sinTilde(nombre)) : d.esp.some((x) => sinTilde(x) === sinTilde(nombre));
   const doctoresDisp = especialidad
-    ? todos.filter((d) => (d.esp === null ? especialidad.doctorIds.includes(d.id) : sinTilde(d.esp) === sinTilde(especialidad.nombre)))
+    ? todos.filter((d) => atiendeEsp(d, especialidad.nombre, especialidad.doctorIds))
     : todos;
 
   const agenda = doctor ? agendaDeSede(doctor.agendaId) : null;
@@ -161,7 +164,7 @@ function Turnos() {
   const fechas = useMemo(() => (agenda ? proximosDias(agenda, 60, servicio).map((f) => new Date(f + "T12:00:00")) : ([] as Date[])), [agenda, servicio, sitioCierres, sedeElegida]);
   /** ¿Algún profesional atiende esa especialidad en línea? */
   const disponible = (nombre: string, ids: string[]) =>
-    todos.some((d) => (d.esp === null ? ids.includes(d.id) : sinTilde(d.esp) === sinTilde(nombre)) && proximosDias(agendaDeSede(d.agendaId), 1, nombre).length > 0);
+    todos.some((d) => atiendeEsp(d, nombre, ids) && proximosDias(agendaDeSede(d.agendaId), 1, nombre).length > 0);
 
   const horarios = useMemo(() => {
     if (!doctor || !fecha || !agenda || !atiendeEl(agenda, fecha, servicio)) return [] as { h: string; libre: boolean }[];

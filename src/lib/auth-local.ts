@@ -161,15 +161,32 @@ export const ADMINS: Admin[] = [
 ];
 export const ADMIN_IDS = ADMINS.map((a) => a.id);
 
+/** Especialidades con las que arranca el perfil de cada médico administrador (después se agregan o quitan desde Horarios). */
+export const ESPECIALIDADES_ADMIN: Record<string, string[]> = {
+  alonso: ["Medicina Interna", "Cardiología"],
+  alberto: ["Medicina Interna", "Nefrología"],
+};
+/** Todas las especialidades de un profesional (un solo perfil, una o varias especialidades). */
+export function especialidadesDe(id: string, a?: { especialidades?: string[]; especialidad?: string } | null): string[] {
+  if (a?.especialidades?.length) return a.especialidades;
+  if (ESPECIALIDADES_ADMIN[id]) return ESPECIALIDADES_ADMIN[id]!;
+  return (a?.especialidad ?? "").split(/\s*[,·/]\s*/).map((x) => x.trim()).filter(Boolean);
+}
+/** Nombre comparable: sin "Dr./Dra.", tildes ni mayúsculas (para no duplicar perfiles). */
+export const claveNombre = (n: string) => n.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/^\s*dra?\.?\s+/, "").replace(/\s+/g, " ").trim();
+
 /** Todos los profesionales con agenda: los dos médicos y los que agregó la secretaría. */
-export type ProfesionalAgenda = { id: string; nombre: string; especialidad: string; admin: boolean };
-export function profesionalesAgenda(agendas: Record<string, { nombre?: string; especialidad?: string }>): ProfesionalAgenda[] {
+export type ProfesionalAgenda = { id: string; nombre: string; especialidad: string; especialidades: string[]; admin: boolean };
+export function profesionalesAgenda(agendas: Record<string, { nombre?: string; especialidad?: string; especialidades?: string[] }>): ProfesionalAgenda[] {
   const esp: Record<string, string> = { alonso: "Cardiología", alberto: "Nefrología" };
   return [
-    ...ADMINS.map((a) => ({ id: a.id, nombre: a.nombre, especialidad: esp[a.id] ?? "", admin: true })),
+    ...ADMINS.map((a) => ({ id: a.id, nombre: a.nombre, especialidad: esp[a.id] ?? "", especialidades: especialidadesDe(a.id, agendas[a.id]), admin: true })),
     ...Object.entries(agendas)
       .filter(([id, a]) => !ADMIN_IDS.includes(id) && a?.nombre)
-      .map(([id, a]) => ({ id, nombre: a.nombre!, especialidad: a.especialidad ?? "", admin: false })),
+      .map(([id, a]) => {
+        const lista = especialidadesDe(id, a);
+        return { id, nombre: a.nombre!, especialidad: a.especialidad || lista[0] || "", especialidades: lista, admin: false };
+      }),
   ];
 }
 
@@ -747,6 +764,8 @@ export type AgendaDoctor = {
   /** Solo profesionales que no son los médicos administradores (los carga la secretaría). */
   nombre?: string;
   especialidad?: string;
+  /** Todas las especialidades del profesional; cada una tiene sus propios bloques (servicio = especialidad). */
+  especialidades?: string[];
 };
 export type RangoDia = { desde: string; hasta: string; pausaDesde?: string; pausaHasta?: string };
 /** servicio "*" = agenda vieja sin especialidad: sirve para cualquiera de sus especialidades. */

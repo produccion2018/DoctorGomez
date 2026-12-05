@@ -5,7 +5,7 @@ import { SlidersHorizontal, Mic, Loader2, AlertTriangle, ArrowRight, Ban, Bell, 
 import { toast } from "sonner";
 import { confirmar as preguntar } from "@/components/confirmar";
 import { Button } from "@/components/ui/button";
-import { ADMINS, ADMIN_IDS, profesionalesAgenda, type RangoDia, sesionActual, guardarYConfirmar, hora12, bloquesDe, horasDeBloque, servicioEn, type BloqueAgenda, useDato, leerDato, agendaDe, horariosDelDia, rangoDia, atiendeEl, proximosDias, resumenAgenda, NOMBRES_DIA, KEY_AGENDA, ahoraClinica, yaPaso, GRACIA_CITA_MIN, KEY_PAPELERA, type ItemPapelera, nombrePropio, limpiarDoc, KEY_ENFERMERIA, type Personal, areaDe, isoDe, type AgendaDoctor, type Agendas, type SessionUser } from "@/lib/auth-local";
+import { ADMINS, ADMIN_IDS, profesionalesAgenda, especialidadesDe, claveNombre, type RangoDia, sesionActual, guardarYConfirmar, hora12, bloquesDe, horasDeBloque, servicioEn, type BloqueAgenda, useDato, leerDato, agendaDe, horariosDelDia, rangoDia, atiendeEl, proximosDias, resumenAgenda, NOMBRES_DIA, KEY_AGENDA, ahoraClinica, yaPaso, GRACIA_CITA_MIN, KEY_PAPELERA, type ItemPapelera, nombrePropio, limpiarDoc, KEY_ENFERMERIA, type Personal, areaDe, isoDe, type AgendaDoctor, type Agendas, type SessionUser } from "@/lib/auth-local";
 import { DOCTORS, ESPECIALIDADES } from "@/data/clinic";
 import { Avatar, Campo, ESTADOS, ESTADO_CLASE, ESTADO_DOT, Estadito, Estado, FocoTurnos, Interruptor, LogFn, Modal, Seccion, SedeCtx, Turno, Vacio, abrirIA, cruceCita, esAreaMedica, esProcedimiento, fechaCorta, fechaHora, fechaISO, fotoDe, hoy, iniciales, inp, maniana, nombreCorto, norm, num, uid, useAgendasSede, usePacientesClinica, waDe } from "./comun";
 
@@ -251,7 +251,7 @@ function AgendaDia({ turnos, setTurnos, log, onCargaManual, irHorarios }: { turn
     return isoDe(d);
   });
 
-  const columnas = profesionalesAgenda(agendas).filter((p) => p.admin || bloquesDe(agendaDe(agendas, p.id)).length > 0).map((a) => {
+  const columnas = profesionalesAgenda(agendas).filter((p, i, l) => l.findIndex((x) => claveNombre(x.nombre) === claveNombre(p.nombre)) === i).filter((p) => p.admin || bloquesDe(agendaDe(agendas, p.id)).length > 0).map((a) => {
     const ag = agendaDe(agendas, a.id);
     const atiende = atiendeEl(ag, dia);
     const bloqueo = ag.bloqueos.find((b) => dia >= b.desde && dia <= b.hasta);
@@ -1079,15 +1079,20 @@ export function HorariosTab({ user, log, puedeEditarOtros, inicial = null }: { u
   const [personal] = useDato<Personal[]>(KEY_ENFERMERIA, []);
   const esAdmin = ADMIN_IDS.includes(user.id);
   // Profesionales con agenda + médicos del equipo (Permisos y accesos) que todavía no tienen horarios
-  const conAgenda = profesionalesAgenda(agendas);
+  const todosConAgenda = profesionalesAgenda(agendas);
+  // Un perfil por persona: si la misma persona quedó cargada dos veces (una por especialidad), se muestra una sola vez
+  const conAgenda = todosConAgenda.filter((p, i) => todosConAgenda.findIndex((x) => claveNombre(x.nombre) === claveNombre(p.nombre)) === i);
+  const duplicados = todosConAgenda.filter((p) => !conAgenda.includes(p)).map((d) => ({ d, en: conAgenda.find((x) => claveNombre(x.nombre) === claveNombre(d.nombre))! }));
   const profesionales = [
     ...conAgenda,
     ...personal
-      .filter((p) => p.activo && esAreaMedica(areaDe(p)) && !conAgenda.some((c) => c.id === p.id || c.nombre === p.nombre))
-      .map((p) => ({ id: p.id, nombre: p.nombre, especialidad: areaDe(p).replace(" (médicos)", ""), admin: false })),
+      .filter((p) => p.activo && esAreaMedica(areaDe(p)) && !conAgenda.some((c) => c.id === p.id || claveNombre(c.nombre) === claveNombre(p.nombre)))
+      .map((p) => { const e = areaDe(p).replace(" (médicos)", ""); return { id: p.id, nombre: p.nombre, especialidad: e, especialidades: [e], admin: false }; }),
   ];
   const [sel, setSel] = useState<string>(inicial ?? (esAdmin ? user.id : ADMINS[0]!.id));
   const [nuevo, setNuevo] = useState({ nombre: "", especialidad: "" });
+  const [espSel, setEspSel] = useState<string>("");
+  const [nuevaEsp, setNuevaEsp] = useState("");
   const [agregando, setAgregando] = useState(false);
   const guardada = agendaDe(agendas, sel);
   const [draft, setDraft] = useState<AgendaDoctor>(guardada);
@@ -1151,12 +1156,13 @@ export function HorariosTab({ user, log, puedeEditarOtros, inicial = null }: { u
   };
   /* ----- Bloques de atención (día + horario + qué atiende + duración) ----- */
   const bloques = bloquesDe(draft);
-  const opcionesServicio = (() => {
-    const docId = ADMIN_A_DOCTOR[sel];
-    const base = docId ? ESPECIALIDADES.filter((e) => e.doctorIds.includes(docId)).map((e) => e.nombre) : [prof.especialidad].filter(Boolean);
-    return [...new Set([...base, ...bloques.map((b) => b.servicio).filter((x) => x && x !== "*")])];
-  })();
+  /** Especialidades del perfil (cada una con su agenda) + estudios u otros servicios que ya tengan horarios. */
+  const especialidadesPerfil = draft.especialidades?.length ? draft.especialidades : prof.especialidades?.length ? prof.especialidades : especialidadesDe(sel, draft);
+  const opcionesServicio = [...new Set([...especialidadesPerfil, ...bloques.map((b) => b.servicio).filter((x) => x && x !== "*")])];
   const servicioPrincipal = opcionesServicio.find((x) => /cardiolog|nefrolog/i.test(x)) ?? opcionesServicio[0] ?? "Consulta";
+  const espActiva = opcionesServicio.includes(espSel) ? espSel : (especialidadesPerfil[0] ?? servicioPrincipal);
+  useEffect(() => setEspSel(""), [sel]);
+  const deEsp = (b: BloqueAgenda) => (b.servicio === "*" ? servicioPrincipal : b.servicio) === espActiva;
   const setBloques = (lista: BloqueAgenda[]) =>
     set({ bloques: lista, dias: [...new Set(lista.map((b) => b.dia))].sort(), duracion: lista[0]?.duracion ?? draft.duracion });
   const conServicio = (b: BloqueAgenda) => (b.servicio === "*" ? { ...b, servicio: servicioPrincipal } : b);
@@ -1166,15 +1172,16 @@ export function HorariosTab({ user, log, puedeEditarOtros, inicial = null }: { u
     const m = (h: string) => Number(h.slice(0, 2)) * 60 + Number(h.slice(3, 5));
     const hh = (x: number) => `${String(Math.floor(x / 60)).padStart(2, "0")}:${String(x % 60).padStart(2, "0")}`;
     const desde = ult ? hh(Math.min(m(ult.hasta) + 120, 20 * 60)) : "08:00";
-    const nuevoB: BloqueAgenda = { id: uid(), dia, desde, hasta: hh(Math.min(m(desde) + 240, 22 * 60)), servicio: ult && ult.servicio !== "*" ? ult.servicio : servicioPrincipal, duracion: ult?.duracion ?? 20 };
+    const nuevoB: BloqueAgenda = { id: uid(), dia, desde, hasta: hh(Math.min(m(desde) + 240, 22 * 60)), servicio: espActiva, duracion: ult?.duracion ?? 20 };
     setBloques([...bloques.map(conServicio), nuevoB]);
   };
   const cambiarBloque = (id: string, patch: Partial<BloqueAgenda>) => setBloques(bloques.map((b) => (b.id === id ? { ...conServicio(b), ...patch } : conServicio(b))));
   const quitarBloque = (id: string) => setBloques(bloques.filter((b) => b.id !== id).map(conServicio));
   const [copiando, setCopiando] = useState<number | null>(null);
   const copiarDiaA = (origen: number, destinos: number[]) => {
-    const fuente = bloques.filter((b) => b.dia === origen).map(conServicio);
-    setBloques([...bloques.filter((b) => !destinos.includes(b.dia)).map(conServicio), ...destinos.flatMap((dest) => fuente.map((b) => ({ ...b, id: uid(), dia: dest })))]);
+    // Solo copia los horarios de la especialidad elegida; las demás quedan como están
+    const fuente = bloques.filter((b) => b.dia === origen && deEsp(b)).map(conServicio);
+    setBloques([...bloques.filter((b) => !(destinos.includes(b.dia) && deEsp(b))).map(conServicio), ...destinos.flatMap((dest) => fuente.map((b) => ({ ...b, id: uid(), dia: dest })))]);
   };
   const togglePausa = (d: number) => {
     const r = rangoDia(draft, d);
@@ -1189,13 +1196,21 @@ export function HorariosTab({ user, log, puedeEditarOtros, inicial = null }: { u
   const propia = editable(sel);
   const agregarProfesional = () => {
     const nombre = nuevo.nombre.trim();
-    if (!nombre || !nuevo.especialidad.trim()) {
-      toast.error("Complete el nombre y la especialidad.");
+    const esps = [...new Set(nuevo.especialidad.split(",").map((x) => x.trim()).filter(Boolean))];
+    if (!nombre || !esps.length) {
+      toast.error("Complete el nombre y al menos una especialidad.");
+      return;
+    }
+    const existe = profesionales.find((x) => claveNombre(x.nombre) === claveNombre(nombre));
+    if (existe) {
+      setSel(existe.id);
+      setAgregando(false);
+      toast.error(`${existe.nombre} ya tiene perfil. Agregue la especialidad desde su perfil.`);
       return;
     }
     const id = "p-" + uid();
-    setAgendas((p) => ({ ...p, [id]: { ...agendaDe({}, id), nombre, especialidad: nuevo.especialidad.trim() } }));
-    log("Profesional agregado a la agenda", `${nombre} · ${nuevo.especialidad}`);
+    setAgendas((p) => ({ ...p, [id]: { ...agendaDe({}, id), nombre, especialidad: esps[0]!, especialidades: esps } }));
+    log("Profesional agregado a la agenda", `${nombre} · ${esps.join(", ")}`);
     setNuevo({ nombre: "", especialidad: "" });
     setAgregando(false);
     setSel(id);
@@ -1213,10 +1228,53 @@ export function HorariosTab({ user, log, puedeEditarOtros, inicial = null }: { u
     setSel(ADMINS[0]!.id);
   };
 
+  /* ----- Especialidades del perfil (agregar / quitar) ----- */
+  const agregarEspecialidad = () => {
+    const e = nuevaEsp.trim();
+    if (!e) return;
+    if (especialidadesPerfil.some((x) => claveNombre(x) === claveNombre(e))) return void toast.error("Ya tiene esa especialidad.");
+    const lista = [...especialidadesPerfil, e];
+    publicarAgenda({ ...draft, especialidades: lista }, bloques.map(conServicio), `${e} agregada. Ahora cargue sus días y horarios.`);
+    setEspSel(e);
+    setNuevaEsp("");
+    log("Especialidad agregada al perfil", `${prof.nombre} · ${e}`);
+  };
+  const quitarEspecialidad = async (e: string) => {
+    if (especialidadesPerfil.length <= 1) return void toast.error("El profesional tiene que tener al menos una especialidad.");
+    const suyos = bloques.map(conServicio).filter((b) => b.servicio === e);
+    if (!(await preguntar({ titulo: `¿Quitar ${e} del perfil de ${prof.nombre}?`, texto: suyos.length ? `Se borran también sus ${suyos.length} horarios de ${e}. Las demás especialidades no cambian.` : "Las demás especialidades no cambian.", aceptar: "Sí, quitar" }))) return;
+    publicarAgenda({ ...draft, especialidades: especialidadesPerfil.filter((x) => x !== e) }, bloques.map(conServicio).filter((b) => b.servicio !== e), `${e} quitada del perfil.`);
+    setEspSel("");
+    log("Especialidad quitada del perfil", `${prof.nombre} · ${e}`);
+  };
+  /** Une un perfil duplicado (misma persona cargada otra vez por especialidad) al perfil principal. */
+  const unificar = async (d: { id: string; nombre: string; especialidades: string[] }, en: { id: string; nombre: string; especialidades: string[] }) => {
+    if (!editable(en.id) || !editable(d.id)) return void toast.error(`Lo puede unificar ${ADMIN_IDS.includes(en.id) ? en.nombre : "la secretaría o un médico administrador"}.`);
+    const agD = agendaDe(agendas, d.id);
+    const agE = agendaDe(agendas, en.id);
+    const espD = especialidadesDe(d.id, agD);
+    const espE = especialidadesDe(en.id, agE);
+    const bD = bloquesDe(agD).map((b) => ({ ...b, id: uid(), servicio: b.servicio === "*" ? espD[0] ?? "Consulta" : b.servicio }));
+    const bE = bloquesDe(agE).map((b) => (b.servicio === "*" ? { ...b, servicio: espE.find((x) => /cardiolog|nefrolog/i.test(x)) ?? espE[0] ?? "Consulta" } : b));
+    const cruce = bD.find((b) => bE.some((o) => o.dia === b.dia && b.desde < o.hasta && o.desde < b.hasta));
+    if (cruce) return void toast.error(`No se pueden unir: el ${NOMBRES_DIA[cruce.dia]!.toLowerCase()} los horarios se cruzan. Corrija uno de los dos y vuelva a intentar.`);
+    if (!(await preguntar({ titulo: `¿Unir los dos perfiles de ${en.nombre}?`, texto: `Queda un solo perfil con ${[...new Set([...espE, ...espD])].join(", ")} y cada especialidad conserva sus horarios.`, aceptar: "Sí, unir" }))) return;
+    const lista = [...bE, ...bD];
+    const final: AgendaDoctor = { ...agE, especialidades: [...new Set([...espE, ...espD])], bloques: lista, dias: [...new Set(lista.map((b) => b.dia))].sort(), bloqueos: [...agE.bloqueos, ...agD.bloqueos.filter((x) => !agE.bloqueos.some((y) => y.id === x.id))] };
+    const todo = { ...leerDato<Agendas>(KEY_AGENDA, {}), [en.id]: final };
+    delete todo[d.id];
+    const r = await guardarYConfirmar<Agendas>(KEY_AGENDA, todo);
+    if (!r.ok) return void toast.error(`No se pudo unir: ${r.error}`);
+    log("Perfiles unificados", `${en.nombre}: ${final.especialidades!.join(", ")}`);
+    setSel(en.id);
+    toast.success("Listo: un solo perfil con todas sus especialidades.");
+  };
+
   /** Guarda y publica en la web en el momento (lo usan el horario simple, las vacaciones y el editor avanzado). */
   const [publicando, setPublicando] = useState(false);
   const publicarAgenda = async (base: AgendaDoctor, lista: BloqueAgenda[], aviso = "Listo. Ya se ve en la web.") => {
-    const final = { ...base, ...(prof.admin ? {} : { nombre: prof.nombre, especialidad: prof.especialidad }), bloques: lista, dias: [...new Set(lista.map((b) => b.dia))].sort(), duracion: lista[0]?.duracion ?? base.duracion, pausa: false, desde: lista.map((b) => b.desde).sort()[0] ?? base.desde, hasta: lista.map((b) => b.hasta).sort().reverse()[0] ?? base.hasta };
+    const esps = base.especialidades?.length ? base.especialidades : especialidadesPerfil;
+    const final = { ...base, especialidades: esps, ...(prof.admin ? {} : { nombre: prof.nombre, especialidad: esps[0] ?? prof.especialidad }), bloques: lista, dias: [...new Set(lista.map((b) => b.dia))].sort(), duracion: lista[0]?.duracion ?? base.duracion, pausa: false, desde: lista.map((b) => b.desde).sort()[0] ?? base.desde, hasta: lista.map((b) => b.hasta).sort().reverse()[0] ?? base.hasta };
     setDraft(final);
     setPublicando(true);
     const r = await guardarYConfirmar<Agendas>(KEY_AGENDA, { ...leerDato<Agendas>(KEY_AGENDA, {}), [sel]: final });
@@ -1258,19 +1316,19 @@ export function HorariosTab({ user, log, puedeEditarOtros, inicial = null }: { u
 
   /* ----- Horario simple (como una obra social): días + de/a + cada cuánto + almuerzo ----- */
   const deBloques = (() => {
-    const bs = bloquesDe(guardada).map(conServicio);
+    const bs = bloquesDe(guardada).map(conServicio).filter(deEsp);
     const dias = [...new Set(bs.map((b) => b.dia))].sort();
     const ref = bs.filter((b) => b.dia === dias[0]).sort((x, y) => x.desde.localeCompare(y.desde));
     const forma = (d: number) => bs.filter((b) => b.dia === d).sort((x, y) => x.desde.localeCompare(y.desde)).map((b) => `${b.desde}-${b.hasta}-${b.duracion}-${b.servicio}`).join("|");
     const uniforme = dias.length > 0 && ref.length <= 2 && dias.every((d) => forma(d) === forma(dias[0]!)) && (ref.length < 2 || (ref[0]!.duracion === ref[1]!.duracion && ref[0]!.servicio === ref[1]!.servicio));
-    if (!uniforme) return { personalizado: bs.length > 0, v: { dias: [1, 2, 3, 4, 5], desde: "08:00", hasta: "18:00", cada: 20, almuerzo: true, almDesde: "12:00", almHasta: "13:00", servicio: servicioPrincipal } };
+    if (!uniforme) return { personalizado: bs.length > 0, v: { dias: bs.length ? [] : [1, 2, 3, 4, 5], desde: "08:00", hasta: "18:00", cada: 20, almuerzo: true, almDesde: "12:00", almHasta: "13:00", servicio: espActiva } };
     return { personalizado: false, v: { dias, desde: ref[0]!.desde, hasta: ref[ref.length - 1]!.hasta, cada: ref[0]!.duracion, almuerzo: ref.length === 2, almDesde: ref.length === 2 ? ref[0]!.hasta : "12:00", almHasta: ref.length === 2 ? ref[1]!.desde : "13:00", servicio: ref[0]!.servicio } };
   })();
   const [rap, setRap] = useState(deBloques.v);
-  useEffect(() => setRap(deBloques.v), [sel, firma]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => setRap(deBloques.v), [sel, firma, espActiva]); // eslint-disable-line react-hooks/exhaustive-deps
   const bloquesRapido = (): BloqueAgenda[] =>
     rap.dias.flatMap((dia) =>
-      (rap.almuerzo ? [[rap.desde, rap.almDesde], [rap.almHasta, rap.hasta]] : [[rap.desde, rap.hasta]]).map(([a, b]) => ({ id: uid(), dia, desde: a!, hasta: b!, servicio: rap.servicio, duracion: rap.cada })),
+      (rap.almuerzo ? [[rap.desde, rap.almDesde], [rap.almHasta, rap.hasta]] : [[rap.desde, rap.hasta]]).map(([a, b]) => ({ id: uid(), dia, desde: a!, hasta: b!, servicio: espActiva, duracion: rap.cada })),
     );
   const citasPorDia = bloquesRapido().filter((b) => b.dia === rap.dias[0]).reduce((n, b) => n + horasDeBloque(b).length, 0);
   const guardarRapido = () => {
@@ -1278,7 +1336,15 @@ export function HorariosTab({ user, log, puedeEditarOtros, inicial = null }: { u
     if (rap.dias.length === 0) return void toast.error("Elija los días que atiende.");
     if (rap.desde >= rap.hasta) return void toast.error("La hora de inicio tiene que ser antes que la de fin.");
     if (rap.almuerzo && !(rap.desde < rap.almDesde && rap.almDesde < rap.almHasta && rap.almHasta < rap.hasta)) return void toast.error("El almuerzo tiene que quedar dentro del horario de atención.");
-    publicarAgenda({ ...draft, activo: true }, bloquesRapido(), "¡Listo! Su horario ya se ve en la web para sacar citas.");
+    // Solo se reemplazan los horarios de esta especialidad: los de las demás se conservan
+    const otras = bloquesDe(guardada).map(conServicio).filter((b) => !deEsp(b));
+    const nuevos = bloquesRapido();
+    const cruce = nuevos.find((b) => otras.some((o) => o.dia === b.dia && b.desde < o.hasta && o.desde < b.hasta));
+    if (cruce) {
+      const o = otras.find((x) => x.dia === cruce.dia && cruce.desde < x.hasta && x.desde < cruce.hasta)!;
+      return void toast.error(`${NOMBRES_DIA[cruce.dia]}: se cruza con el horario de ${o.servicio} (${hora12(o.desde)} a ${hora12(o.hasta)}).`);
+    }
+    publicarAgenda({ ...draft, activo: true }, [...otras, ...nuevos], `¡Listo! Horario de ${espActiva} publicado en la web.`);
   };
 
   const agregarBloqueo = (e: FormEvent) => {
@@ -1310,7 +1376,7 @@ export function HorariosTab({ user, log, puedeEditarOtros, inicial = null }: { u
               <div className="min-w-0 flex-1">
                 <p className="truncate font-semibold">{a.nombre}</p>
                 <p className="mt-0.5 flex flex-wrap items-center gap-1.5">
-                  <span className="text-xs text-muted-foreground">{a.especialidad}{a.admin ? " · Administrador" : ""}</span>
+                  <span className="text-xs text-muted-foreground">{(a.especialidades?.length ? a.especialidades : [a.especialidad]).filter(Boolean).join(" · ")}{a.admin ? " · Administrador" : ""}</span>
                   <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wider ${etiqueta === "Solo ver" ? "bg-secondary text-muted-foreground" : "bg-[rgba(var(--acc),.12)] text-[rgb(var(--acc))]"}`}>{etiqueta}</span>
                 </p>
                 <p className="mt-1 truncate text-xs text-muted-foreground">{resumenAgenda(ag)}</p>
@@ -1324,7 +1390,7 @@ export function HorariosTab({ user, log, puedeEditarOtros, inicial = null }: { u
             <div className="pn-card flex flex-col gap-2 p-4">
               <input value={nuevo.nombre} onChange={(e) => setNuevo({ ...nuevo, nombre: e.target.value })} placeholder="Nombre del profesional" list="personal-medico" className={inp + " h-10"} />
               <datalist id="personal-medico">{personal.filter((p) => p.activo && esAreaMedica(areaDe(p))).map((p) => <option key={p.id} value={p.nombre} />)}</datalist>
-              <input value={nuevo.especialidad} onChange={(e) => setNuevo({ ...nuevo, especialidad: e.target.value })} placeholder="Especialidad (ej: Cardiología)" list="especialidades-web" className={inp + " h-10"} />
+              <input value={nuevo.especialidad} onChange={(e) => setNuevo({ ...nuevo, especialidad: e.target.value })} placeholder="Especialidades (separe con coma: Medicina Interna, Cardiología)" list="especialidades-web" className={inp + " h-10"} />
               <datalist id="especialidades-web">{ESPECIALIDADES.map((e) => <option key={e.slug} value={e.nombre} />)}</datalist>
               <div className="flex gap-2">
                 <Button type="button" onClick={agregarProfesional} className="h-9 flex-1 rounded-xl"><Plus className="size-4" /> Agregar a la agenda</Button>
@@ -1338,6 +1404,43 @@ export function HorariosTab({ user, log, puedeEditarOtros, inicial = null }: { u
           )
         )}
       </div>
+
+      {duplicados.map(({ d, en }) => (
+        <div key={d.id} className="flex flex-wrap items-center gap-3 rounded-2xl bg-amber-50 px-4 py-3 text-sm text-amber-900 ring-1 ring-amber-200 dark:bg-amber-500/10 dark:text-amber-200 dark:ring-amber-500/30">
+          <AlertTriangle className="size-4 shrink-0" />
+          <span className="flex-1">{en.nombre} figura también como otro profesional ({d.especialidades.join(", ") || d.especialidad}). Únalo para dejar un solo perfil con todas sus especialidades.</span>
+          <Button type="button" size="sm" className="rounded-xl" onClick={() => void unificar(d, en)}><Users className="size-4" /> Unir perfiles</Button>
+        </div>
+      ))}
+
+      <section className="pn-card pn-up p-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <Stethoscope className="size-4 text-[rgb(var(--acc))]" />
+          <p className="text-sm font-semibold">Especialidades de {prof.nombre}</p>
+          <span className="text-xs text-muted-foreground">· elija una para configurar sus días y horarios</span>
+        </div>
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          {opcionesServicio.map((e) => {
+            const on = e === espActiva;
+            const n = bloques.map(conServicio).filter((b) => b.servicio === e).length;
+            const propiaEsp = especialidadesPerfil.includes(e);
+            return (
+              <span key={e} className={`inline-flex items-center gap-1 rounded-xl ring-1 transition ${on ? "pn-acc-tile text-white ring-transparent shadow-md" : "bg-card ring-border"}`}>
+                <button type="button" onClick={() => setEspSel(e)} className="px-3 py-2 text-sm font-semibold">
+                  {e}<span className={`ml-1.5 text-[11px] font-normal ${on ? "text-white/80" : "text-muted-foreground"}`}>{n ? `${n} ${n === 1 ? "horario" : "horarios"}` : propiaEsp ? "sin horarios" : "servicio"}</span>
+                </button>
+                {propia && propiaEsp && especialidadesPerfil.length > 1 && <button type="button" onClick={() => void quitarEspecialidad(e)} aria-label={`Quitar ${e}`} className={`mr-1.5 rounded-md p-1 ${on ? "hover:bg-white/15" : "text-muted-foreground hover:bg-secondary"}`}><Trash2 className="size-3.5" /></button>}
+              </span>
+            );
+          })}
+          {propia && (
+            <span className="inline-flex items-center gap-1.5">
+              <input value={nuevaEsp} onChange={(e) => setNuevaEsp(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); agregarEspecialidad(); } }} placeholder="Agregar especialidad" list="especialidades-web" className={inp + " h-10 w-48"} />
+              <Button type="button" variant="outline" className="h-10 rounded-xl" onClick={agregarEspecialidad} disabled={!nuevaEsp.trim()}><Plus className="size-4" /></Button>
+            </span>
+          )}
+        </div>
+      </section>
 
       {propia && !prof.admin && (
         <div className="flex flex-wrap items-center gap-3 rounded-2xl bg-sky-50 px-4 py-3 text-sm text-sky-900 ring-1 ring-sky-200 dark:bg-sky-500/10 dark:text-sky-200 dark:ring-sky-500/30">
@@ -1373,9 +1476,9 @@ export function HorariosTab({ user, log, puedeEditarOtros, inicial = null }: { u
       <fieldset disabled={!propia} className={`min-w-0 border-0 p-0 ${propia ? "" : "opacity-75"}`}>
       <div className="grid gap-6 xl:grid-cols-5">
         <div className="min-w-0 space-y-6 xl:col-span-3">
-          <Seccion icon={Clock} titulo={propia ? "Mi horario de atención" : "Horario de atención"} sub="Complete y toque Guardar: se publica al instante en la web">
+          <Seccion icon={Clock} titulo={`Horario de ${espActiva}`} sub="Complete y toque Guardar: se publica al instante en la web. Las demás especialidades no cambian.">
             {deBloques.personalizado && (
-              <p className="mb-4 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800 ring-1 ring-amber-200">Hoy tiene horarios personalizados (distintos por día o especialidad). Si guarda aquí, se reemplazan por este horario. Para mantenerlos, use «Horarios distintos por día o especialidad» más abajo.</p>
+              <p className="mb-4 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800 ring-1 ring-amber-200">{espActiva} tiene horarios distintos según el día. Si guarda aquí, se reemplazan solo los de {espActiva}. Para mantenerlos, use «Horarios distintos por día» más abajo.</p>
             )}
             <div className="space-y-5">
               <div>
@@ -1413,27 +1516,19 @@ export function HorariosTab({ user, log, puedeEditarOtros, inicial = null }: { u
                   </div>
                 )}
               </div>
-              {opcionesServicio.length > 1 && (
-                <div>
-                  <p className="mb-2 text-sm font-semibold">5. ¿Qué atiende en este horario?</p>
-                  <select value={rap.servicio} onChange={(e) => setRap({ ...rap, servicio: e.target.value })} className={inp + " h-11 cursor-pointer font-semibold"}>
-                    {opcionesServicio.map((x) => <option key={x} value={x}>{x}</option>)}
-                  </select>
-                </div>
-              )}
               <div className="rounded-2xl bg-emerald-50 p-4 ring-1 ring-emerald-200 dark:bg-emerald-500/10 dark:ring-emerald-500/20">
                 <p className="text-sm text-emerald-900 dark:text-emerald-100">
                   {rap.dias.length ? <><b>{rap.dias.map((d) => NOMBRES_DIA[d]!.slice(0, 3)).join(", ")}</b> de <b>{hora12(rap.desde)}</b> a <b>{hora12(rap.hasta)}</b>{rap.almuerzo ? <> · almuerzo {hora12(rap.almDesde)} a {hora12(rap.almHasta)}</> : null} · una cita cada {rap.cada} min</> : "Elija al menos un día."}
                 </p>
-                <p className="mt-1 text-xs text-emerald-700 dark:text-emerald-300">≈ <b>{citasPorDia}</b> citas por día · {rap.servicio}</p>
+                <p className="mt-1 text-xs text-emerald-700 dark:text-emerald-300">≈ <b>{citasPorDia}</b> citas por día · {espActiva}</p>
               </div>
-              <Button type="button" onClick={guardarRapido} disabled={publicando} className="h-12 w-full rounded-xl text-base">{publicando ? <><Loader2 className="size-5 animate-spin" /> Guardando…</> : <><Check className="size-5" /> Guardar mi horario</>}</Button>
+              <Button type="button" onClick={guardarRapido} disabled={publicando} className="h-12 w-full rounded-xl text-base">{publicando ? <><Loader2 className="size-5 animate-spin" /> Guardando…</> : <><Check className="size-5" /> Guardar horario de {espActiva}</>}</Button>
             </div>
           </Seccion>
 
           <details className="group rounded-[1.4rem] ring-1 ring-border open:bg-transparent">
             <summary className="flex cursor-pointer list-none items-center gap-3 rounded-[1.4rem] bg-card px-5 py-4 text-sm font-semibold hover:bg-secondary/50">
-              <SlidersHorizontal className="size-4 text-muted-foreground" /> Horarios distintos por día o por especialidad <span className="ml-auto text-xs font-normal text-muted-foreground group-open:hidden">Avanzado</span>
+              <SlidersHorizontal className="size-4 text-muted-foreground" /> Horarios distintos por día · {espActiva} <span className="ml-auto text-xs font-normal text-muted-foreground group-open:hidden">Avanzado</span>
             </summary>
             <div className="pt-4">
           <Seccion icon={CalendarDays} titulo={propia ? "Sus días y horarios de consulta" : "Días y horarios de consulta"} sub={`${admin.nombre} · se publican en su perfil y en «Solicitar cita»`}
@@ -1441,13 +1536,15 @@ export function HorariosTab({ user, log, puedeEditarOtros, inicial = null }: { u
             <p className="mb-3 text-sm text-muted-foreground">Arme su semana con <b>bloques</b>: cada bloque dice <b>de qué hora a qué hora</b>, <b>qué atiende</b> (Cardiología, Medicina Interna, un estudio…) y <b>cuánto dura cada cita</b>. En la web el paciente elige la especialidad y ve solo esas horas.</p>
             <div className="space-y-3">
               {ORDEN_DIAS.map((d) => {
-                const delDia = bloques.filter((b) => b.dia === d).sort((x, y) => x.desde.localeCompare(y.desde));
+                const delDia = bloques.filter((b) => b.dia === d && deEsp(b)).sort((x, y) => x.desde.localeCompare(y.desde));
+                const otrasDia = bloques.map(conServicio).filter((b) => b.dia === d && !deEsp(b)).sort((x, y) => x.desde.localeCompare(y.desde));
                 const total = delDia.reduce((n, b) => n + horasDeBloque(b).length, 0);
                 return (
                   <div key={d} className={`rounded-2xl p-3 ring-1 transition-colors ${delDia.length ? "bg-secondary/50 ring-border" : "ring-border/60"}`}>
                     <div className="flex flex-wrap items-center gap-2">
                       <span className={`rounded-xl px-3 py-1.5 text-sm font-semibold ${delDia.length ? "pn-acc-tile text-white" : "bg-secondary text-muted-foreground"}`}>{NOMBRES_DIA[d]}</span>
-                      {delDia.length === 0 && <span className="text-sm text-muted-foreground">No atiende</span>}
+                      {delDia.length === 0 && <span className="text-sm text-muted-foreground">No atiende {espActiva}</span>}
+                      {otrasDia.map((o) => <span key={o.id} className="rounded-full bg-secondary px-2.5 py-1 text-[11px] font-medium text-muted-foreground" title="Horario de otra especialidad">{o.servicio} · {hora12(o.desde)}–{hora12(o.hasta)}</span>)}
                       {total > 0 && <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700 ring-1 ring-emerald-200">{total} citas</span>}
                       <span className="ml-auto flex flex-wrap gap-1.5">
                         {delDia.length > 0 && <button type="button" onClick={() => setCopiando(copiando === d ? null : d)} className="rounded-full px-3 py-1.5 text-xs font-semibold text-[rgb(var(--acc))] ring-1 ring-[rgba(var(--acc),.3)] hover:bg-[rgba(var(--acc),.06)]">Copiar a…</button>}
