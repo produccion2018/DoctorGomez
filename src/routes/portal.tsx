@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import type { LucideIcon } from "lucide-react";
 import {
@@ -33,8 +33,6 @@ import {
   ShieldCheck,
   Stethoscope,
   Trash2,
-  TrendingDown,
-  TrendingUp,
   UserRound,
   Wallet,
   X,
@@ -43,6 +41,10 @@ import {
   Paperclip,
   ImageIcon,
   ChevronRight,
+  ScanLine,
+  BellRing,
+  BellOff,
+  Pencil,
 } from "lucide-react";
 import { toast } from "sonner";
 import { confirmar } from "@/components/confirmar";
@@ -52,6 +54,7 @@ import { waLink, Electro, InstalarApp, CalendarioMes, SelectorHorarios } from "@
 import { CLINICA, DOCTORS, ESPECIALIDADES, fotoDoctor, iconoEspecialidad } from "@/data/clinic";
 import { KEY_MDPA, GUIAS_MDPA, GUIA_POR_DEFECTO, clasificarDomiciliaria, PROTOCOLO_ESTANDAR, MOMENTOS_MDPA, SINTOMAS_MDPA, analizar, validarMedicion, alertaSesion, finDe, type MonitoreoMdpa, type MedicionMdpa, type MomentoMdpa, type AlertaMdpa } from "@/lib/mdpa";
 import { GuiaMedicion, Svg, svgSerie } from "@/components/mdpa";
+import { KEY_ESTUDIOS_DX, type EstudioDx } from "@/lib/estudios";
 import {
   ADMINS,
   ANTECEDENTES,
@@ -70,7 +73,6 @@ import {
   auditar,
   clasificarFevi,
   clasificarPresion,
-  estadioRenal,
   estadoCobro,
   hashTexto,
   horariosDelDia,
@@ -130,7 +132,7 @@ const SECCIONES: { id: Seccion; label: string; icon: LucideIcon; grupo: string }
   { id: "inicio", label: "Inicio", icon: Home, grupo: "Mi salud" },
   { id: "turnos", label: "Mis citas", icon: CalendarDays, grupo: "Mi salud" },
   { id: "mdpa", label: "Monitoreo de presión", icon: HeartPulse, grupo: "Mi salud" },
-  { id: "controles", label: "Presión y peso", icon: Gauge, grupo: "Mi salud" },
+  { id: "controles", label: "Signos vitales", icon: Gauge, grupo: "Mi salud" },
   { id: "medicacion", label: "Medicación", icon: Pill, grupo: "Mi salud" },
   { id: "estudios", label: "Estudios y resultados", icon: FileText, grupo: "Mi salud" },
   { id: "pagos", label: "Mis pagos", icon: Wallet, grupo: "Trámites" },
@@ -370,14 +372,18 @@ type Ctx = {
   meds: Medicamento[];
   setMeds: (fn: (p: Medicamento[]) => Medicamento[]) => void;
   estudios: Estudio[];
+  informes: ItemEstudio[];
   cobros: Cobro[];
   mdpa: MonitoreoMdpa[];
   setMdpa: (fn: (p: MonitoreoMdpa[]) => MonitoreoMdpa[]) => void;
   ir: (s: Seccion) => void;
+  filtroEstudios: CatEstudio | "todos";
+  verEstudios: (c: CatEstudio | "todos") => void;
 };
 
 function Interior({ paciente, onSalir, vista = false }: { paciente: PacientePortal; onSalir: () => void; vista?: boolean }) {
   const [sec, setSec] = useState<Seccion>("inicio");
+  const [filtroEstudios, setFiltroEstudios] = useState<CatEstudio | "todos">("todos");
   const [campana, setCampana] = useState(false);
   const [menu, setMenu] = useState(false);
   const [todosT, setTurnos] = useDato<TurnoClinica[]>(KEY_TURNOS, []);
@@ -385,6 +391,7 @@ function Interior({ paciente, onSalir, vista = false }: { paciente: PacientePort
   const [todosC, setControles] = useDato<Control[]>(KEY_CONTROLES, []);
   const [todosM, setMeds] = useDato<Medicamento[]>(KEY_MEDICACION, []);
   const [todosE] = useDato<Estudio[]>(KEY_ESTUDIOS, []);
+  const [todosDx] = useDato<EstudioDx[]>(KEY_ESTUDIOS_DX, []);
   const [todosCob] = useDato<Cobro[]>(KEY_COBROS, []);
   const [todosMdpa, setMdpa] = useDato<MonitoreoMdpa[]>(KEY_MDPA, []);
 
@@ -400,17 +407,30 @@ function Interior({ paciente, onSalir, vista = false }: { paciente: PacientePort
     meds: todosM.filter((m) => m.pacienteId === id),
     setMeds,
     estudios: todosE.filter((e) => e.pacienteId === id).sort((a, b) => b.fecha.localeCompare(a.fecha)),
+    informes: unificarEstudios(
+      todosE.filter((e) => e.pacienteId === id),
+      todosDx.filter((e) => e.pacienteId === id || (!!e.dni && e.dni === paciente.dni)),
+    ),
     cobros: todosCob.filter((c) => !c.anulado && (c.pacienteId === id || (!!c.dni && c.dni === paciente.dni))),
     mdpa: todosMdpa.filter((m) => m.pacienteId === id).sort((a, b) => b.creado.localeCompare(a.creado)),
     setMdpa,
     ir: (s) => {
+      if (s === "estudios") setFiltroEstudios("todos");
       setSec(s);
+      setCampana(false);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    },
+    filtroEstudios,
+    verEstudios: (c) => {
+      setFiltroEstudios(c);
+      setSec("estudios");
       setCampana(false);
       window.scrollTo({ top: 0, behavior: "smooth" });
     },
   };
 
   const avisos = useAvisos(ctx);
+  useRecordatoriosMedicacion(ctx, !vista);
   const iniciales = paciente.nombre.split(" ").slice(0, 2).map((x) => x[0]).join("");
   const grupos = Array.from(new Set(SECCIONES.map((s) => s.grupo)));
   const badge = (s: Seccion) =>
@@ -533,7 +553,7 @@ function Interior({ paciente, onSalir, vista = false }: { paciente: PacientePort
                 return (
                   <button key={x.id} onClick={() => ctx.ir(x.id)} className={`flex flex-col items-center gap-0.5 rounded-xl py-1.5 text-[11px] font-semibold transition-colors ${on ? "text-primary dark:text-sky-400" : "text-muted-foreground"}`}>
                     <span className={`flex h-8 w-12 items-center justify-center rounded-full transition-all ${on ? "bg-primary/10 dark:bg-sky-400/15" : ""}`}><x.icon className="size-5" /></span>
-                    {x.id === "controles" ? "Presión" : x.id === "estudios" ? "Estudios" : x.id === "turnos" ? "Citas" : x.label}
+                    {x.id === "controles" ? "Signos" : x.id === "estudios" ? "Estudios" : x.id === "turnos" ? "Citas" : x.label}
                   </button>
                 );
               })}
@@ -565,6 +585,122 @@ function Interior({ paciente, onSalir, vista = false }: { paciente: PacientePort
   );
 }
 
+/* ---------- Estudios del paciente: laboratorio, imágenes y electrocardiogramas ---------- */
+type CatEstudio = "lab" | "imagen" | "ecg" | "otro";
+type ItemEstudio = {
+  id: string;
+  cat: CatEstudio;
+  tipo: string;
+  titulo: string;
+  /** Día en que se realizó el estudio (YYYY-MM-DD o YYYY-MM-DDTHH:mm). */
+  fecha: string;
+  /** Fecha y hora en que la clínica publicó el resultado (ISO). */
+  publicado: string;
+  informe: string;
+  informadoPor: string;
+  original?: Estudio;
+};
+
+const CATS: { id: CatEstudio; label: string; corto: string; icon: LucideIcon; tono: string }[] = [
+  { id: "lab", label: "Laboratorio", corto: "Laboratorio", icon: FlaskConical, tono: "bg-sky-500/10 text-sky-600 dark:text-sky-300" },
+  { id: "imagen", label: "Estudios imaginológicos", corto: "Imágenes", icon: ScanLine, tono: "bg-indigo-500/10 text-indigo-600 dark:text-indigo-300" },
+  { id: "ecg", label: "Electrocardiogramas", corto: "Electrocardiogramas", icon: Activity, tono: "bg-violet-500/10 text-violet-600 dark:text-violet-300" },
+  { id: "otro", label: "Otros estudios", corto: "Otros", icon: FileText, tono: "bg-slate-500/10 text-slate-600 dark:text-slate-300" },
+];
+const catInfo = (c: CatEstudio) => CATS.find((x) => x.id === c)!;
+
+function catDe(tipo: string, titulo = ""): CatEstudio {
+  const t = `${tipo} ${titulo}`;
+  if (/electrocardiograma|\becg\b|\bekg\b/i.test(t)) return "ecg";
+  if (/eco|radiograf|\brx\b|rayos|tomograf|\btac\b|resonancia|\brm\b|doppler|imagen|ultrason|mamograf|gammagraf|densitometr/i.test(t)) return "imagen";
+  if (/laborator|orina|sangre|hemogram|perfil|qu[ií]mica|cultivo|glucem|colesterol|tiroid/i.test(t)) return "lab";
+  return "otro";
+}
+
+function unificarEstudios(clinica: Estudio[], dx: EstudioDx[]): ItemEstudio[] {
+  const a: ItemEstudio[] = clinica.map((e) => {
+    const conValores = Object.values(e.valores ?? {}).some((v) => v !== undefined);
+    const cat = catDe(e.tipo, e.titulo);
+    return { id: e.id, cat: cat === "otro" && conValores && e.valores.fevi === undefined ? "lab" : cat, tipo: e.tipo, titulo: e.titulo, fecha: e.fecha, publicado: e.creado, informe: e.informe, informadoPor: e.cargadoPor, original: e };
+  });
+  // Estudios de la historia clínica: solo los informados por el médico y no anulados.
+  const b: ItemEstudio[] = dx
+    .filter((e) => !e.anulado && e.informadoPor && e.informe?.trim() && (e.tipo === "ECG" || e.tipo === "Ecocardiograma"))
+    .map((e) => ({ id: `dx-${e.id}`, cat: e.tipo === "ECG" ? "ecg" : "imagen", tipo: e.tipo === "ECG" ? "Electrocardiograma" : "Ecocardiograma", titulo: e.tipo === "ECG" ? "Informe de electrocardiograma" : "Informe de ecocardiograma", fecha: e.fecha, publicado: e.informadoPor!.fecha, informe: e.informe!, informadoPor: e.informadoPor!.nombre }));
+  return [...a, ...b].sort((x, y) => (y.fecha + y.publicado).localeCompare(x.fecha + x.publicado));
+}
+
+/** "05/12/2026 · 9:30 a. m." — la hora solo si la fecha la trae. */
+function fechaHoraDe(f: string) {
+  if (!f) return "—";
+  if (f.length <= 10) return fechaCorta(f);
+  const d = new Date(f.length === 16 ? `${f}:00` : f);
+  if (isNaN(d.getTime())) return fechaCorta(f.slice(0, 10));
+  return `${d.toLocaleDateString("es-CO", { day: "2-digit", month: "2-digit", year: "numeric" })} · ${d.toLocaleTimeString("es-CO", { hour: "numeric", minute: "2-digit", hour12: true })}`;
+}
+
+/* ---------- Recordatorios de medicación (notificaciones del dispositivo) ---------- */
+type ConfigRecordatorio = { activo: boolean; antes: number };
+const KEY_REC = "hego_recordatorios_med_";
+const KEY_REC_AVISADOS = "hego_recordatorios_avisados";
+function leerRecordatorio(pacienteId: string): ConfigRecordatorio {
+  try {
+    return { activo: false, antes: 0, ...JSON.parse(localStorage.getItem(KEY_REC + pacienteId) || "{}") };
+  } catch {
+    return { activo: false, antes: 0 };
+  }
+}
+function guardarRecordatorio(pacienteId: string, c: ConfigRecordatorio) {
+  try { localStorage.setItem(KEY_REC + pacienteId, JSON.stringify(c)); } catch { /* sin almacenamiento */ }
+}
+function avisarDispositivo(titulo: string, cuerpo: string, tag: string) {
+  if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
+  const opts: NotificationOptions = { body: cuerpo, tag, icon: "/pwa-192.png", badge: "/pwa-192.png" };
+  const directo = () => { try { new Notification(titulo, opts); } catch { /* algunos celulares solo permiten desde el service worker */ } };
+  if ("serviceWorker" in navigator) navigator.serviceWorker.getRegistration().then((r) => (r ? r.showNotification(titulo, opts) : directo())).catch(directo);
+  else directo();
+}
+
+/** Revisa cada 20 s si toca una toma y avisa (dentro de la app y en el dispositivo, si el paciente dio permiso). */
+function useRecordatoriosMedicacion(ctx: Ctx, habilitado: boolean) {
+  const meds = useRef(ctx.meds);
+  meds.current = ctx.meds;
+  const id = ctx.paciente.id;
+  useEffect(() => {
+    if (!habilitado) return;
+    const revisar = () => {
+      const cfg = leerRecordatorio(id);
+      if (!cfg.activo) return;
+      const ahora = new Date();
+      const hoy = hoyIso();
+      let avisados: Record<string, boolean> = {};
+      try { avisados = JSON.parse(localStorage.getItem(KEY_REC_AVISADOS) || "{}"); } catch { /* vacío */ }
+      for (const k of Object.keys(avisados)) if (!k.startsWith(hoy)) delete avisados[k];
+      let cambio = false;
+      for (const m of meds.current.filter((x) => x.activo)) {
+        for (const h of m.horarios) {
+          const [hh, mm] = h.split(":").map(Number);
+          const objetivo = new Date(ahora);
+          objetivo.setHours(hh ?? 0, (mm ?? 0) - cfg.antes, 0, 0);
+          const dif = ahora.getTime() - objetivo.getTime();
+          const clave = `${hoy}|${m.id}|${h}`;
+          if (dif < 0 || dif > 15 * 60000 || avisados[clave] || m.tomas[`${hoy}|${h}`]) continue;
+          avisados[clave] = true;
+          cambio = true;
+          const titulo = cfg.antes ? `En ${cfg.antes} min: ${m.nombre}` : `Hora de su medicamento: ${m.nombre}`;
+          const cuerpo = `${m.dosis} · ${hora12(h)}${m.indicacion ? ` · ${m.indicacion}` : ""}`;
+          toast(titulo, { description: cuerpo, duration: 15000 });
+          avisarDispositivo(titulo, cuerpo, clave);
+        }
+      }
+      if (cambio) try { localStorage.setItem(KEY_REC_AVISADOS, JSON.stringify(avisados)); } catch { /* sin almacenamiento */ }
+    };
+    revisar();
+    const t = window.setInterval(revisar, 20000);
+    return () => window.clearInterval(t);
+  }, [habilitado, id]);
+}
+
 /* ---------- Avisos (campana) ---------- */
 function useAvisos(ctx: Ctx) {
   const out: { titulo: string; texto: string; icon: LucideIcon; tono: Tono; ir: Seccion }[] = [];
@@ -585,7 +721,7 @@ function useAvisos(ctx: Ctx) {
     const c = clasificarPresion(ult.sistolica, ult.diastolica);
     if (c.tono === "rojo" || c.tono === "critico") out.push({ titulo: `Última presión: ${ult.sistolica}/${ult.diastolica}`, texto: c.nivel, icon: AlertTriangle, tono: "rojo", ir: "controles" });
   }
-  const nuevo = ctx.estudios.find((e) => Date.now() - new Date(e.creado).getTime() < 7 * 86400000);
+  const nuevo = ctx.informes.find((e) => Date.now() - new Date(e.publicado).getTime() < 7 * 86400000);
   if (nuevo) out.push({ titulo: "Nuevo resultado disponible", texto: nuevo.titulo, icon: FileText, tono: "verde", ir: "estudios" });
   return out;
 }
@@ -710,10 +846,9 @@ function Inicio({ ctx }: { ctx: Ctx }) {
   const ult = ctx.controles[0];
   const clase = ult ? clasificarPresion(ult.sistolica, ult.diastolica) : null;
   const ultimos = [...ctx.controles].slice(0, 10).reverse();
-  const pesos = ctx.controles.filter((c) => c.peso).slice(0, 10).reverse();
+  const peso = ctx.controles.find((c) => c.peso);
   const pulso = ctx.controles.find((c) => c.pulso);
-  const renal = ctx.estudios.find((e) => e.valores.egfr);
-  const corazon = ctx.estudios.find((e) => e.valores.fevi);
+  const ultimoDe = (c: CatEstudio) => ctx.informes.find((e) => e.cat === c);
   const hoy = hoyIso();
   const tomasHoy = ctx.meds.filter((m) => m.activo).flatMap((m) => m.horarios.map((h) => ({ m, h, ok: !!m.tomas[`${hoy}|${h}`] }))).sort((a, b) => a.h.localeCompare(b.h));
   const hechas = tomasHoy.filter((x) => x.ok).length;
@@ -773,83 +908,66 @@ function Inicio({ ctx }: { ctx: Ctx }) {
         <button onClick={() => ctx.ir("controles")} className="text-left">
           <Tarjeta className="h-full !p-5 transition-transform hover:-translate-y-1">
             <div className="flex items-start justify-between">
-              <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Presión arterial</p>
+              <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Signos vitales</p>
               <span className="flex size-9 items-center justify-center rounded-xl bg-rose-500/10 text-rose-600 dark:text-rose-400"><HeartPulse className="pn-beat size-4" /></span>
             </div>
             {ult && clase ? (
               <>
                 <p className="mt-2 font-display text-3xl font-semibold tabular-nums">{ult.sistolica}/{ult.diastolica} <span className="text-sm font-normal text-muted-foreground">mmHg</span></p>
-                <div className="mt-2"><Pastilla tono={clase.tono}>{clase.nivel}</Pastilla></div>
-                <div className="mt-3"><Sparkline valores={ultimos.map((c) => c.sistolica)} color="#f43f5e" /></div>
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <Pastilla tono={clase.tono}>{clase.nivel}</Pastilla>
+                  {pulso?.pulso && <span className="text-xs font-semibold tabular-nums text-muted-foreground">{pulso.pulso} lpm</span>}
+                  {peso?.peso && <span className="text-xs font-semibold tabular-nums text-muted-foreground">{peso.peso} kg</span>}
+                </div>
+                <p className="mt-2 text-xs text-muted-foreground">{fechaHoraDe(ult.fecha)}</p>
+                <div className="mt-2"><Sparkline valores={ultimos.map((c) => c.sistolica)} color="#f43f5e" /></div>
               </>
             ) : (
-              <p className="mt-3 text-sm text-muted-foreground">Registre su primera medición.</p>
+              <p className="mt-3 text-sm text-muted-foreground">Registre su presión, pulso y peso.</p>
             )}
           </Tarjeta>
         </button>
-        <button onClick={() => ctx.ir("controles")} className="text-left">
-          <Tarjeta className="h-full !p-5 transition-transform hover:-translate-y-1">
-            <div className="flex items-start justify-between">
-              <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Pulso y peso</p>
-              <span className="flex size-9 items-center justify-center rounded-xl bg-sky-500/10 text-sky-600 dark:text-sky-400"><Scale className="size-4" /></span>
-            </div>
-            {!pulso && !pesos.length ? <p className="mt-3 text-sm text-muted-foreground">Anote su pulso y su peso cuando se tome la presión.</p> : <div className="mt-2 flex items-baseline gap-4">
-              <p className="font-display text-3xl font-semibold tabular-nums">{pulso?.pulso ?? "—"} <span className="text-sm font-normal text-muted-foreground">lpm</span></p>
-              <p className="font-display text-xl font-semibold tabular-nums text-muted-foreground">{pesos.length ? `${pesos[pesos.length - 1]!.peso} kg` : ""}</p>
-            </div>}
-            {pesos.length >= 2 && (() => {
-              const dif = (pesos[pesos.length - 1]!.peso ?? 0) - (pesos[0]!.peso ?? 0);
-              return <p className={`mt-2 inline-flex items-center gap-1 text-xs font-semibold ${Math.abs(dif) >= 2 ? "text-amber-600 dark:text-amber-400" : "text-muted-foreground"}`}>{dif >= 0 ? <TrendingUp className="size-3.5" /> : <TrendingDown className="size-3.5" />} {dif > 0 ? "+" : ""}{dif.toFixed(1)} kg en sus registros</p>;
-            })()}
-            <div className="mt-3"><Sparkline valores={pesos.map((c) => c.peso ?? 0)} color="#3B5BC0" /></div>
-          </Tarjeta>
-        </button>
-        <button onClick={() => ctx.ir("estudios")} className="text-left">
-          <Tarjeta className="h-full !p-5 transition-transform hover:-translate-y-1">
-            <div className="flex items-start justify-between">
-              <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Función renal</p>
-              <span className="flex size-9 items-center justify-center rounded-xl bg-amber-500/10 text-amber-600 dark:text-amber-400"><Droplets className="size-4" /></span>
-            </div>
-            {renal?.valores.egfr ? (() => {
-              const e = estadioRenal(renal.valores.egfr);
-              return (
-                <>
-                  <p className="mt-2 font-display text-3xl font-semibold tabular-nums">{renal.valores.egfr} <span className="text-sm font-normal text-muted-foreground">ml/min</span></p>
-                  <div className="mt-2"><Pastilla tono={e.tono}>Estadio {e.estadio}</Pastilla></div>
-                  <p className="mt-2 text-xs text-muted-foreground">{fechaCorta(renal.fecha)} · filtrado glomerular</p>
-                </>
-              );
-            })() : <p className="mt-3 text-sm text-muted-foreground">Cuando la clínica cargue su análisis renal lo va a ver aquí.</p>}
-          </Tarjeta>
-        </button>
-        <button onClick={() => ctx.ir("estudios")} className="text-left">
-          <Tarjeta className="h-full !p-5 transition-transform hover:-translate-y-1">
-            <div className="flex items-start justify-between">
-              <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Corazón</p>
-              <span className="flex size-9 items-center justify-center rounded-xl bg-violet-500/10 text-violet-600 dark:text-violet-400"><Activity className="size-4" /></span>
-            </div>
-            {corazon?.valores.fevi ? (() => {
-              const f = clasificarFevi(corazon.valores.fevi);
-              return (
-                <>
-                  <p className="mt-2 font-display text-3xl font-semibold tabular-nums">{corazon.valores.fevi}% <span className="text-sm font-normal text-muted-foreground">FEVI</span></p>
-                  <div className="mt-2"><Pastilla tono={f.tono}>{f.texto}</Pastilla></div>
-                  <p className="mt-2 text-xs text-muted-foreground">{fechaCorta(corazon.fecha)} · {corazon.tipo}</p>
-                </>
-              );
-            })() : <p className="mt-3 text-sm text-muted-foreground">Sus resultados de ecocardiograma aparecen aquí.</p>}
-          </Tarjeta>
-        </button>
+        {([
+          { c: "lab" as const, vacio: "Cuando la clínica cargue sus resultados de laboratorio, los verá aquí." },
+          { c: "imagen" as const, vacio: "Sus ecografías, radiografías y otros estudios de imágenes aparecerán aquí." },
+          { c: "ecg" as const, vacio: "Los informes escritos de sus electrocardiogramas aparecerán aquí." },
+        ]).map(({ c, vacio }) => {
+          const info = catInfo(c);
+          const e = ultimoDe(c);
+          const total = ctx.informes.filter((x) => x.cat === c).length;
+          return (
+            <button key={c} onClick={() => ctx.verEstudios(c)} className="text-left">
+              <Tarjeta className="h-full !p-5 transition-transform hover:-translate-y-1">
+                <div className="flex items-start justify-between">
+                  <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">{info.label}</p>
+                  <span className={`flex size-9 items-center justify-center rounded-xl ${info.tono}`}><info.icon className="size-4" /></span>
+                </div>
+                {e ? (
+                  <>
+                    <p className="mt-2 line-clamp-2 font-semibold leading-snug">{e.titulo}</p>
+                    <p className="mt-1 text-xs text-muted-foreground">Realizado: {fechaHoraDe(e.fecha)}</p>
+                    <p className="text-xs text-muted-foreground">Publicado: {fechaHoraDe(e.publicado)}</p>
+                    {c === "ecg" && e.informe && <p className="mt-2 line-clamp-2 text-xs text-muted-foreground">“{e.informe}”</p>}
+                    {total > 1 && <p className="mt-2 text-xs font-semibold text-primary dark:text-sky-400">Ver los {total} →</p>}
+                  </>
+                ) : <p className="mt-3 text-sm text-muted-foreground">{vacio}</p>}
+              </Tarjeta>
+            </button>
+          );
+        })}
       </div>
 
       <div className="grid gap-6 lg:grid-cols-[1.3fr_1fr]">
         <Tarjeta>
           <div className="mb-4 flex items-center justify-between">
-            <Subtitulo icon={Pill}>Medicación de hoy</Subtitulo>
-            {tomasHoy.length > 0 && <span className="text-sm font-semibold tabular-nums text-muted-foreground">{hechas}/{tomasHoy.length}</span>}
+            <Subtitulo icon={Pill}>Medicación</Subtitulo>
+            <div className="flex items-center gap-3">
+              {tomasHoy.length > 0 && <span className="text-sm font-semibold tabular-nums text-muted-foreground">Hoy {hechas}/{tomasHoy.length}</span>}
+              <button onClick={() => ctx.ir("medicacion")} className="text-xs font-semibold text-primary hover:underline dark:text-sky-400">Ver y configurar avisos</button>
+            </div>
           </div>
           {tomasHoy.length === 0 ? (
-            <Vacio icon={Pill} texto="Cargue sus medicamentos y le recordamos cada toma." accion={<Button onClick={() => ctx.ir("medicacion")} className="rounded-xl"><Plus className="size-4" /> Agregar medicación</Button>} />
+            <Vacio icon={Pill} texto="Registre sus medicamentos y sus horarios, y le avisamos en cada toma." accion={<Button onClick={() => ctx.ir("medicacion")} className="rounded-xl"><Plus className="size-4" /> Agregar medicación</Button>} />
           ) : (
             <>
               <div className="mb-4 h-2 overflow-hidden rounded-full bg-secondary dark:bg-white/10"><div className="h-full rounded-full bg-gradient-to-r from-emerald-400 to-teal-500 transition-all duration-700" style={{ width: `${(hechas / tomasHoy.length) * 100}%` }} /></div>
@@ -1195,7 +1313,7 @@ function Controles({ ctx }: { ctx: Ctx }) {
 
   return (
     <div className="space-y-6">
-      <Titulo icon={Gauge} titulo="Presión y peso" sub="Sus mediciones en casa ayudan a sus médicos a ajustar el tratamiento." />
+      <Titulo icon={Gauge} titulo="Signos vitales" sub="Presión arterial, pulso y peso: sus mediciones en casa ayudan a sus médicos a ajustar el tratamiento." />
       <div className="grid gap-6 lg:grid-cols-[1fr_1.4fr]">
         <Tarjeta>
           <Subtitulo icon={Plus}>Nueva medición</Subtitulo>
@@ -1315,6 +1433,47 @@ function Medicacion({ ctx }: { ctx: Ctx }) {
     ctx.setMeds((l) => l.map((x) => (x.id === m.id ? { ...x, tomas: { ...x.tomas, [k]: !x.tomas[k] } } : x)));
   };
 
+  /* Editar los horarios de un medicamento ya registrado */
+  const [editando, setEditando] = useState<{ id: string; horarios: string[]; nueva: string } | null>(null);
+  const guardarHorarios = () => {
+    if (!editando) return;
+    if (editando.horarios.length === 0) {
+      toast.error("Deje al menos un horario.");
+      return;
+    }
+    ctx.setMeds((l) => l.map((x) => (x.id === editando.id ? { ...x, horarios: [...editando.horarios].sort() } : x)));
+    setEditando(null);
+    toast.success("Horarios actualizados. Los avisos usan los nuevos horarios.");
+  };
+
+  /* Avisos en el dispositivo */
+  const [rec, setRec] = useState<ConfigRecordatorio>(() => leerRecordatorio(ctx.paciente.id));
+  const [permiso, setPermiso] = useState<string>(() => (typeof Notification === "undefined" ? "no" : Notification.permission));
+  const cambiarRec = (c: ConfigRecordatorio) => {
+    setRec(c);
+    guardarRecordatorio(ctx.paciente.id, c);
+  };
+  const activarAvisos = async () => {
+    if (typeof Notification === "undefined") {
+      cambiarRec({ ...rec, activo: true });
+      toast("Este navegador no muestra avisos del sistema: le avisaremos dentro del portal mientras esté abierto.");
+      return;
+    }
+    const r = Notification.permission === "granted" ? "granted" : await Notification.requestPermission();
+    setPermiso(r);
+    cambiarRec({ ...rec, activo: true });
+    if (r === "granted") toast.success("Avisos activados.");
+    else toast("No se dio permiso de avisos del sistema: le avisaremos dentro del portal mientras esté abierto.");
+  };
+  const probar = () => {
+    toast("Aviso de prueba", { description: "Así le vamos a recordar cada toma." });
+    avisarDispositivo("Aviso de prueba · HEGO", "Así le vamos a recordar cada toma.", "prueba");
+  };
+  const proximaToma = activos
+    .flatMap((m) => m.horarios.filter((h) => !m.tomas[`${hoy}|${h}`]).map((h) => ({ m, h })))
+    .filter(({ h }) => h >= `${String(new Date().getHours()).padStart(2, "0")}:${String(new Date().getMinutes()).padStart(2, "0")}`)
+    .sort((a, b) => a.h.localeCompare(b.h))[0];
+
   return (
     <div className="space-y-6">
       <Titulo icon={Pill} titulo="Medicación" sub="Sus remedios y recordatorios de cada toma." />
@@ -1358,11 +1517,31 @@ function Medicacion({ ctx }: { ctx: Ctx }) {
               <Subtitulo icon={FileText}>Mis medicamentos</Subtitulo>
               <div className="space-y-2">
                 {ctx.meds.map((m) => (
-                  <div key={m.id} className="flex items-center gap-3 rounded-xl border border-border/60 p-3 text-sm dark:border-white/10">
-                    <span className={`size-2 rounded-full ${m.activo ? "bg-emerald-500" : "bg-slate-400"}`} />
-                    <span className="flex-1">{m.nombre} · {m.dosis} · {m.horarios.join(", ")}</span>
-                    <button onClick={() => ctx.setMeds((l) => l.map((x) => (x.id === m.id ? { ...x, activo: !x.activo } : x)))} className="rounded-lg px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-secondary">{m.activo ? "Pausar" : "Reanudar"}</button>
-                    <button onClick={() => ctx.setMeds((l) => l.filter((x) => x.id !== m.id))} aria-label="Eliminar" className="rounded-lg p-1.5 text-muted-foreground hover:text-rose-600"><Trash2 className="size-4" /></button>
+                  <div key={m.id} className="rounded-xl border border-border/60 p-3 text-sm dark:border-white/10">
+                    <div className="flex items-center gap-3">
+                      <span className={`size-2 rounded-full ${m.activo ? "bg-emerald-500" : "bg-slate-400"}`} />
+                      <span className="flex-1">{m.nombre} · {m.dosis} · {m.horarios.map(hora12).join(", ")}{m.indicadoPor && <span className="block text-xs text-muted-foreground">Indicado por {m.indicadoPor}</span>}</span>
+                      <button onClick={() => setEditando(editando?.id === m.id ? null : { id: m.id, horarios: [...m.horarios], nueva: "12:00" })} aria-label="Editar horarios" className="rounded-lg p-1.5 text-muted-foreground hover:bg-secondary hover:text-foreground"><Pencil className="size-4" /></button>
+                      <button onClick={() => ctx.setMeds((l) => l.map((x) => (x.id === m.id ? { ...x, activo: !x.activo } : x)))} className="rounded-lg px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-secondary">{m.activo ? "Pausar" : "Reanudar"}</button>
+                      <button onClick={() => ctx.setMeds((l) => l.filter((x) => x.id !== m.id))} aria-label="Eliminar" className="rounded-lg p-1.5 text-muted-foreground hover:text-rose-600"><Trash2 className="size-4" /></button>
+                    </div>
+                    {editando?.id === m.id && (
+                      <div className="mt-3 space-y-2 rounded-xl bg-secondary/40 p-3 animate-in fade-in duration-200 dark:bg-white/5">
+                        <p className="text-xs font-medium text-muted-foreground">Horarios de las tomas</p>
+                        <div className="flex flex-wrap gap-2">
+                          {editando.horarios.map((h) => (
+                            <span key={h} className="inline-flex items-center gap-1.5 rounded-xl bg-background px-3 py-1.5 text-sm font-semibold tabular-nums dark:bg-white/5">{hora12(h)}
+                              <button type="button" onClick={() => setEditando({ ...editando, horarios: editando.horarios.filter((x) => x !== h) })} aria-label="Quitar"><X className="size-3.5" /></button>
+                            </span>
+                          ))}
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          <input type="time" value={editando.nueva} onChange={(e) => setEditando({ ...editando, nueva: e.target.value })} className={inp + " h-10 w-auto flex-1"} />
+                          <Button type="button" variant="outline" className="h-10 rounded-xl" onClick={() => editando.nueva && !editando.horarios.includes(editando.nueva) && setEditando({ ...editando, horarios: [...editando.horarios, editando.nueva] })}><Plus className="size-4" /> Hora</Button>
+                          <Button type="button" className="h-10 rounded-xl" onClick={guardarHorarios}><Check className="size-4" /> Guardar</Button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>
@@ -1370,6 +1549,32 @@ function Medicacion({ ctx }: { ctx: Ctx }) {
           )}
         </div>
 
+        <div className="space-y-6">
+        <Tarjeta>
+          <Subtitulo icon={rec.activo ? BellRing : BellOff}>Avisos de cada toma</Subtitulo>
+          {rec.activo ? (
+            <div className="space-y-4">
+              <p className={`flex items-center gap-2 rounded-2xl px-4 py-3 text-sm ring-1 ${TONO.verde}`}><BellRing className="size-4" /> Avisos activados{permiso !== "granted" && " (dentro del portal)"}.</p>
+              <label className="block space-y-1.5"><span className="text-xs font-medium text-muted-foreground">¿Cuándo avisarle?</span>
+                <select value={rec.antes} onChange={(e) => cambiarRec({ ...rec, antes: Number(e.target.value) })} className={inp}>
+                  {[[0, "A la hora de la toma"], [5, "5 minutos antes"], [10, "10 minutos antes"], [15, "15 minutos antes"], [30, "30 minutos antes"]].map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                </select>
+              </label>
+              {proximaToma && <p className="text-sm text-muted-foreground">Próximo aviso: <b className="text-foreground">{proximaToma.m.nombre}</b> · {hora12(proximaToma.h)}</p>}
+              <div className="flex flex-wrap gap-2">
+                <Button type="button" variant="outline" className="rounded-xl" onClick={probar}><Bell className="size-4" /> Probar aviso</Button>
+                {permiso !== "granted" && permiso !== "no" && <Button type="button" variant="outline" className="rounded-xl" onClick={activarAvisos}><BellRing className="size-4" /> Permitir avisos del celular</Button>}
+                <Button type="button" variant="ghost" className="rounded-xl text-muted-foreground" onClick={() => cambiarRec({ ...rec, activo: false })}><BellOff className="size-4" /> Desactivar</Button>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <p className="text-sm text-muted-foreground">Le avisamos en cada horario que usted registre para sus medicamentos.</p>
+              <Button type="button" className="h-12 w-full rounded-xl" onClick={activarAvisos}><BellRing className="size-4" /> Activar avisos</Button>
+            </div>
+          )}
+          <p className="mt-4 text-xs text-muted-foreground">Los avisos llegan a este dispositivo mientras el portal o la app instalada estén abiertos. Si ya marcó la toma, no se le avisa.</p>
+        </Tarjeta>
         <Tarjeta>
           <Subtitulo icon={Plus}>Agregar medicamento</Subtitulo>
           <form onSubmit={agregar} className="space-y-4">
@@ -1394,6 +1599,7 @@ function Medicacion({ ctx }: { ctx: Ctx }) {
             <p className={`rounded-2xl p-3 text-xs ring-1 ${TONO.azul}`}>Nunca suspenda ni cambie la dosis sin hablar con su médico. Lleve esta lista a cada consulta.</p>
           </form>
         </Tarjeta>
+        </div>
       </div>
     </div>
   );
@@ -1418,7 +1624,7 @@ function imprimirEstudio(e: Estudio, paciente: PacientePortal) {
     v.fevi !== undefined && ["Fracción de eyección (FEVI)", `${v.fevi} %`],
   ].filter(Boolean) as string[][];
   w.document.write(`<!doctype html><html lang="es"><head><meta charset="utf-8"><title>${e.titulo}</title><style>body{font-family:system-ui,sans-serif;color:#0f172a;padding:40px}h1{font-size:20px;margin:0}td{border-bottom:1px solid #e2e8f0;padding:8px;font-size:14px}.m{color:#64748b;font-size:13px}</style></head><body>
-  <h1>${CLINICA.nombre}</h1><p class="m">${e.tipo} · ${fechaCorta(e.fecha)}</p>
+  <h1>${CLINICA.nombre}</h1><p class="m">${e.tipo} · Realizado: ${fechaHoraDe(e.fecha)} · Publicado: ${fechaHoraDe(e.creado)}</p>
   <p><b>Paciente:</b> ${paciente.nombre} · C.C. ${paciente.dni}</p><h2 style="font-size:17px">${e.titulo}</h2>
   ${filas.length ? `<table>${filas.map((f) => `<tr><td>${f[0]}</td><td><b>${f[1]}</b></td></tr>`).join("")}</table>` : ""}
   <p style="white-space:pre-line">${e.informe}</p><p class="m">Cargado por ${e.cargadoPor}</p><script>window.print()</script></body></html>`);
@@ -1435,64 +1641,85 @@ function Valor({ label, valor, unidad, tono, nota }: { label: string; valor: num
   );
 }
 
+function imprimirInforme(e: ItemEstudio, paciente: PacientePortal) {
+  if (e.original) return imprimirEstudio(e.original, paciente);
+  const w = window.open("", "_blank", "width=760,height=900");
+  if (!w) return;
+  const esc = (t: string) => t.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]!);
+  w.document.write(`<!doctype html><html lang="es"><head><meta charset="utf-8"><title>${esc(e.titulo)}</title><style>body{font-family:system-ui,sans-serif;color:#0f172a;padding:40px}h1{font-size:20px;margin:0}.m{color:#64748b;font-size:13px}</style></head><body>
+  <h1>${CLINICA.nombre}</h1><p class="m">${esc(e.tipo)} · Realizado: ${fechaHoraDe(e.fecha)} · Publicado: ${fechaHoraDe(e.publicado)}</p>
+  <p><b>Paciente:</b> ${esc(paciente.nombre)} · C.C. ${esc(paciente.dni)}</p><h2 style="font-size:17px">${esc(e.titulo)}</h2>
+  <p style="white-space:pre-line">${esc(e.informe)}</p><p class="m">Informado por ${esc(e.informadoPor)}</p><script>window.print()</script></body></html>`);
+  w.document.close();
+}
+
 function Estudios({ ctx }: { ctx: Ctx }) {
-  const [filtro, setFiltro] = useState<"todos" | "renal" | "cardio">("todos");
-  const esRenal = (e: Estudio) => /renal|orina|laboratorio/i.test(e.tipo) || e.valores.egfr !== undefined || e.valores.creatinina !== undefined;
-  const lista = ctx.estudios.filter((e) => filtro === "todos" || (filtro === "renal" ? esRenal(e) : !esRenal(e)));
-  const egfrs = [...ctx.estudios].filter((e) => e.valores.egfr !== undefined).reverse();
+  const [filtro, setFiltro] = useState<CatEstudio | "todos">(ctx.filtroEstudios);
+  const lista = ctx.informes.filter((e) => filtro === "todos" || e.cat === filtro);
+  const hayOtros = ctx.informes.some((e) => e.cat === "otro");
+  const filtros: [CatEstudio | "todos", string][] = [["todos", "Todos"], ["lab", "Laboratorio"], ["imagen", "Imaginológicos"], ["ecg", "Electrocardiogramas"], ...(hayOtros ? ([["otro", "Otros"]] as [CatEstudio, string][]) : [])];
+  const vacios: Record<CatEstudio | "todos", string> = {
+    todos: "Cuando la clínica cargue sus resultados, los verá aquí con la fecha y la hora de cada uno.",
+    lab: "Todavía no hay resultados de laboratorio publicados.",
+    imagen: "Todavía no hay estudios imaginológicos publicados.",
+    ecg: "Todavía no hay informes de electrocardiograma publicados.",
+    otro: "No hay otros estudios.",
+  };
 
   return (
     <div className="space-y-6">
-      <Titulo icon={FileText} titulo="Estudios y resultados" sub="Suba sus laboratorios y estudios para que su médico los vea, y consulte los informes de la clínica." />
+      <Titulo icon={FileText} titulo="Estudios y resultados" sub="Laboratorio, estudios imaginológicos e informes de electrocardiograma, con su fecha y hora." />
 
       <SubirResultados ctx={ctx} />
 
-      {egfrs.length >= 2 && (
-        <Tarjeta>
-          <Subtitulo icon={Droplets}>Evolución de su función renal</Subtitulo>
-          <div className="grid items-center gap-6 sm:grid-cols-[1fr_200px]">
-            <Sparkline valores={egfrs.map((e) => e.valores.egfr ?? 0)} color="#f59e0b" alto={90} />
-            <div className="text-sm">
-              <p className="text-muted-foreground">De <b className="text-foreground">{egfrs[0]!.valores.egfr}</b> a <b className="text-foreground">{egfrs[egfrs.length - 1]!.valores.egfr}</b> ml/min</p>
-              <p className="text-xs text-muted-foreground">{fechaCorta(egfrs[0]!.fecha)} → {fechaCorta(egfrs[egfrs.length - 1]!.fecha)}</p>
-            </div>
-          </div>
-        </Tarjeta>
-      )}
-
       <div className="flex flex-wrap gap-2">
-        {([["todos", "Todos"], ["renal", "Riñón y laboratorio"], ["cardio", "Corazón"]] as const).map(([k, l]) => (
-          <button key={k} onClick={() => setFiltro(k)} className={`rounded-full px-4 py-2 text-sm font-medium transition-all ${filtro === k ? "gradient-deep text-white shadow-md" : "bg-card text-muted-foreground ring-1 ring-border hover:text-foreground dark:bg-white/5 dark:ring-white/10"}`}>{l}</button>
-        ))}
+        {filtros.map(([k, l]) => {
+          const n = k === "todos" ? ctx.informes.length : ctx.informes.filter((e) => e.cat === k).length;
+          return (
+            <button key={k} onClick={() => setFiltro(k)} className={`rounded-full px-4 py-2 text-sm font-medium transition-all ${filtro === k ? "gradient-deep text-white shadow-md" : "bg-card text-muted-foreground ring-1 ring-border hover:text-foreground dark:bg-white/5 dark:ring-white/10"}`}>
+              {l}{n > 0 && <span className="ml-1.5 tabular-nums opacity-70">{n}</span>}
+            </button>
+          );
+        })}
       </div>
 
-      {lista.length === 0 && <Tarjeta><Vacio icon={FileText} texto="Cuando la clínica cargue sus resultados, los va a ver aquí con una explicación de cada valor." /></Tarjeta>}
+      {lista.length === 0 && <Tarjeta><Vacio icon={filtro === "todos" ? FileText : catInfo(filtro).icon} texto={vacios[filtro]} /></Tarjeta>}
       <div className="grid gap-5 lg:grid-cols-2">
         {lista.map((e) => {
-          const v = e.valores;
-          const renal = esRenal(e);
+          const info = catInfo(e.cat);
+          const v = e.original?.valores ?? {};
           return (
             <Tarjeta key={e.id}>
               <div className="flex items-start gap-3">
-                <span className={`flex size-11 shrink-0 items-center justify-center rounded-2xl ${renal ? "bg-amber-500/10 text-amber-600 dark:text-amber-300" : "bg-rose-500/10 text-rose-600 dark:text-rose-300"}`}>{renal ? <Droplets className="size-5" /> : <HeartPulse className="size-5" />}</span>
+                <span className={`flex size-11 shrink-0 items-center justify-center rounded-2xl ${info.tono}`}><info.icon className="size-5" /></span>
                 <div className="min-w-0 flex-1">
-                  <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">{e.tipo} · {fechaCorta(e.fecha)}</p>
+                  <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">{info.corto} · {e.tipo}</p>
                   <p className="font-semibold">{e.titulo}</p>
                 </div>
-                <Button variant="ghost" size="sm" className="rounded-lg" onClick={() => imprimirEstudio(e, ctx.paciente)}><Download className="size-4" /> PDF</Button>
+                <Button variant="ghost" size="sm" className="rounded-lg" onClick={() => imprimirInforme(e, ctx.paciente)}><Download className="size-4" /> PDF</Button>
               </div>
-              <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3">
-                {v.egfr !== undefined && (() => { const k = estadioRenal(v.egfr); return <Valor label="Filtrado (eGFR)" valor={v.egfr} unidad="ml/min" tono={k.tono === "critico" ? "rojo" : k.tono} nota={`Estadio ${k.estadio}`} />; })()}
-                {v.creatinina !== undefined && <Valor label="Creatinina" valor={v.creatinina} unidad="mg/dl" tono={v.creatinina <= 1.3 ? "verde" : "naranja"} />}
-                {v.potasio !== undefined && <Valor label="Potasio" valor={v.potasio} unidad="mEq/l" tono={v.potasio >= 3.5 && v.potasio <= 5 ? "verde" : "rojo"} nota={v.potasio > 5 ? "Alto" : v.potasio < 3.5 ? "Bajo" : "Normal"} />}
-                {v.urea !== undefined && <Valor label="Urea" valor={v.urea} unidad="mg/dl" tono={v.urea <= 50 ? "verde" : "naranja"} />}
-                {v.proteinuria !== undefined && <Valor label="Proteinuria" valor={v.proteinuria} unidad="mg/24h" tono={v.proteinuria < 150 ? "verde" : "naranja"} />}
-                {v.hemoglobina !== undefined && <Valor label="Hemoglobina" valor={v.hemoglobina} unidad="g/dl" tono={v.hemoglobina >= 12 ? "verde" : "ambar"} />}
-                {v.ldl !== undefined && <Valor label="Colesterol LDL" valor={v.ldl} unidad="mg/dl" tono={v.ldl < 100 ? "verde" : v.ldl < 160 ? "ambar" : "rojo"} />}
-                {v.fevi !== undefined && (() => { const k = clasificarFevi(v.fevi); return <Valor label="FEVI" valor={v.fevi} unidad="%" tono={k.tono} nota={k.texto} />; })()}
+              <div className="mt-3 flex flex-wrap gap-2 text-xs">
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-secondary px-2.5 py-1 font-medium text-muted-foreground dark:bg-white/5"><CalendarDays className="size-3.5" /> Realizado: {fechaHoraDe(e.fecha)}</span>
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-secondary px-2.5 py-1 font-medium text-muted-foreground dark:bg-white/5"><Clock className="size-3.5" /> Publicado: {fechaHoraDe(e.publicado)}</span>
               </div>
-              {e.informe && <p className="mt-4 whitespace-pre-line rounded-2xl bg-secondary/50 p-4 text-sm leading-relaxed dark:bg-white/5">{e.informe}</p>}
-              <p className="mt-3 text-xs text-muted-foreground">Informado por {e.cargadoPor}. Los colores son orientativos: su médico interpreta los resultados en su contexto.</p>
+              {e.cat === "lab" && (
+                <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3">
+                  {v.creatinina !== undefined && <Valor label="Creatinina" valor={v.creatinina} unidad="mg/dl" tono={v.creatinina <= 1.3 ? "verde" : "naranja"} />}
+                  {v.potasio !== undefined && <Valor label="Potasio" valor={v.potasio} unidad="mEq/l" tono={v.potasio >= 3.5 && v.potasio <= 5 ? "verde" : "rojo"} nota={v.potasio > 5 ? "Alto" : v.potasio < 3.5 ? "Bajo" : "Normal"} />}
+                  {v.urea !== undefined && <Valor label="Urea" valor={v.urea} unidad="mg/dl" tono={v.urea <= 50 ? "verde" : "naranja"} />}
+                  {v.proteinuria !== undefined && <Valor label="Proteinuria" valor={v.proteinuria} unidad="mg/24h" tono={v.proteinuria < 150 ? "verde" : "naranja"} />}
+                  {v.hemoglobina !== undefined && <Valor label="Hemoglobina" valor={v.hemoglobina} unidad="g/dl" tono={v.hemoglobina >= 12 ? "verde" : "ambar"} />}
+                  {v.ldl !== undefined && <Valor label="Colesterol LDL" valor={v.ldl} unidad="mg/dl" tono={v.ldl < 100 ? "verde" : v.ldl < 160 ? "ambar" : "rojo"} />}
+                </div>
+              )}
+              {e.cat === "imagen" && v.fevi !== undefined && (() => { const k = clasificarFevi(v.fevi); return <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3"><Valor label="FEVI" valor={v.fevi} unidad="%" tono={k.tono} nota={k.texto} /></div>; })()}
+              {e.informe ? (
+                <div className="mt-4 rounded-2xl bg-secondary/50 p-4 dark:bg-white/5">
+                  {e.cat === "ecg" && <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Informe escrito</p>}
+                  <p className="whitespace-pre-line text-sm leading-relaxed">{e.informe}</p>
+                </div>
+              ) : e.cat === "ecg" && <p className="mt-4 text-sm text-muted-foreground">El informe escrito todavía no está disponible.</p>}
+              <p className="mt-3 text-xs text-muted-foreground">Informado por {e.informadoPor}. Su médico interpreta los resultados en su contexto.</p>
             </Tarjeta>
           );
         })}
