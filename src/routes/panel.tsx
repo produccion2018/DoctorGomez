@@ -197,6 +197,8 @@ import {
   CATEGORIAS_DOC,
   subirDocumento,
   abrirDocumento,
+  codigoReceta,
+  exportarPaciente,
   borrarDocumento,
   type DocumentoPaciente,
   ahoraClinica,
@@ -6592,6 +6594,12 @@ function FichaHC({
               </p>
             </div>
           </div>
+          <div className="flex flex-wrap items-center gap-2">
+          {(user.rol === "medico" || user.area === "Dirección general") && (
+            <button type="button" title="Descargar toda la información de este paciente en un archivo" onClick={() => { const n = exportarPaciente(p, user.nombre); log("Exportó la historia completa", `${p.nombre} · ${n} registros`); toast.success(`Historia exportada (${n} registros).`); }} className="inline-flex items-center gap-1.5 rounded-xl bg-white/15 px-3 py-2 text-xs font-semibold ring-1 ring-white/25 hover:bg-white/25">
+              <Download className="size-4" /> Exportar
+            </button>
+          )}
           {soloLectura ? (
             <span className="inline-flex items-center gap-1.5 rounded-xl bg-white/15 px-3 py-2 text-xs font-semibold ring-1 ring-white/25">{notasEnf ? <><Syringe className="size-4" /> Enfermería · la evolución la escribe el médico</> : <><Eye className="size-4" /> Solo lectura</>}</span>
           ) : (
@@ -6599,6 +6607,7 @@ function FichaHC({
               {nueva ? <X className="size-4" /> : <Plus className="size-4" />} {nueva ? "Cancelar" : "Nueva evolución"}
             </Button>
           )}
+          </div>
         </div>
         <div className="relative mt-5 flex flex-wrap gap-2">
           {p.ficha?.alergias ? (
@@ -8048,6 +8057,17 @@ ${grupos.map((g) => `<div class="box">${g ? `<h3>${g}</h3>` : ""}<ul>${orden.est
 <div class="firme">${firma ? `<img src="${firma}"><br>` : ""}<div>${med.nombre}<br>${med.matricula}</div></div><script>setTimeout(()=>window.print(),300)</script></body></html>`;
 }
 
+/** Plantillas de evolución por especialidad: solo completan los campos que están vacíos. */
+const PLANTILLAS_EVOLUCION: Record<string, { nota: string; sintomas: string; semiologia: string; conducta: string }> = {
+  cardiologia: {
+    nota: "Paciente de … años que consulta por … de … días de evolución.\nFactores de riesgo cardiovascular: HTA … · DM … · Dislipidemia … · Tabaquismo … · Antecedente familiar …\nTratamiento actual y adherencia: …",
+    sintomas: "• Dolor torácico: características, duración, irradiación, relación con el esfuerzo:\n• Disnea (clase funcional NYHA):\n• Palpitaciones:\n• Síncope / presíncope:\n• Edemas:\n• Ortopnea / disnea paroxística nocturna:",
+    semiologia: "Estado general:\nCuello: ingurgitación yugular … · soplos carotídeos …\nRuidos cardíacos: ritmo … · soplos … · R3/R4 …\nPulmones: murmullo vesicular … · estertores …\nAbdomen:\nPulsos periféricos:\nExtremidades: edemas … · llenado capilar …",
+    conducta: "• Tratamiento:\n• Estudios: ECG … · Ecocardiograma … · Holter … · MAPA … · Prueba de esfuerzo … · Laboratorio (perfil lipídico, glucemia, función renal)\n• Metas: presión arterial … · LDL …\n• Recomendaciones (dieta, actividad física, sal, tabaco):\n• Próximo control:",
+  },
+};
+const plantillaDe = (especialidad: string) => PLANTILLAS_EVOLUCION[especialidad.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim()];
+
 function FormEvolucion({ p, user, onGuardar, onCancelar, tallaPrevia, triage }: { p: PacienteHC; user: SessionUser; onGuardar: (e: Evolucion) => void; onCancelar: () => void; tallaPrevia?: number | undefined; triage?: Triage | undefined }) {
   const [, setTriages] = useDato<Triage[]>(KEY_TRIAGE, []);
   const ts = triage?.signos;
@@ -8110,7 +8130,7 @@ function FormEvolucion({ p, user, onGuardar, onCancelar, tallaPrevia, triage }: 
         id: nuevoId(), numero, fecha: ahora, pacienteId: p.id, paciente: p.nombre, dni: p.dni, obraSocial: p.ficha?.obraSocial, afiliado: p.ficha?.afiliado,
         doctorId: user.id, doctor: med.nombre, matricula: med.matricula, especialidad: servicio.trim() || med.especialidad,
         diagnostico: dx.map((x) => `${x.codigo ? `${x.codigo} ` : ""}${x.descripcion}`).join(" · "), items: validosRx, indicaciones: f.conducta.trim() || undefined,
-        codigo: Math.random().toString(36).slice(2, 6).toUpperCase() + "-" + Math.random().toString(36).slice(2, 6).toUpperCase(), firmada: !!firmasEv[user.id],
+        codigo: codigoReceta(), firmada: !!firmasEv[user.id],
       })) as Receta;
       setRecetasTodas((prev) => [r, ...prev]);
       recetaId = r.id;
@@ -8190,6 +8210,19 @@ function FormEvolucion({ p, user, onGuardar, onCancelar, tallaPrevia, triage }: 
             <TextoPredictivo value={servicio} onChange={setServicio} sugerencias={(q) => sugerirFrase([NOMBRES_ESPECIALIDADES], q, 8)} vacias={NOMBRES_ESPECIALIDADES.slice(0, 8)} placeholder="Especialidad (ej.: Cardiología)" />
             <TextoPredictivo value={f.motivo} onChange={setTxt("motivo")} sugerencias={(q) => sugerirFrase([MOTIVOS_CONSULTA, aprendido.motivo], q, 8)} vacias={MOTIVOS_CONSULTA.slice(0, 6)} placeholder="Ej.: Control, dolor torácico, cefalea…" />
           </div>
+          {plantillaDe(servicio) && (
+            <button
+              type="button"
+              onClick={() => {
+                const t = plantillaDe(servicio)!;
+                setF((x) => ({ ...x, nota: x.nota.trim() ? x.nota : t.nota, sintomas: x.sintomas.trim() ? x.sintomas : t.sintomas, semiologia: x.semiologia.trim() ? x.semiologia : t.semiologia, conducta: x.conducta.trim() ? x.conducta : t.conducta }));
+                toast.success(`Plantilla de ${servicio.trim()} cargada en los campos vacíos.`);
+              }}
+              className="mt-2 inline-flex items-center gap-1.5 text-xs font-semibold text-primary hover:underline"
+            >
+              <NotebookPen className="size-3.5" /> Usar plantilla de {servicio.trim()}
+            </button>
+          )}
         </PasoHC>
 
         <PasoHC n={3} t="Evolución del cuadro clínico" sub="Enfermedad actual: inicio, curso y tratamientos previos">
@@ -9241,7 +9274,7 @@ function RecetasTab({ user, log, turnos, inicial }: { user: SessionUser; log: Lo
         diagnostico: dx.trim(),
         items: validos,
         indicaciones: indic.trim() || undefined,
-        codigo: Math.random().toString(36).slice(2, 6).toUpperCase() + "-" + Math.random().toString(36).slice(2, 6).toUpperCase(),
+        codigo: codigoReceta(),
         firmada: true,
       }),
     ) as Receta;

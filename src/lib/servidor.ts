@@ -951,6 +951,14 @@ async function nombresBienEscritos<T extends Record<string, unknown>>(coleccion:
 }
 
 /** Aplica cambios fila por fila (así dos personas pueden trabajar a la vez sin pisarse). */
+/** Código de verificación de receta: 8 caracteres al azar seguro (sin letras confusas). */
+function codigoReceta(): string {
+  const abc = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  const b = crypto.getRandomValues(new Uint8Array(8));
+  const t = Array.from(b, (x) => abc[x % abc.length]).join("");
+  return `${t.slice(0, 4)}-${t.slice(4)}`;
+}
+
 export const aplicarCambios = createServerFn({ method: "POST" })
   .validator((d: { coleccion: string; upserts: string[]; borrar: string[] }) => d)
   .handler(async ({ data }): Promise<Resultado> => {
@@ -1018,6 +1026,14 @@ export const aplicarCambios = createServerFn({ method: "POST" })
         }
         await c.borrar(data.coleccion, data.borrar);
         return { ok: true };
+      }
+      if (data.coleccion === "gb_recetas") {
+        // El código de verificación de una receta no se cambia una vez emitida
+        for (const f of filas) {
+          const previo = await c.uno("gb_recetas", f.id);
+          if (previo?.["codigo"]) f["codigo"] = previo["codigo"];
+          else if (!/^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(String(f["codigo"] ?? ""))) f["codigo"] = codigoReceta();
+        }
       }
       if (filas.length > 20) await c.guardarVarios(data.coleccion, filas);
       else for (const f of filas) await c.guardar(data.coleccion, f);

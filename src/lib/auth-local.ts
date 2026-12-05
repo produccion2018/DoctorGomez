@@ -936,6 +936,13 @@ export const ANTECEDENTES = [
 export const KEY_PACIENTES = "gb_pacientes";
 export const KEY_SESION_PACIENTE = "gb_sesion_paciente";
 
+/** Código de verificación de receta con azar seguro del navegador (no predecible). */
+export function codigoReceta(): string {
+  const abc = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  const b = crypto.getRandomValues(new Uint8Array(8));
+  const t = Array.from(b, (x) => abc[x % abc.length]).join("");
+  return `${t.slice(0, 4)}-${t.slice(4)}`;
+}
 export const nuevoCodigo = () => String(Math.floor(100000 + Math.random() * 900000));
 export const nuevoId = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
 
@@ -1649,4 +1656,46 @@ export async function borrarDocumento(id: string): Promise<{ ok: true } | { ok: 
     window.dispatchEvent(new CustomEvent("gb-store", { detail: KEY_DOCUMENTOS }));
   }
   return r;
+}
+
+/**
+ * Descarga TODO lo que la clínica tiene de un paciente en un solo archivo (derecho de acceso, Ley 1581 de 2012).
+ * Incluye solo lo que esta persona puede ver en el panel.
+ */
+export function exportarPaciente(p: { id: string; portalId?: string; nombre: string; dni?: string; ficha?: unknown; telefono?: string; email?: string }, quien: string): number {
+  const ids = new Set([p.id, p.portalId].filter(Boolean) as string[]);
+  const doc = limpiarDoc(p.dni ?? "");
+  const suyos = (key: string) => leerDato<Record<string, unknown>[]>(key, []).filter((x) => ids.has(String(x["pacienteId"] ?? "")));
+  const porDoc = (key: string) => (doc ? leerDato<Record<string, unknown>[]>(key, []).filter((x) => limpiarDoc(String(x["dni"] ?? "")) === doc) : []);
+  const ficha = [...leerDato<Record<string, unknown>[]>("gb_padron", []), ...leerDato<Record<string, unknown>[]>("gb_pacientes", [])].filter((x) => ids.has(String(x["id"])));
+  const sinSecretos = ficha.map(({ clave: _c, codigo: _k, ...r }) => r);
+  const datos = {
+    exportado: new Date().toISOString(),
+    exportadoPor: quien,
+    clinica: "Centro de especialidades médicas HEGO",
+    paciente: { id: p.id, nombre: p.nombre, documento: p.dni ?? "", telefono: p.telefono ?? "", email: p.email ?? "", ficha: p.ficha ?? null },
+    registros: sinSecretos,
+    citas: porDoc("gb_turnos"),
+    evoluciones: suyos("gb_evoluciones"),
+    triage: suyos("gb_triage"),
+    enfermeria: suyos("gb_notas_enf"),
+    recetas: suyos("gb_recetas"),
+    laboratorio: suyos("gb_laboratorio"),
+    estudios: suyos("gb_estudios"),
+    estudiosDiagnosticos: suyos("gb_estudios_dx"),
+    monitoreoPresion: suyos("gb_mdpa"),
+    controles: suyos("gb_controles"),
+    medicacion: suyos("gb_medicacion"),
+    autorizaciones: suyos("gb_autorizaciones"),
+    documentos: suyos("gb_documentos"),
+    cobros: porDoc("gb_cobros"),
+  };
+  const total = Object.values(datos).reduce((n, v) => n + (Array.isArray(v) ? v.length : 0), 0);
+  const url = URL.createObjectURL(new Blob([JSON.stringify(datos, null, 2)], { type: "application/json" }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `HEGO historia ${p.nombre.replace(/[^\p{L}\p{N} ]+/gu, "").trim() || "paciente"} ${new Date().toISOString().slice(0, 10)}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  return total;
 }
