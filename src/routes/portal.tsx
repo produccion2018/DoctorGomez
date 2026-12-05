@@ -765,7 +765,7 @@ function Tarjeta({ children, className = "" }: { children: ReactNode; className?
   );
 }
 
-function Titulo({ icon: Icon, titulo, sub, accion }: { icon: LucideIcon; titulo: string; sub?: string; accion?: ReactNode }) {
+function Titulo({ icon: Icon, titulo, sub, desc, accion }: { icon: LucideIcon; titulo: string; sub?: string; desc?: string; accion?: ReactNode }) {
   return (
     <div className="relative mb-6 overflow-hidden rounded-[1.75rem] gradient-deep p-6 text-white shadow-[0_30px_60px_-30px_rgba(10,30,80,.8)] sm:p-7">
       <div className="pn-cross pointer-events-none absolute inset-0 opacity-60" />
@@ -776,7 +776,8 @@ function Titulo({ icon: Icon, titulo, sub, accion }: { icon: LucideIcon; titulo:
           <span className="flex size-12 items-center justify-center rounded-2xl bg-white/15 text-white ring-1 ring-white/30 backdrop-blur"><Icon className="size-5" /></span>
           <div>
             <h1 className="text-3xl leading-tight text-white">{titulo}</h1>
-            {sub && <p className="text-sm text-white/75">{sub}</p>}
+            {sub && <p className={desc ? "text-base font-semibold text-white/90" : "text-sm text-white/75"}>{sub}</p>}
+            {desc && <p className="text-sm text-white/70">{desc}</p>}
           </div>
         </div>
         {accion && <div className="[&_a]:!bg-white [&_a]:!text-[#1E3A8A] [&_a]:shadow-lg [&_button]:!bg-white [&_button]:!text-[#1E3A8A] [&_button]:shadow-lg">{accion}</div>}
@@ -1435,8 +1436,36 @@ function Controles({ ctx }: { ctx: Ctx }) {
 /* Medicación                                                              */
 /* ===================================================================== */
 
+/* Frecuencia de administración: los horarios salen de la frecuencia y la hora de la primera toma. */
+const FRECUENCIAS: { id: string; label: string; cada: number }[] = [
+  { id: "24", label: "Una vez al día (cada 24 horas)", cada: 24 },
+  { id: "12", label: "Cada 12 horas", cada: 12 },
+  { id: "8", label: "Cada 8 horas", cada: 8 },
+  { id: "6", label: "Cada 6 horas", cada: 6 },
+  { id: "otra", label: "Horarios personalizados", cada: 0 },
+];
+function horariosPorFrecuencia(primera: string, cada: number) {
+  const [h, m] = primera.split(":").map(Number);
+  const base = (h ?? 8) * 60 + (m ?? 0);
+  return Array.from({ length: 24 / cada }, (_, i) => {
+    const t = (base + i * cada * 60) % 1440;
+    return `${String(Math.floor(t / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`;
+  }).sort();
+}
+/** Describe la frecuencia a partir de los horarios reales del medicamento (siempre coherente con los recordatorios). */
+function frecuenciaDe(horarios: string[]) {
+  const l = [...new Set(horarios)].sort();
+  if (l.length === 0) return "Sin horarios";
+  const fr = FRECUENCIAS.find((x) => x.cada && 24 / x.cada === l.length && horariosPorFrecuencia(l[0]!, x.cada).join() === l.join());
+  return fr ? fr.label : `${l.length} ${l.length === 1 ? "toma" : "tomas"} al día (horarios personalizados)`;
+}
+
 function Medicacion({ ctx }: { ctx: Ctx }) {
-  const [f, setF] = useState({ nombre: "", dosis: "", indicacion: "", horarios: ["08:00"] as string[], nuevaHora: "20:00" });
+  const [f, setF] = useState({ nombre: "", dosis: "", indicacion: "", frecuencia: "24", primera: "08:00", horarios: ["08:00"] as string[], nuevaHora: "20:00" });
+  const fijarFrecuencia = (frecuencia: string, primera = f.primera) => {
+    const fr = FRECUENCIAS.find((x) => x.id === frecuencia)!;
+    setF({ ...f, frecuencia, primera, horarios: fr.cada ? horariosPorFrecuencia(primera, fr.cada) : f.horarios });
+  };
   const hoy = hoyIso();
   const ultimos7 = Array.from({ length: 7 }, (_, i) => {
     const d = new Date();
@@ -1454,10 +1483,11 @@ function Medicacion({ ctx }: { ctx: Ctx }) {
       toast.error("Agregue al menos un horario.");
       return;
     }
-    const m: Medicamento = { id: nuevoId(), pacienteId: ctx.paciente.id, nombre: f.nombre.trim(), dosis: f.dosis.trim(), indicacion: f.indicacion.trim(), horarios: [...f.horarios].sort(), activo: true, tomas: {} };
+    const horarios = [...new Set(f.horarios)].sort();
+    const m: Medicamento = { id: nuevoId(), pacienteId: ctx.paciente.id, nombre: f.nombre.trim(), dosis: f.dosis.trim(), indicacion: f.indicacion.trim(), horarios, frecuencia: frecuenciaDe(horarios), activo: true, tomas: {} };
     ctx.setMeds((l) => [...l, m]);
     toast.success("Medicamento agregado.");
-    setF({ nombre: "", dosis: "", indicacion: "", horarios: ["08:00"], nuevaHora: "20:00" });
+    setF({ nombre: "", dosis: "", indicacion: "", frecuencia: "24", primera: "08:00", horarios: ["08:00"], nuevaHora: "20:00" });
   };
 
   const marcar = (m: Medicamento, h: string) => {
@@ -1473,9 +1503,10 @@ function Medicacion({ ctx }: { ctx: Ctx }) {
       toast.error("Deje al menos un horario.");
       return;
     }
-    ctx.setMeds((l) => l.map((x) => (x.id === editando.id ? { ...x, horarios: [...editando.horarios].sort() } : x)));
+    const horarios = [...new Set(editando.horarios)].sort();
+    ctx.setMeds((l) => l.map((x) => (x.id === editando.id ? { ...x, horarios, frecuencia: frecuenciaDe(horarios) } : x)));
     setEditando(null);
-    toast.success("Horarios actualizados. Los avisos usan los nuevos horarios.");
+    toast.success("Horarios actualizados. Los recordatorios usan los nuevos horarios.");
   };
 
   /* Avisos en el dispositivo */
@@ -1508,12 +1539,12 @@ function Medicacion({ ctx }: { ctx: Ctx }) {
 
   return (
     <div className="space-y-6">
-      <Titulo icon={Pill} titulo="Medicación" sub="Sus remedios y recordatorios de cada toma." />
+      <Titulo icon={Pill} titulo="Medicación" sub="Mis medicamentos" desc="Gestión de medicamentos y recordatorios de toma." />
       <div className="grid gap-6 lg:grid-cols-[1.4fr_1fr]">
         <div className="space-y-6">
           <Tarjeta>
             <div className="flex flex-wrap items-center justify-between gap-4">
-              <Subtitulo icon={CalendarCheck}>Hoy</Subtitulo>
+              <Subtitulo icon={CalendarCheck}>Tomas de hoy</Subtitulo>
               <div className="flex items-center gap-3">
                 <div className="relative size-14">
                   <svg viewBox="0 0 36 36" className="size-14 -rotate-90"><circle cx="18" cy="18" r="15" fill="none" className="stroke-secondary dark:stroke-white/10" strokeWidth="4" /><circle cx="18" cy="18" r="15" fill="none" stroke="url(#ga)" strokeWidth="4" strokeLinecap="round" strokeDasharray={`${(adherencia / 100) * 94.2} 94.2`} className="pn-donut" /><defs><linearGradient id="ga"><stop offset="0%" stopColor="#34d399" /><stop offset="100%" stopColor="#3B5BC0" /></linearGradient></defs></svg>
@@ -1522,7 +1553,7 @@ function Medicacion({ ctx }: { ctx: Ctx }) {
                 <p className="text-xs text-muted-foreground">Cumplimiento<br />últimos 7 días</p>
               </div>
             </div>
-            {activos.length === 0 && <Vacio icon={Pill} texto="Agregue sus medicamentos para recibir recordatorios." />}
+            {activos.length === 0 && <Vacio icon={Pill} texto="Registre sus medicamentos para recibir los recordatorios de cada toma." />}
             <div className="space-y-3">
               {activos.map((m) => (
                 <div key={m.id} className="rounded-2xl border border-border/60 p-4 dark:border-white/10">
@@ -1546,13 +1577,13 @@ function Medicacion({ ctx }: { ctx: Ctx }) {
           </Tarjeta>
           {ctx.meds.length > 0 && (
             <Tarjeta>
-              <Subtitulo icon={FileText}>Mis medicamentos</Subtitulo>
+              <Subtitulo icon={FileText}>Medicamentos registrados</Subtitulo>
               <div className="space-y-2">
                 {ctx.meds.map((m) => (
                   <div key={m.id} className="rounded-xl border border-border/60 p-3 text-sm dark:border-white/10">
                     <div className="flex items-center gap-3">
                       <span className={`size-2 rounded-full ${m.activo ? "bg-emerald-500" : "bg-slate-400"}`} />
-                      <span className="flex-1">{m.nombre} · {m.dosis} · {m.horarios.map(hora12).join(", ")}{m.indicadoPor && <span className="block text-xs text-muted-foreground">Indicado por {m.indicadoPor}</span>}</span>
+                      <span className="flex-1"><b className="font-semibold">{m.nombre}</b> · {m.dosis}<span className="block text-xs text-muted-foreground">{frecuenciaDe(m.horarios)} · {m.horarios.map(hora12).join(", ")}</span>{m.indicadoPor && <span className="block text-xs text-muted-foreground">Indicado por {m.indicadoPor}</span>}</span>
                       <button onClick={() => setEditando(editando?.id === m.id ? null : { id: m.id, horarios: [...m.horarios], nueva: "12:00" })} aria-label="Editar horarios" className="rounded-lg p-1.5 text-muted-foreground hover:bg-secondary hover:text-foreground"><Pencil className="size-4" /></button>
                       <button onClick={() => ctx.setMeds((l) => l.map((x) => (x.id === m.id ? { ...x, activo: !x.activo } : x)))} className="rounded-lg px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-secondary">{m.activo ? "Pausar" : "Reanudar"}</button>
                       <button onClick={() => ctx.setMeds((l) => l.filter((x) => x.id !== m.id))} aria-label="Eliminar" className="rounded-lg p-1.5 text-muted-foreground hover:text-rose-600"><Trash2 className="size-4" /></button>
@@ -1583,51 +1614,65 @@ function Medicacion({ ctx }: { ctx: Ctx }) {
 
         <div className="space-y-6">
         <Tarjeta>
-          <Subtitulo icon={rec.activo ? BellRing : BellOff}>Avisos de cada toma</Subtitulo>
+          <Subtitulo icon={rec.activo ? BellRing : BellOff}>Recordatorios de toma</Subtitulo>
           {rec.activo ? (
             <div className="space-y-4">
-              <p className={`flex items-center gap-2 rounded-2xl px-4 py-3 text-sm ring-1 ${TONO.verde}`}><BellRing className="size-4" /> Avisos activados{permiso !== "granted" && " (dentro del portal)"}.</p>
-              <label className="block space-y-1.5"><span className="text-xs font-medium text-muted-foreground">¿Cuándo avisarle?</span>
+              <p className={`flex items-center gap-2 rounded-2xl px-4 py-3 text-sm ring-1 ${TONO.verde}`}><BellRing className="size-4" /> Recordatorios activados{permiso !== "granted" && " (dentro del portal)"}.</p>
+              <label className="block space-y-1.5"><span className="text-xs font-medium text-muted-foreground">Momento del recordatorio</span>
                 <select value={rec.antes} onChange={(e) => cambiarRec({ ...rec, antes: Number(e.target.value) })} className={inp}>
                   {[[0, "A la hora de la toma"], [5, "5 minutos antes"], [10, "10 minutos antes"], [15, "15 minutos antes"], [30, "30 minutos antes"]].map(([v, l]) => <option key={v} value={v}>{l}</option>)}
                 </select>
               </label>
-              {proximaToma && <p className="text-sm text-muted-foreground">Próximo aviso: <b className="text-foreground">{proximaToma.m.nombre}</b> · {hora12(proximaToma.h)}</p>}
+              {proximaToma && <p className="text-sm text-muted-foreground">Próximo recordatorio: <b className="text-foreground">{proximaToma.m.nombre}</b> · {hora12(proximaToma.h)}</p>}
               <div className="flex flex-wrap gap-2">
-                <Button type="button" variant="outline" className="rounded-xl" onClick={probar}><Bell className="size-4" /> Probar aviso</Button>
-                {permiso !== "granted" && permiso !== "no" && <Button type="button" variant="outline" className="rounded-xl" onClick={activarAvisos}><BellRing className="size-4" /> Permitir avisos del celular</Button>}
+                <Button type="button" variant="outline" className="rounded-xl" onClick={probar}><Bell className="size-4" /> Probar recordatorio</Button>
+                {permiso !== "granted" && permiso !== "no" && <Button type="button" variant="outline" className="rounded-xl" onClick={activarAvisos}><BellRing className="size-4" /> Permitir notificaciones del dispositivo</Button>}
                 <Button type="button" variant="ghost" className="rounded-xl text-muted-foreground" onClick={() => cambiarRec({ ...rec, activo: false })}><BellOff className="size-4" /> Desactivar</Button>
               </div>
             </div>
           ) : (
             <div className="space-y-3">
-              <p className="text-sm text-muted-foreground">Le avisamos en cada horario que usted registre para sus medicamentos.</p>
-              <Button type="button" className="h-12 w-full rounded-xl" onClick={activarAvisos}><BellRing className="size-4" /> Activar avisos</Button>
+              <p className="text-sm text-muted-foreground">Los recordatorios siguen los horarios configurados en cada medicamento registrado.</p>
+              <Button type="button" className="h-12 w-full rounded-xl" onClick={activarAvisos}><BellRing className="size-4" /> Activar recordatorios</Button>
             </div>
           )}
-          <p className="mt-4 text-xs text-muted-foreground">Los avisos llegan a este dispositivo mientras el portal o la app instalada estén abiertos. Si ya marcó la toma, no se le avisa.</p>
+          <p className="mt-4 text-xs text-muted-foreground">Las notificaciones llegan a este dispositivo mientras el portal o la app instalada estén abiertos. Si la toma ya está registrada, no se envía el recordatorio.</p>
         </Tarjeta>
         <Tarjeta>
-          <Subtitulo icon={Plus}>Agregar medicamento</Subtitulo>
+          <Subtitulo icon={Plus}>Registrar medicamento</Subtitulo>
           <form onSubmit={agregar} className="space-y-4">
-            <input required placeholder="Nombre (ej: Enalapril)" value={f.nombre} onChange={(e) => setF({ ...f, nombre: e.target.value })} className={inp} />
-            <input required placeholder="Dosis (ej: 10 mg, 1 comprimido)" value={f.dosis} onChange={(e) => setF({ ...f, dosis: e.target.value })} className={inp} />
-            <input placeholder="Indicación (ej: con el desayuno)" value={f.indicacion} onChange={(e) => setF({ ...f, indicacion: e.target.value })} className={inp} />
+            <input required placeholder="Nombre del medicamento (ej.: Enalapril)" value={f.nombre} onChange={(e) => setF({ ...f, nombre: e.target.value })} className={inp} />
+            <input required placeholder="Dosis (ej.: 10 mg, 1 tableta)" value={f.dosis} onChange={(e) => setF({ ...f, dosis: e.target.value })} className={inp} />
+            <input placeholder="Indicación (ej.: con el desayuno)" value={f.indicacion} onChange={(e) => setF({ ...f, indicacion: e.target.value })} className={inp} />
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="space-y-1.5"><span className="text-xs font-medium text-muted-foreground">Frecuencia</span>
+                <select value={f.frecuencia} onChange={(e) => fijarFrecuencia(e.target.value)} className={inp}>
+                  {FRECUENCIAS.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
+                </select>
+              </label>
+              {f.frecuencia !== "otra" && (
+                <label className="space-y-1.5"><span className="text-xs font-medium text-muted-foreground">Hora de la primera toma</span>
+                  <input type="time" value={f.primera} onChange={(e) => e.target.value && fijarFrecuencia(f.frecuencia, e.target.value)} className={inp} />
+                </label>
+              )}
+            </div>
             <div>
-              <p className="mb-2 text-xs font-medium text-muted-foreground">Horarios</p>
+              <p className="mb-2 text-xs font-medium text-muted-foreground">Horarios de administración</p>
               <div className="flex flex-wrap gap-2">
                 {f.horarios.map((h) => (
                   <span key={h} className="inline-flex items-center gap-1.5 rounded-xl bg-secondary px-3 py-1.5 text-sm font-semibold tabular-nums dark:bg-white/5">{hora12(h)}
-                    <button type="button" onClick={() => setF({ ...f, horarios: f.horarios.filter((x) => x !== h) })} aria-label="Quitar"><X className="size-3.5" /></button>
+                    {f.frecuencia === "otra" && <button type="button" onClick={() => setF({ ...f, horarios: f.horarios.filter((x) => x !== h) })} aria-label="Quitar"><X className="size-3.5" /></button>}
                   </span>
                 ))}
               </div>
-              <div className="mt-2 flex gap-2">
-                <input type="time" value={f.nuevaHora} onChange={(e) => setF({ ...f, nuevaHora: e.target.value })} className={inp + " h-10"} />
-                <Button type="button" variant="outline" className="h-10 rounded-xl" onClick={() => f.nuevaHora && !f.horarios.includes(f.nuevaHora) && setF({ ...f, horarios: [...f.horarios, f.nuevaHora] })}><Plus className="size-4" /> Hora</Button>
-              </div>
+              {f.frecuencia === "otra" && (
+                <div className="mt-2 flex gap-2">
+                  <input type="time" value={f.nuevaHora} onChange={(e) => setF({ ...f, nuevaHora: e.target.value })} className={inp + " h-10"} />
+                  <Button type="button" variant="outline" className="h-10 rounded-xl" onClick={() => f.nuevaHora && !f.horarios.includes(f.nuevaHora) && setF({ ...f, horarios: [...f.horarios, f.nuevaHora].sort() })}><Plus className="size-4" /> Hora</Button>
+                </div>
+              )}
             </div>
-            <Button type="submit" className="h-12 w-full rounded-xl"><Check className="size-4" /> Guardar</Button>
+            <Button type="submit" className="h-12 w-full rounded-xl"><Check className="size-4" /> Guardar medicamento</Button>
             <p className={`rounded-2xl p-3 text-xs ring-1 ${TONO.azul}`}>Nunca suspenda ni cambie la dosis sin hablar con su médico. Lleve esta lista a cada consulta.</p>
           </form>
         </Tarjeta>
