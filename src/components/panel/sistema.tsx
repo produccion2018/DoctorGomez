@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useState, type Dispatch, type FormEvent, type SetStateAction } from "react";
-import { subirAudioServidor, firmaSubidaMusica } from "@/lib/servidor";
+import { subirAudioServidor, firmaSubidaMusica, verErroresSistema, limpiarErroresSistema } from "@/lib/servidor";
 import type { LucideIcon } from "lucide-react";
 import { Play, Pause, SkipBack, SkipForward, Sparkles, Volume2, Loader2, ListChecks, Landmark, Globe, Music2, Upload, ChevronUp, Phone, Activity, AlertTriangle, X, ArrowRight, ArrowUpRight, Ban, Bot, Building2, CalendarDays, Check, ChevronDown, ClipboardList, Clock, Eye, FileText, KeyRound, Lock, Pencil, Plus, Receipt, Search, Send, ShieldCheck, Trash2, UserCog, Users, Copy, Mail, Smartphone, UserRound, CheckCircle2, ChevronRight, Megaphone, Wallet, RefreshCw, UserPlus, FileSpreadsheet, CalendarX, Share2, Instagram, Facebook, Youtube, Linkedin, Fingerprint, ShieldAlert, RotateCcw, MapPin } from "lucide-react";
 import { toast } from "sonner";
@@ -221,6 +221,47 @@ function AvatarAud({ nombre, size = "size-9" }: { nombre: string; size?: string 
   );
 }
 
+/* ---------- Errores del sistema (monitoreo): solo médicos y Dirección ---------- */
+type ErrorSistemaUI = { id: string; fecha: string; origen: "servidor" | "navegador"; mensaje: string; ruta?: string; veces: number; ultima: string };
+function ErroresSistema({ log }: { log: LogFn }) {
+  const [lista, setLista] = useState<ErrorSistemaUI[] | null>(null);
+  const [ver, setVer] = useState(false);
+  const cargar = () => void verErroresSistema().then((r) => setLista(r.ok ? (JSON.parse(r.json) as ErrorSistemaUI[]) : null)).catch(() => setLista(null));
+  useEffect(cargar, []);
+  if (!lista) return null; // sin permiso o sin servidor: no se muestra
+  const limpiar = async () => {
+    if (!(await preguntar({ titulo: "¿Borrar la lista de errores?", texto: "Hágalo después de revisarlos. Los errores nuevos se vuelven a anotar solos." }))) return;
+    const r = await limpiarErroresSistema();
+    if (!r.ok) return void toast.error(r.error);
+    log("Errores del sistema revisados y borrados");
+    setLista([]);
+  };
+  return (
+    <Seccion
+      icon={AlertTriangle}
+      titulo={`Errores del sistema${lista.length ? ` (${lista.length})` : ""}`}
+      sub={lista.length ? "Fallas de la página o del servidor, anotadas solas. Si se repiten, avísele a quien mantiene el sistema." : "Sin errores anotados. Cuando algo falle en la página o el servidor, aparece acá."}
+      acciones={lista.length ? <div className="flex gap-2"><button type="button" onClick={() => setVer(!ver)} className="h-9 rounded-xl bg-white/15 px-3 text-xs font-semibold ring-1 ring-white/25 hover:bg-white/25">{ver ? "Ocultar" : "Ver"}</button><button type="button" onClick={() => void limpiar()} className="h-9 rounded-xl bg-white/15 px-3 text-xs font-semibold ring-1 ring-white/25 hover:bg-white/25">Borrar lista</button></div> : undefined}
+    >
+      {ver && lista.length > 0 && (
+        <ul className="max-h-[420px] space-y-2 overflow-y-auto">
+          {lista.map((e) => (
+            <li key={e.id} className="rounded-xl border border-border bg-card p-3 text-sm">
+              <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                <span className={`rounded-full px-2 py-0.5 font-semibold ${e.origen === "servidor" ? "bg-rose-50 text-rose-700" : "bg-amber-50 text-amber-700"}`}>{e.origen === "servidor" ? "Servidor" : "Navegador"}</span>
+                <span>{fechaHora(e.ultima)}</span>
+                {e.veces > 1 && <span className="font-semibold">{e.veces} veces</span>}
+                {e.ruta && <span className="font-mono">{e.ruta}</span>}
+              </div>
+              <p className="mt-1 break-words font-mono text-xs">{e.mensaje}</p>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Seccion>
+  );
+}
+
 export function AuditoriaTab({ audit, log }: { audit: Evento[]; log: LogFn }) {
   const [q, setQ] = useState("");
   const [rango, setRango] = useState<1 | 7 | 30 | 9999>(30);
@@ -297,6 +338,7 @@ export function AuditoriaTab({ audit, log }: { audit: Evento[]; log: LogFn }) {
 
   return (
     <div className="space-y-6">
+      <ErroresSistema log={log} />
       {/* Encabezado */}
       <section className="pn-up relative overflow-hidden rounded-[1.75rem] bg-gradient-to-br from-[#172E6E] via-[#1E3A8A] to-[#1e3a8a] p-6 text-white shadow-elevated sm:p-8">
         <div className="pn-cross pointer-events-none absolute inset-0 opacity-70" />

@@ -1525,3 +1525,45 @@ export const buscarMedicamentosInvima = createServerFn({ method: "GET" })
       return { ok: false as const, error: "No se pudo consultar el registro del INVIMA en este momento. Puede formular manualmente." };
     }
   });
+
+/* ===================================================================== */
+/* Errores del sistema (monitoreo)                                         */
+/* ===================================================================== */
+
+/** El navegador avisa un error de la página. Cualquiera puede avisar, con freno para que no se abuse. */
+export const reportarErrorCliente = createServerFn({ method: "POST" })
+  .validator((d: { mensaje: string; ruta: string }) => d)
+  .handler(async ({ data }): Promise<{ ok: boolean }> => {
+    const { hayBase } = await modulo();
+    if (!hayBase()) return { ok: false };
+    const mensaje = String(data.mensaje ?? "").slice(0, 500);
+    if (!mensaje.trim()) return { ok: false };
+    if (await (await acceso()).excedeLimite("errores-navegador", 60, 10)) return { ok: false };
+    await (await import("./errores.server")).registrarError("navegador", mensaje, String(data.ruta ?? "").slice(0, 200));
+    return { ok: true };
+  });
+
+/** Lista de errores para el panel (médicos y Dirección). */
+export const verErroresSistema = createServerFn({ method: "GET" }).handler(async (): Promise<Resultado<{ json: string }>> => {
+  try {
+    await (await acceso()).exigirDireccion();
+  } catch (e) {
+    return { ok: false, error: (e as Error).message };
+  }
+  const sql = await (await modulo()).db();
+  const filas = (await sql`SELECT valor FROM datos WHERE clave = 'sys_errores'`) as { valor: unknown[] | null }[];
+  return { ok: true, json: JSON.stringify(filas[0]?.valor ?? []) };
+});
+
+/** Vacía la lista de errores (después de revisarlos). */
+export const limpiarErroresSistema = createServerFn({ method: "POST" }).handler(async (): Promise<Resultado> => {
+  try {
+    const u = await (await acceso()).exigirDireccion();
+    const sql = await (await modulo()).db();
+    await sql`DELETE FROM datos WHERE clave = 'sys_errores'`;
+    await (await acceso()).auditar(u.nombre, "Errores del sistema revisados y borrados");
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: (e as Error).message };
+  }
+});

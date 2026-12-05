@@ -28,7 +28,9 @@ async function normalizeCatastrophicSsrResponse(response: Response): Promise<Res
   const body = await response.clone().text();
   if (!isH3SwallowedErrorBody(body)) return response;
 
-  console.error(consumeLastCapturedError() ?? new Error(`h3 swallowed SSR error: ${body}`));
+  const error = consumeLastCapturedError() ?? new Error(`h3 swallowed SSR error: ${body}`);
+  console.error(error);
+  await anotarError(error);
   return new Response(renderErrorPage(), {
     status: 500,
     headers: { "content-type": "text/html; charset=utf-8" },
@@ -49,6 +51,11 @@ export default {
     const ruta = new URL(request.url).pathname;
     if (ruta === "/api/recordatorios") return recordatorios(request);
     if (ruta === "/api/respaldo") return respaldo(request);
+    if (ruta === "/api/salud") {
+      const { salud } = await import("./lib/errores.server");
+      const r = await salud();
+      return Response.json(r, { status: r.ok ? 200 : 503, headers: { "Cache-Control": "no-store" } });
+    }
     if (ruta === "/api/notificaciones") return notificaciones(request);
     try {
       const handler = await getServerEntry();
@@ -56,6 +63,7 @@ export default {
       return conSeguridad(await normalizeCatastrophicSsrResponse(response), ruta);
     } catch (error) {
       console.error(error);
+      await anotarError(error, ruta);
       return new Response(renderErrorPage(), {
         status: 500,
         headers: { "content-type": "text/html; charset=utf-8" },
@@ -63,6 +71,17 @@ export default {
     }
   },
 };
+
+/** Guarda el error en el registro del panel (Auditoría → Errores del sistema). */
+async function anotarError(error: unknown, ruta?: string) {
+  try {
+    const { registrarError } = await import("./lib/errores.server");
+    const e = error as Error;
+    await registrarError("servidor", `${e?.name && e.name !== "Error" ? e.name + ": " : ""}${e?.message ?? String(error)}`, ruta);
+  } catch {
+    /* nada */
+  }
+}
 
 /** Cabeceras de seguridad en todas las respuestas. Las zonas privadas (panel, portal, ingreso)
  *  además no se pueden mostrar dentro de otra página (evita clickjacking) ni quedan en caché. */

@@ -1,0 +1,81 @@
+# HEGO en Render (opcional: hoy la página está en Vercel y este archivo no la afecta).
+#
+# Cómo usarlo:
+#  1. Render → New → Blueprint → elegir el repositorio DoctorGomez. Render lee este archivo.
+#  2. Cargar las variables marcadas con "sync: false" (mismos valores que en Vercel).
+#     - DATABASE_URL: la de Neon (Neon → Connection string).
+#     - AI_GATEWAY_API_KEY: en Vercel la IA entra sola; fuera de Vercel necesita esta clave
+#       (Vercel → AI Gateway → API Keys).
+#     - URL_PUBLICA: la dirección final (ej. https://hego.onrender.com o el dominio propio).
+#  3. Las tareas diarias (recordatorios y copia de seguridad) las corren los dos "cron" de abajo,
+#     llamando a la página con CRON_SECRET (igual que hace Vercel).
+#  4. Monitoreo: /api/salud responde {"ok":true} si la página y la base funcionan (Render la usa
+#     para saber si está viva; también sirve para UptimeRobot u otro aviso externo).
+#
+# Probado: con NITRO_PRESET=node-server la página arranca con "npm start" y responde inicio,
+# turnos, panel y /api/salud.
+
+services:
+  - type: web
+    name: hego
+    runtime: node
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/salud
+    envVars:
+      - key: NITRO_PRESET
+        value: node-server
+      - key: NODE_VERSION
+        value: "22"
+      - key: DATABASE_URL
+        sync: false
+      - key: CLOUDINARY_CLOUD_NAME
+        sync: false
+      - key: CLOUDINARY_API_KEY
+        sync: false
+      - key: CLOUDINARY_API_SECRET
+        sync: false
+      - key: BLOB_READ_WRITE_TOKEN
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: RESEND_FROM
+        sync: false
+      - key: CORREO_AVISOS
+        sync: false
+      - key: CLAVE_RECUPERACION
+        sync: false
+      - key: RESPALDO_CLAVE
+        sync: false
+      - key: CRON_SECRET
+        sync: false
+      - key: AI_GATEWAY_API_KEY
+        sync: false
+      - key: URL_PUBLICA
+        sync: false
+
+  # Recordatorios de citas: 8:00 a. m. de Colombia (13:00 UTC)
+  - type: cron
+    name: hego-recordatorios
+    runtime: node
+    schedule: "0 13 * * *"
+    buildCommand: "true"
+    startCommand: 'curl -fsS -H "Authorization: Bearer $CRON_SECRET" "$URL_PUBLICA/api/recordatorios"'
+    envVars:
+      - key: CRON_SECRET
+        sync: false
+      - key: URL_PUBLICA
+        sync: false
+
+  # Copia de seguridad diaria: 3:00 a. m. de Colombia (08:00 UTC)
+  - type: cron
+    name: hego-respaldo
+    runtime: node
+    schedule: "0 8 * * *"
+    buildCommand: "true"
+    startCommand: 'curl -fsS -m 280 -H "Authorization: Bearer $CRON_SECRET" "$URL_PUBLICA/api/respaldo"'
+    envVars:
+      - key: CRON_SECRET
+        sync: false
+      - key: URL_PUBLICA
+        sync: false

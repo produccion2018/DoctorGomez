@@ -151,9 +151,35 @@ function useVersionNueva() {
   }, []);
 }
 
+/** Errores de la página en el navegador: se avisan al servidor (panel → Auditoría → Errores del sistema). */
+function useAvisarErrores() {
+  useEffect(() => {
+    let enviados = 0;
+    const avisar = (mensaje: string) => {
+      if (!mensaje || enviados >= 5 || /ResizeObserver loop|Script error\.?$|chrome-extension:|moz-extension:/i.test(mensaje)) return;
+      enviados++;
+      void import("@/lib/servidor").then(({ reportarErrorCliente }) => reportarErrorCliente({ data: { mensaje, ruta: window.location.pathname } })).catch(() => undefined);
+    };
+    const onError = (e: ErrorEvent) => avisar(e.message || String(e.error ?? ""));
+    const onRechazo = (e: PromiseRejectionEvent) => {
+      const r = e.reason as Error | undefined;
+      // Cortes de conexión del celular: no son errores de la página
+      if (/Failed to fetch|NetworkError|Load failed|aborted/i.test(String(r?.message ?? r))) return;
+      avisar(`Promesa sin manejar: ${r?.message ?? String(r)}`);
+    };
+    window.addEventListener("error", onError);
+    window.addEventListener("unhandledrejection", onRechazo);
+    return () => {
+      window.removeEventListener("error", onError);
+      window.removeEventListener("unhandledrejection", onRechazo);
+    };
+  }, []);
+}
+
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
   useVersionNueva();
+  useAvisarErrores();
 
   return (
     <QueryClientProvider client={queryClient}>
