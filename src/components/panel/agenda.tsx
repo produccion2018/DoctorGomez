@@ -1,12 +1,13 @@
 import { useContext, useEffect, useMemo, useRef, useState, type Dispatch, type FormEvent, type SetStateAction } from "react";
 import { Electro } from "@/components/site/PublicLayout";
 import type { LucideIcon } from "lucide-react";
-import { SlidersHorizontal, Mic, Loader2, AlertTriangle, ArrowRight, Ban, Bell, CalendarCheck, CalendarDays, Check, ChevronDown, ClipboardList, Clock, ExternalLink, KeyRound, Lock, Pencil, Plus, Search, Send, Stethoscope, Trash2, Users, CheckCircle2, ChevronRight, ChevronLeft, RotateCcw, MapPin } from "lucide-react";
+import { SlidersHorizontal, Mic, Loader2, AlertTriangle, ArrowRight, Ban, Bell, CalendarCheck, CalendarDays, Check, ChevronDown, ClipboardList, Clock, ExternalLink, KeyRound, Lock, Pencil, Plus, Search, Send, Stethoscope, Trash2, Users, CheckCircle2, ChevronRight, ChevronLeft, RotateCcw, MapPin, Activity, HeartPulse, Gauge } from "lucide-react";
 import { toast } from "sonner";
 import { confirmar as preguntar } from "@/components/confirmar";
 import { Button } from "@/components/ui/button";
 import { ADMINS, ADMIN_IDS, profesionalesAgenda, especialidadesDe, claveNombre, type RangoDia, sesionActual, guardarYConfirmar, hora12, bloquesDe, horasDeBloque, servicioEn, type BloqueAgenda, useDato, leerDato, agendaDe, horariosDelDia, rangoDia, atiendeEl, proximosDias, resumenAgenda, NOMBRES_DIA, KEY_AGENDA, ahoraClinica, yaPaso, GRACIA_CITA_MIN, KEY_PAPELERA, type ItemPapelera, nombrePropio, limpiarDoc, KEY_ENFERMERIA, type Personal, areaDe, isoDe, type AgendaDoctor, type Agendas, type SessionUser } from "@/lib/auth-local";
 import { DOCTORS, ESPECIALIDADES } from "@/data/clinic";
+import { KEY_ESTUDIOS_DX, type EstudioDx } from "@/lib/estudios";
 import { Avatar, Campo, ESTADOS, ESTADO_CLASE, ESTADO_DOT, Estadito, Estado, FocoTurnos, Interruptor, LogFn, Modal, Seccion, SedeCtx, Turno, Vacio, abrirIA, cruceCita, esAreaMedica, esProcedimiento, fechaCorta, fechaHora, fechaISO, fotoDe, hoy, iniciales, inp, maniana, nombreCorto, norm, num, uid, useAgendasSede, usePacientesClinica, waDe } from "./comun";
 
 
@@ -589,6 +590,23 @@ export function TurnosTab({ turnos, setTurnos, log, user, foco = null, irHorario
   const [manual, setManual] = useState(false);
   const profs = profesionalesAgenda(agendas);
   const adminSel = profs.find((a) => a.nombre === f.doctor) ?? profs[0]!;
+  /* ----- Resumen de «Procedimientos de hoy» (solo datos cargados en el sistema) ----- */
+  const [estudiosDx] = useDato<EstudioDx[]>(KEY_ESTUDIOS_DX, []);
+  const yoProf = profs.find((p) => p.id === user.id);
+  const citasHoy = turnos.filter((t) => t.fecha === hoy() && t.estado !== "Cancelado" && (!yoProf || t.doctor === yoProf.nombre));
+  const porAtender = citasHoy.filter((t) => t.estado === "Pendiente" || t.estado === "Confirmado");
+  const claveP = (t: Turno) => limpiarDoc(t.dni ?? "") || norm(t.paciente);
+  const pacientesHoy = new Set(citasHoy.map(claveP)).size;
+  const pacientesPorAtender = new Set(porAtender.map(claveP)).size;
+  const ecoPend = porAtender.filter((t) => /ecocardio|eco\s*cardio|ecocardiograf/i.test(t.motivo)).length;
+  const sinLeer = (tipo: EstudioDx["tipo"]) => estudiosDx.filter((e) => e.tipo === tipo && !e.anulado && !(e.informe?.trim() && e.informadoPor)).length;
+  const resumenProc: { l: string; v: number; sub: string; icon: LucideIcon }[] = [
+    { l: "Citas de hoy", v: citasHoy.length, sub: yoProf ? "programadas con usted" : "programadas en la clínica", icon: CalendarDays },
+    { l: "Pacientes de hoy", v: pacientesHoy, sub: `${pacientesPorAtender} por atender`, icon: Users },
+    { l: "Ecocardiogramas", v: ecoPend, sub: "pendientes por realizar hoy", icon: Activity },
+    { l: "Holter", v: sinLeer("Holter"), sub: "pendientes de lectura", icon: HeartPulse },
+    { l: "Presurometrías (MAPA)", v: sinLeer("MAPA"), sub: "pendientes de lectura", icon: Gauge },
+  ];
   const agendaSel = agendaDe(agendas, adminSel.id);
   const diasRapidos = Array.from({ length: 10 }, (_, i) => {
     const d = new Date();
@@ -934,6 +952,20 @@ export function TurnosTab({ turnos, setTurnos, log, user, foco = null, irHorario
             <p className="text-sm"><b>{lista.length}</b> resultado{lista.length === 1 ? "" : "s"}{q.trim() ? <> para «<b>{q.trim()}</b>»</> : null}{diaHist ? <> el <b>{fechaCorta(diaHist)}</b></> : null}</p>
             <input type="date" value={diaHist} max={hoy()} onChange={(e) => setDiaHist(e.target.value)} aria-label="Día" className={inp + " h-9 w-auto bg-card text-xs"} />
             <button type="button" onClick={() => { setQ(""); setDiaHist(""); setFiltro("Todos"); }} className="ml-auto inline-flex items-center gap-1.5 rounded-xl bg-white px-3 py-1.5 text-xs font-semibold text-[#1E3A8A] ring-1 ring-slate-200 hover:bg-slate-50 dark:bg-white/5 dark:text-sky-200 dark:ring-white/10"><Lock className="size-3.5" /> Ocultar historial</button>
+          </div>
+        )}
+        {procHoy && (
+          <div className="mb-4 grid grid-cols-2 gap-2.5 sm:grid-cols-3 xl:grid-cols-5">
+            {resumenProc.map((x) => (
+              <div key={x.l} className={`rounded-2xl p-3.5 ring-1 transition ${x.v ? "bg-violet-50/70 ring-violet-200 dark:bg-violet-500/10 dark:ring-violet-500/30" : "bg-card ring-border/70 dark:ring-white/10"}`}>
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{x.l}</p>
+                  <span className={`grid size-7 place-items-center rounded-lg ${x.v ? "bg-violet-600 text-white" : "bg-secondary text-muted-foreground"}`}><x.icon className="size-3.5" /></span>
+                </div>
+                <p className="mt-1 text-2xl font-bold tabular-nums">{x.v}</p>
+                <p className="text-[11px] text-muted-foreground">{x.sub}</p>
+              </div>
+            ))}
           </div>
         )}
         <div className="mb-4 flex flex-wrap gap-2">
