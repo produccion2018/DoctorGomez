@@ -6,7 +6,7 @@ import { Sparkles, Loader2, Upload, Phone, Activity, AlertTriangle, PenLine, Sca
 import { toast } from "sonner";
 import { confirmar as preguntar } from "@/components/confirmar";
 import { Button } from "@/components/ui/button";
-import { ADMINS, profesionalesAgenda, hora12, useDato, leerDato, nuevoCodigo, nuevoId, KEY_AGENDA, KEY_PACIENTES, KEY_AUT, TIPOS_AUT, TIPOS_ESTUDIO, KEY_ESTUDIOS, invitarPortalPorCorreo, KEY_DOCUMENTOS, type DocumentoPaciente, ahoraClinica, yaPaso, GRACIA_CITA_MIN, KEY_PAPELERA, type ItemPapelera, nombrePropio, limpiarDoc, KEY_CONTROLES, clasificarPresion, ANTECEDENTES, KEY_PADRON, KEY_RECETAS, KEY_FIRMAS, KEY_LAB, KEY_FACTURAS, siglaComp, TIPOS_DOC, type PacienteClinica, type Receta, type PedidoLab, type Factura, KEY_MEDICACION, KEY_EVOLUCIONES, KEY_TRIAGE, KEY_NOTAS_ENF, type NotaEnfermeria, type Triage, type Evolucion, type Medicamento, type Estudio, type Control, type ValoresEstudio, isoDe, KEY_COBROS, pagadoDe, saldoDe, type Cobro, type Agendas, type Autorizacion, type EstadoAcceso, type EstadoAut, type PacientePortal, type SessionUser } from "@/lib/auth-local";
+import { ADMINS, profesionalesAgenda, hora12, useDato, leerDato, nuevoCodigo, nuevoId, KEY_AGENDA, KEY_PACIENTES, KEY_AUT, TIPOS_AUT, TIPOS_ESTUDIO, KEY_ESTUDIOS, invitarPortalPorCorreo, KEY_DOCUMENTOS, type DocumentoPaciente, ahoraClinica, yaPaso, GRACIA_CITA_MIN, KEY_PAPELERA, type ItemPapelera, nombrePropio, limpiarDoc, KEY_CONTROLES, clasificarPresion, ANTECEDENTES, KEY_PADRON, KEY_RECETAS, KEY_FIRMAS, KEY_LAB, KEY_FACTURAS, siglaComp, TIPOS_DOC, type PacienteClinica, type Receta, type PedidoLab, type Factura, KEY_MEDICACION, KEY_EVOLUCIONES, KEY_TRIAGE, KEY_NOTAS_ENF, type NotaEnfermeria, type Triage, type Evolucion, type Medicamento, type Estudio, type Control, type ValoresEstudio, isoDe, KEY_COBROS, pagadoDe, saldoDe, type Cobro, type Agendas, type Autorizacion, type EstadoAcceso, type EstadoAut, type PacientePortal, type SessionUser, TIPOS_USUARIO_RIPS, faltanParaRips } from "@/lib/auth-local";
 import { AREAS_MEDICAS } from "@/lib/permisos";
 import { Avatar, COLOR_NOTA, Campo, ChipsSignos, DET_TODAS, ESTADO_FACT, ESTADO_LAB, Estadito, Kpi, LogFn, Modal, NOMBRES_ESPECIALIDADES, PacienteHC, SecCarpeta, Seccion, Tab, Turno, Vacio, aMinutos, calcularImc, diaLocal, dinero, dxDe, edadDe, esAreaMedica, esNefro, especialidadDe, estadoPanel, fechaCorta, fechaDe, fechaHora, flagDe, horaDeIso, hoy, htmlReceta, imprimirHtml, iniciales, inp, limpiarTextoNota, nombreCorto, nombresPedidoLab, norm, num, responder, usePacientesClinica, useVerMas, waDe } from "./comun";
 import { EstudiosHC, MonitoreoMdpaPanel } from "./estudios";
@@ -947,6 +947,27 @@ function PadronTab({ user, log, turnos, abrir, inicial, soloLectura = false }: {
               </select>
             </Campo>
             <Campo label="Alergias"><input value={editando.alergias ?? ""} onChange={set("alergias")} placeholder="Ninguna conocida" className={inp} /></Campo>
+          </div>
+          <div>
+            <p className="mb-1 text-xs font-medium text-muted-foreground">Datos para el RIPS</p>
+            <p className="mb-2 text-[11px] text-muted-foreground">
+              Los pide el Ministerio junto con la factura electrónica.{" "}
+              {(() => { const f = faltanParaRips(editando); return f.length ? <span className="font-semibold text-amber-700">Falta: {f.join(", ")}.</span> : <span className="font-semibold text-emerald-700">Completo.</span>; })()}
+            </p>
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              <Campo label="Municipio (código DANE)"><input inputMode="numeric" maxLength={5} value={editando.municipio ?? ""} onChange={(e) => setEditando({ ...editando, municipio: e.target.value.replace(/\D/g, "").slice(0, 5) })} placeholder="20001 = Valledupar" className={inp} /></Campo>
+              <Campo label="Zona">
+                <select value={editando.zona ?? ""} onChange={(e) => { const { zona: _z, ...resto } = editando; setEditando(e.target.value ? { ...resto, zona: e.target.value as "urbana" | "rural" } : resto); }} className={inp}>
+                  <option value="">—</option><option value="urbana">Urbana</option><option value="rural">Rural</option>
+                </select>
+              </Campo>
+              <Campo label="Tipo de usuario" className="sm:col-span-2">
+                <select value={editando.tipoUsuario ?? ""} onChange={set("tipoUsuario")} className={inp}>
+                  <option value="">—</option>
+                  {TIPOS_USUARIO_RIPS.map(([v, l]) => <option key={v} value={v}>{v} · {l}</option>)}
+                </select>
+              </Campo>
+            </div>
           </div>
           <div>
             <p className="mb-1 text-xs font-medium text-muted-foreground">Especialidades que lo atienden</p>

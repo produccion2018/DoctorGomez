@@ -1147,9 +1147,31 @@ export type PacienteClinica = {
   /** Especialidades que atienden al paciente (los médicos invitados solo ven los de la suya). */
   especialidades?: string[];
   notas?: string;
+  /** Datos que pide el RIPS (Resolución 2275 de 2023). */
+  municipio?: string; // código DIVIPOLA de 5 dígitos (ej. 20001 = Valledupar)
+  zona?: "urbana" | "rural";
+  tipoUsuario?: string; // tabla RIPSTipoUsuarioVersion2 (01 a 13)
   creado: string;
 };
 export const KEY_PADRON = "gb_padron";
+/** Tipo de usuario para el RIPS (tabla RIPSTipoUsuarioVersion2 del Ministerio). */
+export const TIPOS_USUARIO_RIPS: [string, string][] = [
+  ["01", "Contributivo cotizante"], ["02", "Contributivo beneficiario"], ["03", "Contributivo adicional"], ["04", "Subsidiado"],
+  ["05", "No afiliado"], ["06", "Especial o de excepción cotizante"], ["07", "Especial o de excepción beneficiario"],
+  ["08", "Personas privadas de la libertad"], ["09", "ARL"], ["10", "SOAT"], ["11", "Planes voluntarios (prepagada)"],
+  ["12", "Particular"], ["13", "Especial o de excepción no cotizante"],
+];
+/** Qué le falta a la ficha para poder armar el RIPS. */
+export function faltanParaRips(p: Pick<PacienteClinica, "nacimiento" | "sexo" | "municipio" | "zona" | "tipoUsuario" | "dni">): string[] {
+  const f: string[] = [];
+  if (!p.dni) f.push("documento");
+  if (!p.nacimiento) f.push("fecha de nacimiento");
+  if (!p.sexo) f.push("sexo");
+  if (!/^\d{5}$/.test(p.municipio ?? "")) f.push("municipio");
+  if (!p.zona) f.push("zona");
+  if (!p.tipoUsuario) f.push("tipo de usuario");
+  return f;
+}
 export const TIPOS_DOC: [string, string][] = [["CC", "Cédula de ciudadanía"], ["TI", "Tarjeta de identidad"], ["RC", "Registro civil"], ["CE", "Cédula de extranjería"], ["PA", "Pasaporte"], ["PPT", "Permiso por protección temporal"]];
 
 /** Datos del prestador para conectarse con el Ministerio de Salud (RDA / MIPRES). */
