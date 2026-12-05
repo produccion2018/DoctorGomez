@@ -123,27 +123,18 @@ function RecordatoriosMedico({ turnos, columnas, irDia, irHorarios, log }: { tur
     log("Recordatorio cumplido", r.texto);
   };
 
-  const foto = mia ? fotoDe(mia.a.id) : null;
-
   return (
     <div className="grid gap-4 border-b border-border/60 p-5 lg:grid-cols-2">
       {/* Próximas citas */}
       <div className="flex min-w-0 flex-col rounded-2xl bg-card ring-1 ring-border/70 dark:ring-white/10">
         <div className="flex items-center justify-between gap-3 border-b border-border/60 px-4 py-3">
           <p className="flex items-center gap-2 text-sm font-semibold"><span className="grid size-8 place-items-center rounded-lg bg-[rgba(var(--acc),.1)] text-[rgb(var(--acc))]"><CalendarDays className="size-4" /></span> {mia ? "Mis próximas citas" : "Próximas citas"}</p>
-          <span className="rounded-full bg-secondary px-2.5 py-0.5 text-[11px] font-semibold text-muted-foreground">{futuras.length} en agenda</span>
+          <span className="flex items-center gap-2">
+            <span className="rounded-full bg-secondary px-2.5 py-0.5 text-[11px] font-semibold text-muted-foreground">{futuras.length} en agenda</span>
+            {mia && irHorarios && <button onClick={() => irHorarios(mia.a.id)} className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[rgba(var(--acc),.1)] px-3 py-1.5 text-xs font-semibold text-[rgb(var(--acc))] transition hover:bg-[rgba(var(--acc),.18)]"><Clock className="size-3.5" /> Mis horarios</button>}
+          </span>
         </div>
         <div className="flex-1 space-y-2 p-3">
-          {mia && (
-            <div className="flex items-center gap-3 rounded-xl px-1 pb-1">
-              {foto ? <img src={foto} alt="" className="size-12 rounded-full object-cover object-top ring-2 ring-[rgba(var(--acc),.25)]" /> : <Avatar nombre={mia.a.nombre} size="size-12" />}
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-semibold">{mia.a.nombre}</p>
-                <p className="truncate text-xs text-muted-foreground">{bloquesDe(mia.ag).length ? resumenAgenda(mia.ag) : "Sin horarios cargados"}</p>
-              </div>
-              {irHorarios && <button onClick={() => irHorarios(mia.a.id)} className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[rgba(var(--acc),.1)] px-3 py-1.5 text-xs font-semibold text-[rgb(var(--acc))] transition hover:bg-[rgba(var(--acc),.18)]"><Clock className="size-3.5" /> Mis horarios</button>}
-            </div>
-          )}
           {futuras.length === 0 ? (
             <p className="rounded-xl bg-secondary/50 px-4 py-6 text-center text-sm text-muted-foreground">No tiene citas pendientes por ahora.</p>
           ) : (
