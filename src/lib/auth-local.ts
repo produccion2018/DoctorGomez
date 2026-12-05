@@ -30,6 +30,7 @@ import {
   enviarReciboCorreo,
   siguienteComprobante,
   subirDocumentoServidor,
+  cambiarClavePaciente,
   firmarSubidaDocumento,
   confirmarSubidaDocumento,
   verDocumentoServidor,
@@ -943,11 +944,26 @@ export function codigoReceta(): string {
   const t = Array.from(b, (x) => abc[x % abc.length]).join("");
   return `${t.slice(0, 4)}-${t.slice(4)}`;
 }
-export const nuevoCodigo = () => String(Math.floor(100000 + Math.random() * 900000));
+/** Código de acceso al portal (6 dígitos) con azar seguro. */
+export const nuevoCodigo = () => String(100000 + (crypto.getRandomValues(new Uint32Array(1))[0]! % 900000));
 export const nuevoId = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
 
 export async function hashTexto(t: string) {
   return hash(t);
+}
+
+/** El paciente crea o cambia su contraseña. Con servidor se guarda allá (scrypt); sin servidor, en este navegador. */
+export async function guardarClavePaciente(pacienteId: string, nueva: string): Promise<Result> {
+  if (await iniciarBackend()) {
+    const r = await cambiarClavePaciente({ data: { clave: nueva } }).catch((e: Error) => ({ ok: false as const, error: e.message }));
+    if (!r.ok) return r;
+    const lista = leerDato<PacientePortal[]>(KEY_PACIENTES, []);
+    guardarDato(KEY_PACIENTES, lista.map((x) => (x.id === pacienteId ? { ...x, clave: true as unknown as string } : x)));
+    return { ok: true };
+  }
+  const h = await hash(nueva);
+  guardarDato(KEY_PACIENTES, leerDato<PacientePortal[]>(KEY_PACIENTES, []).map((x) => (x.id === pacienteId ? { ...x, clave: h } : x)));
+  return { ok: true };
 }
 
 export async function ingresarPaciente(dniOEmail: string, codigoOClave: string): Promise<{ ok: true; paciente: PacientePortal } | { ok: false; error: string }> {

@@ -74,7 +74,7 @@ import {
   clasificarFevi,
   clasificarPresion,
   estadoCobro,
-  hashTexto,
+  guardarClavePaciente,
   horariosDelDia,
   hora12,
   ingresarPaciente,
@@ -2058,8 +2058,8 @@ function Ficha({ ctx }: { ctx: Ctx }) {
     e.preventDefault();
     if (c.nueva.length < 8) { toast.error("La contraseña debe tener al menos 8 caracteres."); return; }
     if (c.nueva !== c.repetir) { toast.error("Las contraseñas no coinciden."); return; }
-    const h = await hashTexto(c.nueva);
-    setPacientes((l) => l.map((x) => (x.id === ctx.paciente.id ? { ...x, clave: h } : x)));
+    const r = await guardarClavePaciente(ctx.paciente.id, c.nueva);
+    if (!r.ok) { toast.error(r.error); return; }
     toast.success("Contraseña guardada. Ya puede entrar con ella.");
     setC({ nueva: "", repetir: "" });
   };

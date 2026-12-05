@@ -906,7 +906,10 @@ export const leerColeccion = createServerFn({ method: "GET" })
       return { ok: true, json: JSON.stringify(todos.filter(visible)) };
     }
     if (q.tipo === "staff" && !(await areaPermite(q, data.coleccion, "ver"))) return { ok: true, json: "[]" };
-    const sinDocs = <T extends Record<string, unknown>>(l: T[]) => (data.coleccion === "gb_documentos" ? l.map(({ url: _u, acceso: _a, nube: _n, ...resto }) => resto as unknown as T) : l);
+    const sinDocs = <T extends Record<string, unknown>>(l: T[]) =>
+      data.coleccion === "gb_documentos" ? l.map(({ url: _u, acceso: _a, nube: _n, ...resto }) => resto as unknown as T)
+      : data.coleccion === "gb_pacientes" ? l.map((x) => sinClave(x) as T)
+      : l;
     // Personal que ve toda la colección: solo se baja lo que cambió desde la última vez (rápido y liviano con miles de pacientes)
     const filtrada = q.tipo === "paciente" || (q.tipo === "staff" && !q.medico && AREAS_MEDICAS.includes(q.area) && COLECCIONES_CON_PACIENTE.includes(data.coleccion));
     if (data.desde && !Number.isNaN(Date.parse(data.desde)) && !filtrada && data.coleccion !== "gb_audit") {
@@ -1027,6 +1030,14 @@ export const aplicarCambios = createServerFn({ method: "POST" })
         await c.borrar(data.coleccion, data.borrar);
         return { ok: true };
       }
+      if (data.coleccion === "gb_pacientes") {
+        // La contraseña del portal la pone solo el paciente; el personal no la ve ni la cambia
+        for (const f of filas) {
+          const previo = await c.uno("gb_pacientes", f.id);
+          if (previo?.["clave"]) f["clave"] = previo["clave"];
+          else delete f["clave"];
+        }
+      }
       if (data.coleccion === "gb_recetas") {
         // El código de verificación de una receta no se cambia una vez emitida
         for (const f of filas) {
@@ -1105,7 +1116,7 @@ export const aplicarCambios = createServerFn({ method: "POST" })
       const previo = await c.uno("gb_pacientes", q.id);
       if (!f || !previo) return { ok: false, error: "No autorizado." };
       const permitido: Record<string, unknown> = {};
-      for (const k of ["telefono", "email", "ficha", "clave"]) if (k in f) permitido[k] = f[k];
+      for (const k of ["telefono", "email", "ficha"]) if (k in f) permitido[k] = f[k]; // la contraseña se cambia solo con cambiarClavePaciente
       await c.guardar("gb_pacientes", { ...previo, ...permitido, id: q.id });
       return { ok: true };
     }
@@ -1231,19 +1242,47 @@ export const ingresarPacienteServidor = createServerFn({ method: "POST" })
     const freno = await a.bloqueado(llave);
     if (freno) return { ok: false, error: freno };
     const cod = data.codigo.trim();
-    const valida = cod === p["codigo"] || (!!p["clave"] && c.sha256(cod) === p["clave"]);
+    const guardada = String(p["clave"] ?? "");
+    const { verificarClave, hashClave } = await modulo();
+    const conClave = !!guardada && (guardada.startsWith("scrypt$") ? verificarClave(cod, guardada) : c.sha256(cod) === guardada);
+    const valida = cod === p["codigo"] || conClave;
     if (!valida) {
       await a.registrarFallo(llave);
       return { ok: false, error: (await a.bloqueado(llave)) ?? (p["clave"] ? "El código o la contraseña no son correctos." : "El código no es correcto. Revise el mensaje de la clínica.") };
     }
     await a.limpiarFallos(llave);
     const primero = p["estado"] === "Invitado";
-    const act = { ...p, estado: "Activo", ultimoIngreso: new Date().toISOString() };
+    // Contraseñas viejas (SHA-256 sin sal): se pasan a scrypt con sal en este ingreso
+    const act = { ...p, estado: "Activo", ultimoIngreso: new Date().toISOString(), ...(conClave && !guardada.startsWith("scrypt$") ? { clave: hashClave(cod) } : {}) };
     await c.guardar("gb_pacientes", act);
     await c.abrirSesionPaciente(p.id, (await modulo()).tokenAleatorio());
     await (await acceso()).auditar(String(p["nombre"]), primero ? "Primer ingreso al portal" : "Ingreso al portal", `Paciente C.C. ${p["dni"]}`);
-    return { ok: true, json: JSON.stringify(act) };
+    return { ok: true, json: JSON.stringify(sinClave(act)) };
   });
+
+/** El paciente crea o cambia su contraseña del portal. Se guarda con scrypt y sal, del lado del servidor. */
+export const cambiarClavePaciente = createServerFn({ method: "POST" })
+  .validator((d: { clave: string }) => d)
+  .handler(async ({ data }): Promise<Resultado> => {
+    const q = await quienSoy();
+    if (!q || q.tipo !== "paciente") return { ok: false, error: "Su sesión venció. Vuelva a ingresar." };
+    const nueva = String(data.clave ?? "");
+    if (nueva.length < 8) return { ok: false, error: "La contraseña debe tener al menos 8 caracteres." };
+    if (nueva.length > 200) return { ok: false, error: "La contraseña es demasiado larga." };
+    const c = await colecciones();
+    const previo = await c.uno("gb_pacientes", q.id);
+    if (!previo) return { ok: false, error: "No autorizado." };
+    await c.guardar("gb_pacientes", { ...previo, clave: (await modulo()).hashClave(nueva) });
+    await (await acceso()).auditar(q.nombre, "Contraseña del portal cambiada", "Desde el portal");
+    return { ok: true };
+  });
+
+/** Nunca sale del servidor el resumen de la contraseña: solo si tiene una. */
+function sinClave<T extends Record<string, unknown>>(x: T): T {
+  if (!("clave" in x)) return x;
+  const { clave, ...resto } = x;
+  return (clave ? { ...resto, clave: true } : resto) as unknown as T;
+}
 
 export const salirPacienteServidor = createServerFn({ method: "POST" }).handler(async () => {
   await (await colecciones()).cerrarSesionPaciente();
