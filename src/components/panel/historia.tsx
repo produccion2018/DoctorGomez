@@ -373,6 +373,8 @@ export function FichaHC({
   const triages = triagesTodos.filter((t) => t.pacienteId === p.id || t.pacienteId === p.portalId).sort((a, b) => b.fecha.localeCompare(a.fecha));
   // Triage de hoy que todavía no usó ningún médico
   const pendiente = triages.find((t) => !t.evolucionId && diaLocal(t.fecha) === isoDe(new Date()));
+  // Registros de enfermería de hoy (procedimientos, toma de muestras, glucometría, medicación, notas…)
+  const enfHoy = notasEnfP.filter((n) => diaLocal(n.fecha) === isoDe(new Date())).sort((a, b) => a.fecha.localeCompare(b.fecha));
   const nivelPend = pendiente?.nivel ? NIVELES_TRIAGE.find((n) => n.id === pendiente.nivel) : undefined;
 
   // Últimos signos vitales registrados (evoluciones y enfermería)
@@ -539,18 +541,32 @@ export function FichaHC({
       })()}
       {ventSignos && <VentanaSignos user={user} log={log} turnos={turnosHC} soloLectura={false} inicial={p.id} onCerrar={() => setVentSignos(false)} />}
 
-      {pendiente && !nueva && (
-        <div className="pn-up flex flex-wrap items-center gap-4 rounded-2xl border border-emerald-200 bg-gradient-to-r from-emerald-50 to-white p-4 shadow-sm dark:border-emerald-500/25 dark:from-emerald-500/10 dark:to-transparent">
-          <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-white"><Syringe className="size-5" /></span>
-          <div className="min-w-0 flex-1">
-            <p className="flex flex-wrap items-center gap-2 font-semibold">
-              Enfermería ya registró los signos vitales de hoy
-              {nivelPend && <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ring-1 ${nivelPend.clase}`}>{nivelPend.nombre}</span>}
-            </p>
-            <p className="text-xs text-muted-foreground">{pendiente.enfermera} · {fechaHora(pendiente.fecha)}{pendiente.motivo ? ` · Motivo: ${pendiente.motivo}` : ""}</p>
-            <div className="mt-2"><GrillaSignos s={pendiente.signos} compacta /></div>
+      {(pendiente || enfHoy.length > 0) && !nueva && (
+        <div className="pn-up rounded-2xl border border-emerald-200 bg-gradient-to-r from-emerald-50 to-white p-4 shadow-sm dark:border-emerald-500/25 dark:from-emerald-500/10 dark:to-transparent">
+          <div className="flex flex-wrap items-center gap-4">
+            <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-white"><Syringe className="size-5" /></span>
+            <div className="min-w-0 flex-1">
+              <p className="flex flex-wrap items-center gap-2 font-semibold">
+                Chequeo de enfermería de hoy
+                {nivelPend && <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ring-1 ${nivelPend.clase}`}>{nivelPend.nombre}</span>}
+              </p>
+              {pendiente && <p className="text-xs text-muted-foreground">Signos vitales: {pendiente.enfermera} · {fechaHora(pendiente.fecha)}{pendiente.motivo ? ` · Motivo: ${pendiente.motivo}` : ""}</p>}
+              {pendiente && <div className="mt-2"><GrillaSignos s={pendiente.signos} compacta /></div>}
+            </div>
+            {!soloLectura && <Button className="rounded-xl" onClick={() => setNueva(true)}><NotebookPen className="size-4" /> Iniciar evolución</Button>}
           </div>
-          {!soloLectura && <Button className="rounded-xl" onClick={() => setNueva(true)}><NotebookPen className="size-4" /> Iniciar evolución</Button>}
+          {enfHoy.length > 0 && (
+            <ul className="mt-3 space-y-1.5 border-t border-emerald-200/70 pt-3 dark:border-emerald-500/20">
+              {enfHoy.map((n) => (
+                <li key={n.id} className="flex flex-wrap items-baseline gap-x-2 text-sm">
+                  <span className="text-xs font-semibold tabular-nums text-muted-foreground">{new Date(n.fecha).toLocaleTimeString("es-CO", { hour: "numeric", minute: "2-digit", hour12: true })}</span>
+                  <span className="rounded-md bg-emerald-100 px-1.5 py-0.5 text-[11px] font-semibold text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-200">{n.tipo}</span>
+                  <span className="min-w-0 flex-1">{n.texto}</span>
+                  <span className="text-[11px] text-muted-foreground">{nombreCorto(n.enfermera)}</span>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       )}
 

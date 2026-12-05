@@ -29,6 +29,14 @@ export function CampanaPanel({ turnos, user, irA, abrirPac }: { turnos: Turno[];
   const nombreP = (id: string) => pacientes.find((p) => p.id === id)?.nombre ?? "Paciente";
   const esMedicoN = user.rol === "medico";
   const ayerIso = isoDe(new Date(Date.now() - 86400000));
+  /** Enfermería → médico: el aviso le llega al especialista que tiene cita hoy con ese paciente (si no hay cita, a todos los médicos). */
+  const pacDeEnf = (pacienteId: string) => pacsN.find((p) => p.id === pacienteId || p.portalId === pacienteId);
+  const paraMi = (pacienteId: string, nombre: string, fecha: string) => {
+    const pac = pacDeEnf(pacienteId);
+    const dia = isoDe(new Date(fecha));
+    const citas = turnos.filter((t) => t.fecha === dia && t.estado !== "Cancelado" && ((!!t.pacienteId && !!pac && (t.pacienteId === pac.id || t.pacienteId === pac.portalId)) || norm(t.paciente) === norm(nombre)));
+    return citas.length === 0 || citas.some((t) => t.doctor === user.nombre);
+  };
   const items: Notif[] = [
     // Citas que pasaron su hora sin atenderse
     ...turnos
@@ -44,13 +52,13 @@ export function CampanaPanel({ turnos, user, irA, abrirPac }: { turnos: Turno[];
     // Lo que registra enfermería le llega al médico
     ...(esMedicoN
       ? notasEnfN
-          .filter((n) => !n.anulada && ahora - new Date(n.fecha).getTime() < 86400000)
-          .map((n) => ({ id: `enf-${n.id}`, titulo: `Enfermería · ${n.tipo}`, texto: `${n.paciente} · ${n.texto.slice(0, 70)}`, icon: Syringe, tono: "verde" as Tono, tab: "triage" as Tab, fecha: n.fecha }))
+          .filter((n) => !n.anulada && ahora - new Date(n.fecha).getTime() < 86400000 && paraMi(n.pacienteId, n.paciente, n.fecha))
+          .map((n) => ({ id: `enf-${n.id}`, titulo: `Enfermería · ${n.tipo}`, texto: `${n.paciente} · ${n.texto.slice(0, 70)}`, icon: Syringe, tono: "verde" as Tono, tab: "historia" as Tab, fecha: n.fecha, pacienteId: pacDeEnf(n.pacienteId)?.id ?? n.pacienteId }))
       : []),
     ...(esMedicoN
       ? triagesN
-          .filter((t) => !t.evolucionId && ahora - new Date(t.fecha).getTime() < 86400000)
-          .map((t) => ({ id: `tri-${t.id}`, titulo: "Signos vitales listos", texto: `${t.paciente}${t.signos.sistolica ? ` · PA ${t.signos.sistolica}/${t.signos.diastolica}` : ""} · ${t.enfermera}`, icon: HeartPulse, tono: "azul" as Tono, tab: "triage" as Tab, fecha: t.fecha }))
+          .filter((t) => !t.evolucionId && ahora - new Date(t.fecha).getTime() < 86400000 && paraMi(t.pacienteId, t.paciente, t.fecha))
+          .map((t) => ({ id: `tri-${t.id}`, titulo: "Chequeo de enfermería listo", texto: `${t.paciente}${t.signos.sistolica ? ` · PA ${t.signos.sistolica}/${t.signos.diastolica}` : ""} · ${t.enfermera} · toque para ver su historia`, icon: HeartPulse, tono: "azul" as Tono, tab: "historia" as Tab, fecha: t.fecha, pacienteId: pacDeEnf(t.pacienteId)?.id ?? t.pacienteId }))
       : []),
     ...turnos
       .filter((t) => t.estado === "Pendiente" && (t.origen === "web" || t.origen === "portal") && t.fecha >= hoy())

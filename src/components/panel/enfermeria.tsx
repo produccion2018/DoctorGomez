@@ -88,7 +88,8 @@ export function VentanaSignos({ user, log, turnos, soloLectura, onCerrar, inicia
     const t = JSON.parse(JSON.stringify({ id: nuevoId(), pacienteId: pac.id, paciente: pac.nombre, fecha: new Date().toISOString(), enfermeraId: user.id, enfermera: user.nombre, signos })) as Triage;
     setTriages((prev) => [t, ...prev]);
     log("Signos vitales registrados", pac.nombre);
-    toast.success(`Signos vitales de ${pac.nombre} guardados en su Historia Clínica.`);
+    const cita = turnosHoy.find((x) => pacDeTurno(x)?.id === pac.id);
+    toast.success(`Chequeo de ${pac.nombre} guardado en el registro de enfermería.`, { description: cita ? `Ya lo ve ${nombreCorto(cita.doctor)} en la historia clínica del paciente.` : "Ya lo ven los médicos en la historia clínica del paciente." });
     setPacId("");
     setF(vacio);
   };
@@ -615,7 +616,9 @@ export function VentanaRegistroEnf({ accion, user, log, turnos, pacientes, onCer
     const n: NotaEnfermeria = { id: uid(), pacienteId: pac.id, paciente: pac.nombre, fecha: new Date().toISOString(), enfermeraId: user.id, enfermera: user.nombre, tipo: accion.id, texto: t, ...(accion.id === "Glucometría" && Number(f.valor) > 0 ? { valor: Number(f.valor), ...(f.momento ? { momento: f.momento } : {}) } : {}) };
     setNotas((x) => [...x, n]);
     log(accion.t, pac.nombre);
-    toast.success(`${accion.t} de ${pac.nombre} guardado en su historia clínica.`);
+    const hoyEnf = isoDe(new Date());
+    const cita = turnos.find((x) => x.fecha === hoyEnf && x.estado !== "Cancelado" && ((!!x.pacienteId && (x.pacienteId === pac.id || x.pacienteId === pac.portalId)) || norm(x.paciente) === norm(pac.nombre)));
+    toast.success(`${accion.t} de ${pac.nombre} guardado en el registro de enfermería.`, { description: cita ? `Ya lo ve ${nombreCorto(cita.doctor)} en la historia clínica del paciente.` : "Ya lo ven los médicos en la historia clínica del paciente." });
     onCerrar();
   };
   const campo = (label: string, el: ReactNode, req = false) => (
