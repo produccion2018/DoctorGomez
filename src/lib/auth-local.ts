@@ -1465,6 +1465,8 @@ export type Evolucion = {
   signosPor?: { nombre: string; fecha: string; rol: Rol };
   diagnosticos: string[];
   cie10?: { codigo: string; descripcion: string }[];
+  /** Diagnóstico presuntivo (impresión diagnóstica) o confirmado. */
+  tipoDx?: "Presuntivo" | "Confirmado";
   signos: { sistolica?: number; diastolica?: number; pulso?: number; fr?: number; temp?: number; spo2?: number; peso?: number; talla?: number; imc?: number };
   cardio?: { fevi?: number; ritmo?: string; nyha?: string };
   nefro?: { creatinina?: number; egfr?: number; potasio?: number; proteinuria?: number };

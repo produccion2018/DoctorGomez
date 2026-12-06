@@ -4,11 +4,12 @@ import { Loader2, Printer, Upload, Activity, AlertTriangle, Scale, Thermometer, 
 import { buscarExamenes } from "@/data/examenes";
 import { MOTIVOS_CONSULTA, SINTOMAS, EXAMEN_FISICO, CONDUCTA, FRECUENCIAS, DURACIONES, VIAS, sugerirFrase, completarFrase, frasesDe, horariosDeFrecuencia, ESTUDIOS_DIAGNOSTICOS, type TipoOrden } from "@/data/sugerencias";
 import { KEY_ESTUDIOS_DX, type EstudioDx } from "@/lib/estudios";
+import { AREAS_MEDICAS } from "@/lib/permisos";
 import { medicamentoPorNombre, MEDICAMENTOS as MEDICAMENTOS_CAT, type Medicamento as MedCatalogo } from "@/data/medicamentos";
 import { toast } from "sonner";
 import { confirmar as preguntar } from "@/components/confirmar";
 import { Button } from "@/components/ui/button";
-import { ADMINS, profesionalesAgenda, useDato, nuevoId, KEY_AGENDA, KEY_ESTUDIOS, KEY_DOCUMENTOS, CATEGORIAS_DOC, subirDocumento, abrirDocumento, codigoReceta, exportarPaciente, borrarDocumento, type DocumentoPaciente, nombrePropio, KEY_CONTROLES, clasificarPresion, KEY_RECETAS, KEY_FIRMAS, KEY_LAB, type Receta, type ItemReceta, type PedidoLab, KEY_MEDICACION, KEY_EVOLUCIONES, KEY_TRIAGE, KEY_NOTAS_ENF, type NotaEnfermeria, type Triage, type NivelTriage, type Evolucion, type Medicamento, type Estudio, type Control, isoDe, type Agendas, type SessionUser } from "@/lib/auth-local";
+import { ADMINS, hora12, profesionalesAgenda, useDato, nuevoId, KEY_AGENDA, KEY_ESTUDIOS, KEY_DOCUMENTOS, CATEGORIAS_DOC, subirDocumento, abrirDocumento, codigoReceta, exportarPaciente, borrarDocumento, type DocumentoPaciente, nombrePropio, KEY_CONTROLES, clasificarPresion, KEY_RECETAS, KEY_FIRMAS, KEY_LAB, type Receta, type ItemReceta, type PedidoLab, KEY_MEDICACION, KEY_EVOLUCIONES, KEY_TRIAGE, KEY_NOTAS_ENF, type NotaEnfermeria, type Triage, type NivelTriage, type Evolucion, type Medicamento, type Estudio, type Control, isoDe, type Agendas, type SessionUser } from "@/lib/auth-local";
 import { ACCIONES_ENF, AccionEnf, Avatar, BuscadorMedicamento, COLOR_NOTA, Campo, ChipsSignos, Cie, EstadoNota, GrillaSignos, Kpi, LogFn, Modal, NOMBRES_ESPECIALIDADES, PacienteHC, SIN_ESPECIALIDAD, Seccion, TONO_HC, TextoPredictivo, Turno, Vacio, calcularImc, datosMedico, diaLocal, dxDe, edadDe, especialidadDe, estadoPanel, fechaCorta, fechaDe, fechaHora, fueraDeRango, horaDeIso, htmlReceta, imprimirHtml, iniciales, inp, limpiarTextoNota, nombreCorto, norm, num, puede, usePacientesClinica, useVerMas } from "./comun";
 import { VentanaRegistroEnf, VentanaSignos } from "./enfermeria";
 import { EstudiosHC } from "./estudios";
@@ -191,44 +192,129 @@ export function HistoriaTab({ user, log, turnos, inicial, soloLectura = false, n
   const hoyIso = isoDe(new Date());
   const evolsHoy = evols.filter((e) => diaLocal(e.fecha) === hoyIso);
   const listaKpi = [...(vista === "hoy" ? evolsHoy : evols)].sort((a, b) => b.fecha.localeCompare(a.fecha));
+  // Evoluciones agrupadas por día (las de días anteriores quedan archivadas, no se borran)
+  const porDia = listaKpi.reduce<{ dia: string; items: Evolucion[] }[]>((acc, e) => {
+    const d = diaLocal(e.fecha);
+    const g = acc.find((x) => x.dia === d);
+    if (g) g.items.push(e);
+    else acc.push({ dia: d, items: [e] });
+    return acc;
+  }, []);
+  const [verArchivo, setVerArchivo] = useState(false);
+  const [evolVer, setEvolVer] = useState<Evolucion | null>(null);
+  /** Paciente de una evolución: por su id y, si no aparece, por cédula o nombre. */
+  const pacDeEvol = (e: Evolucion) => pacientes.find((p) => esDe(p, e.pacienteId)) ?? pacientes.find((p) => norm(p.nombre) === norm(e.paciente));
+  const abrirHC = (pacId: string, evolucionar = false) => {
+    setSelId(pacId);
+    setNueva(evolucionar && !soloLectura);
+    setVista(null);
+    window.setTimeout(() => document.getElementById("ficha-hc")?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
+  };
+
+  /* ----- Pacientes de hoy: citas del médico + los que enfermería ya chequeó hoy ----- */
+  const [triagesTodos] = useDato<Triage[]>(KEY_TRIAGE, []);
+  const yoMedico = user.rol === "medico" || AREAS_MEDICAS.includes(user.area ?? "");
+  const citasHoy = turnos.filter((t) => t.fecha === hoyIso && t.estado !== "Cancelado" && (!yoMedico || t.doctor === user.nombre)).sort((a, b) => a.hora.localeCompare(b.hora));
+  const pacDeTurno = (t: Turno) => pacientes.find((p) => (t.pacienteId && esDe(p, t.pacienteId)) || (!!t.dni && p.dni === t.dni)) ?? pacientes.find((p) => norm(p.nombre) === norm(t.paciente));
+  const triageHoy = (p?: PacienteHC) => (p ? triagesTodos.filter((x) => esDe(p, x.pacienteId) && diaLocal(x.fecha) === hoyIso).sort((a, b) => b.fecha.localeCompare(a.fecha))[0] : undefined);
+  const evolHoyDe = (p?: PacienteHC) => (p ? evolsHoy.find((e) => esDe(p, e.pacienteId)) : undefined);
+  const deHoy = [
+    ...citasHoy.map((t) => ({ key: t.id, t, p: pacDeTurno(t), nombre: t.paciente })),
+    ...triagesTodos
+      .filter((x) => diaLocal(x.fecha) === hoyIso && !citasHoy.some((t) => { const p = pacDeTurno(t); return p ? esDe(p, x.pacienteId) : norm(t.paciente) === norm(x.paciente); }))
+      .filter((x, i, l) => l.findIndex((y) => y.pacienteId === x.pacienteId) === i)
+      .map((x) => ({ key: `tri-${x.id}`, t: undefined as Turno | undefined, p: pacientes.find((p) => esDe(p, x.pacienteId)), nombre: x.paciente })),
+  ].map((x) => ({ ...x, tri: triageHoy(x.p), ev: evolHoyDe(x.p) }));
+  const pendientesHoy = deHoy.filter((x) => !x.ev && x.t?.estado !== "Vencida");
+  const atendidosHoy = deHoy.filter((x) => !!x.ev || x.t?.estado === "Vencida");
 
   return (
     <div className="space-y-6">
       <div className="grid gap-4 sm:grid-cols-3">
-        <Kpi icon={FileText} label="Evoluciones" value={String(evols.length)} hint="Registradas en total" onClick={() => setVista(vista === "todas" ? null : "todas")} activo={vista === "todas"} />
+        <Kpi icon={FileText} label="Evoluciones" value={String(evols.length)} hint="Historial: hoy y archivadas" onClick={() => setVista(vista === "todas" ? null : "todas")} activo={vista === "todas"} />
         <Kpi icon={CalendarCheck} label="Hoy" value={String(evolsHoy.length)} hint="Consultas registradas hoy" tono="verde" delay={0.05} onClick={() => setVista(vista === "hoy" ? null : "hoy")} activo={vista === "hoy"} />
         <Kpi icon={Users} label="Pacientes con historia" value={String(pacientes.filter(conHistoria).length)} hint={`de ${pacientes.length} ${pacientes.length === 1 ? "paciente" : "pacientes"} · filtra la lista`} tono="violeta" delay={0.1} onClick={() => setVista(vista === "conHistoria" ? null : "conHistoria")} activo={vista === "conHistoria"} />
       </div>
 
+      <Seccion icon={Stethoscope} titulo={yoMedico ? "Mis pacientes de hoy" : "Pacientes de hoy"} sub={`${pendientesHoy.length} por atender · ${atendidosHoy.length} ya evolucionados · toque un paciente para abrir su historia clínica`}>
+        {deHoy.length === 0 ? (
+          <Vacio icon={CalendarCheck} texto={yoMedico ? "Hoy no tiene citas en la agenda ni pacientes chequeados por enfermería." : "Hoy no hay citas ni pacientes chequeados por enfermería."} />
+        ) : (
+          <ul className="space-y-2">
+            {[...pendientesHoy, ...atendidosHoy].map((x) => (
+              <li key={x.key} className={`flex flex-wrap items-center gap-3 rounded-2xl border p-3 transition ${x.ev ? "border-border/60 bg-secondary/30 opacity-80" : "border-border bg-card hover:border-[#1E3A8A]/40 hover:shadow-sm"} dark:border-white/10`}>
+                <button type="button" disabled={!x.p} onClick={() => x.p && abrirHC(x.p.id)} className="flex min-w-0 flex-1 items-center gap-3 text-left disabled:cursor-not-allowed">
+                  <span className="w-16 shrink-0 text-center"><span className="block text-sm font-semibold tabular-nums">{x.t ? hora12(x.t.hora) : "Sin cita"}</span><span className="block text-[10px] uppercase tracking-wide text-muted-foreground">{x.t ? x.t.estado : "triage"}</span></span>
+                  <Avatar nombre={x.nombre} size="size-10" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate font-semibold">{nombrePropio(x.nombre)}</span>
+                    <span className="block truncate text-xs text-muted-foreground">{x.p?.dni ? `C.C. ${x.p.dni}` : x.t?.dni ? `C.C. ${x.t.dni}` : "Sin cédula"}{edadDe(x.p?.ficha?.nacimiento) !== null ? ` · ${edadDe(x.p?.ficha?.nacimiento)} años` : ""} · {(x.t?.motivo || x.tri?.motivo || "Consulta").split(" · ")[0]}{!yoMedico && x.t ? ` · ${nombreCorto(x.t.doctor)}` : ""}</span>
+                  </span>
+                </button>
+                {x.tri ? (
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 ring-1 ring-emerald-200 dark:bg-emerald-500/10 dark:text-emerald-300 dark:ring-emerald-500/25"><Syringe className="size-3" /> Triage listo{x.tri.signos.sistolica ? ` · PA ${x.tri.signos.sistolica}/${x.tri.signos.diastolica}` : ""}{x.tri.signos.pulso ? ` · FC ${x.tri.signos.pulso}` : ""}</span>
+                ) : <span className="rounded-full bg-secondary px-2.5 py-1 text-[11px] font-medium text-muted-foreground">Sin triage</span>}
+                {x.ev ? (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-[#D1FAE5] px-2.5 py-1 text-[11px] font-semibold text-[#065F46]"><Check className="size-3" /> Evolucionado {horaDeIso(x.ev.fecha)}</span>
+                ) : x.p && !soloLectura ? (
+                  <Button size="sm" className="rounded-xl" onClick={() => abrirHC(x.p!.id, true)}><NotebookPen className="size-4" /> Evolucionar</Button>
+                ) : !x.p ? <span className="text-[11px] text-muted-foreground">Sin historia: cárguelo en Pacientes</span> : null}
+              </li>
+            ))}
+          </ul>
+        )}
+      </Seccion>
+
       {(vista === "todas" || vista === "hoy") && (
-        <Seccion icon={FileText} titulo={vista === "hoy" ? "Consultas de hoy" : "Todas las evoluciones"} sub={`${listaKpi.length} ${listaKpi.length === 1 ? "evolución" : "evoluciones"} · toca una para abrir la historia`}>
+        <Seccion icon={FileText} titulo={vista === "hoy" ? "Evoluciones de hoy" : "Historial de evoluciones"} sub={`${listaKpi.length} ${listaKpi.length === 1 ? "evolución" : "evoluciones"} · toque una para abrir la historia del paciente`}>
           {listaKpi.length === 0 ? (
             <Vacio icon={FileText} texto={vista === "hoy" ? "Hoy todavía no se registraron consultas." : "Todavía no hay evoluciones registradas."} />
           ) : (
-            <ul className="divide-y divide-border/60">
-              {listaKpi.map((e) => {
-                const dx0 = dxDe(e)[0];
-                const pac = pacientes.find((p) => esDe(p, e.pacienteId));
-                return (
-                  <li key={e.id}>
-                    <button
-                      onClick={() => { if (pac) { setSelId(pac.id); setNueva(false); setVista(null); window.setTimeout(() => document.getElementById("ficha-hc")?.scrollIntoView({ behavior: "smooth", block: "start" }), 80); } }}
-                      className="flex w-full flex-wrap items-center gap-3 rounded-xl px-2 py-3 text-left transition hover:bg-secondary"
-                    >
-                      <Avatar nombre={e.paciente} size="size-9" />
-                      <div className="min-w-0 flex-1">
-                        <p className="font-medium">{e.paciente} <span className="font-normal text-muted-foreground">· {e.motivo || "Consulta"}</span></p>
-                        <p className="truncate text-xs text-muted-foreground">{dx0 ? `${dx0.codigo ? `${dx0.codigo} ` : ""}${dx0.descripcion} · ` : ""}{nombreCorto(e.doctor)}</p>
-                      </div>
-                      <span className="text-xs tabular-nums text-muted-foreground">{fechaHora(e.fecha)}</span>
-                      <ArrowRight className="size-4 text-muted-foreground" />
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
+            <div className="space-y-4">
+              {porDia.filter((g) => g.dia === hoyIso || vista === "hoy" || verArchivo).map((g) => (
+                <div key={g.dia}>
+                  <p className="mb-1 px-2 text-[11px] font-bold uppercase tracking-[0.12em] text-muted-foreground">{g.dia === hoyIso ? "Hoy" : fechaCorta(g.dia)} · {g.items.length}</p>
+                  <ul className="divide-y divide-border/60">
+                    {g.items.map((e) => {
+                      const dx0 = dxDe(e)[0];
+                      const pac = pacDeEvol(e);
+                      return (
+                        <li key={e.id}>
+                          <button onClick={() => (pac ? abrirHC(pac.id) : setEvolVer(e))} className="flex w-full flex-wrap items-center gap-3 rounded-xl px-2 py-3 text-left transition hover:bg-secondary">
+                            <Avatar nombre={e.paciente} size="size-9" />
+                            <div className="min-w-0 flex-1">
+                              <p className="font-medium">{e.paciente} <span className="font-normal text-muted-foreground">· {e.motivo || "Consulta"}</span></p>
+                              <p className="truncate text-xs text-muted-foreground">{dx0 ? `${dx0.codigo ? `${dx0.codigo} ` : ""}${dx0.descripcion} · ` : ""}{nombreCorto(e.doctor)}</p>
+                            </div>
+                            <span className="text-xs tabular-nums text-muted-foreground">{fechaHora(e.fecha)}</span>
+                            <ArrowRight className="size-4 text-muted-foreground" />
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              ))}
+              {vista === "todas" && porDia.some((g) => g.dia !== hoyIso) && (
+                <button type="button" onClick={() => setVerArchivo(!verArchivo)} className="inline-flex items-center gap-2 rounded-xl bg-secondary px-3.5 py-2 text-xs font-semibold text-muted-foreground transition hover:text-foreground">
+                  <ClipboardList className="size-3.5" /> {verArchivo ? "Ocultar días anteriores" : `Ver archivadas de días anteriores (${porDia.filter((g) => g.dia !== hoyIso).reduce((n, g) => n + g.items.length, 0)})`}
+                </button>
+              )}
+            </div>
           )}
         </Seccion>
+      )}
+      {evolVer && (
+        <Modal titulo={`Evolución · ${evolVer.paciente}`} onCerrar={() => setEvolVer(null)}>
+          <div className="space-y-3 text-sm">
+            <p className="text-xs text-muted-foreground">{fechaHora(evolVer.fecha)} · {evolVer.doctor}{evolVer.servicio ? ` · ${evolVer.servicio}` : ""}</p>
+            <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-900 ring-1 ring-amber-200">No se encontró la ficha de este paciente en el padrón: se muestra la evolución guardada.</p>
+            {([["Motivo de consulta", evolVer.motivo], ["Evolución", evolVer.nota], ["Signos y síntomas", evolVer.sintomas], ["Examen físico y semiológico", evolVer.semiologia], ["Diagnóstico" + (evolVer.tipoDx ? ` (${evolVer.tipoDx.toLowerCase()})` : ""), dxDe(evolVer).map((d) => `${d.codigo ? `${d.codigo} ` : ""}${d.descripcion}`).join(" · ")], ["Conducta", evolVer.plan]] as [string, string | undefined][]).filter(([, v]) => v).map(([k, v]) => (
+              <div key={k}><p className="text-[11px] font-bold uppercase tracking-[0.12em] text-muted-foreground">{k}</p><p className="whitespace-pre-line">{v}</p></div>
+            ))}
+            {Object.keys(evolVer.signos ?? {}).length > 0 && <GrillaSignos s={evolVer.signos} compacta />}
+          </div>
+        </Modal>
       )}
 
       <div id="ficha-hc" className="scroll-mt-24 space-y-4">
@@ -317,7 +403,7 @@ h2{font-size:12px;text-transform:uppercase;letter-spacing:.12em;color:#475569;ma
 <h2>Motivo de consulta</h2><p>${esc(e.motivo || "—")}</p>${vit ? `<h2>Signos vitales</h2><p>${vit}</p>` : ""}
 ${e.signosPor ? `<p class="m">Signos vitales tomados por ${e.signosPor.nombre} · ${new Date(e.signosPor.fecha).toLocaleString("es-CO")}</p>` : ""}
 <h2>Evolución del cuadro clínico</h2><p>${esc(e.nota || "—")}</p>${e.sintomas ? `<h2>Signos y síntomas</h2><p>${esc(e.sintomas)}</p>` : ""}${e.semiologia ? `<h2>Semiología médica</h2><p>${esc(e.semiologia)}</p>` : ""}
-<h2>Diagnósticos</h2>${dxDe(e).map((d, i) => `<p class="dx">${d.codigo ? `<b>${d.codigo}</b> ` : ""}${d.descripcion}${i === 0 ? " (principal)" : ""}</p>`).join("") || "<p>—</p>"}
+<h2>Diagnósticos${e.tipoDx ? ` · ${e.tipoDx.toLowerCase()}` : ""}</h2>${dxDe(e).map((d, i) => `<p class="dx">${d.codigo ? `<b>${d.codigo}</b> ` : ""}${d.descripcion}${i === 0 ? " (principal)" : ""}</p>`).join("") || "<p>—</p>"}
 <h2>Conducta médica</h2><p>${esc(e.plan || "—")}</p><script>setTimeout(()=>window.print(),300)</script></body></html>`;
 }
 
@@ -733,7 +819,7 @@ export function FichaHC({
                         )}
                         {dx.length > 0 && (
                           <div>
-                            <p className="mb-1 text-[11px] font-bold uppercase tracking-[0.12em] text-muted-foreground">Diagnósticos</p>
+                            <p className="mb-1 text-[11px] font-bold uppercase tracking-[0.12em] text-muted-foreground">Diagnósticos{e.tipoDx ? ` · ${e.tipoDx.toLowerCase()}` : ""}</p>
                             <ul className="space-y-1">
                               {dx.map((d, k) => (
                                 <li key={`${d.codigo}-${k}`} className="flex items-start gap-2 text-sm">
@@ -815,7 +901,7 @@ function HistorialPorEspecialidad({ evols, p }: { evols: Evolucion[]; p: Pacient
                         <span className="text-xs text-muted-foreground">{e.doctor}</span>
                       </div>
                       <p className="mt-2 text-sm"><b className="font-semibold">Motivo:</b> {e.motivo || "—"}</p>
-                      {dx.length > 0 && <p className="mt-1 text-sm"><b className="font-semibold">Diagnóstico:</b> {dx.map((d) => `${d.codigo ? `${d.codigo} ` : ""}${d.descripcion}`).join(" · ")}</p>}
+                      {dx.length > 0 && <p className="mt-1 text-sm"><b className="font-semibold">Diagnóstico{e.tipoDx ? ` ${e.tipoDx.toLowerCase()}` : ""}:</b> {dx.map((d) => `${d.codigo ? `${d.codigo} ` : ""}${d.descripcion}`).join(" · ")}</p>}
                       {e.nota && <p className="mt-1 line-clamp-4 whitespace-pre-line text-sm text-slate-700 dark:text-slate-300"><b className="font-semibold text-foreground">Evolución:</b> {e.nota}</p>}
                       {e.plan && <p className="mt-1 whitespace-pre-line text-sm"><b className="font-semibold">Tratamiento e indicaciones:</b> {e.plan}</p>}
                     </article>
@@ -1390,6 +1476,7 @@ function FormEvolucion({ p, user, onGuardar, onCancelar, tallaPrevia, triage }: 
   });
   const [editarSignos, setEditarSignos] = useState(!triage);
   const [dx, setDx] = useState<Cie[]>([]);
+  const [tipoDx, setTipoDx] = useState<"Presuntivo" | "Confirmado">("Presuntivo");
   const [agendasEv] = useDato<Agendas>(KEY_AGENDA, {});
   const [servicio, setServicio] = useState(() => profesionalesAgenda(agendasEv).find((x) => x.id === user.id)?.especialidad ?? "");
   // Vocabulario del equipo: frases ya escritas en otras evoluciones (todas las especialidades)
@@ -1456,6 +1543,7 @@ function FormEvolucion({ p, user, onGuardar, onCancelar, tallaPrevia, triage }: 
         plan: f.conducta.trim() || undefined,
         diagnosticos: dx.map((x) => `${x.codigo} ${x.descripcion}`),
         cie10: dx,
+        tipoDx,
         ordenes: ordenes.length ? ordenes : undefined,
         recetaId,
         triageId: triage?.id,
@@ -1548,6 +1636,11 @@ function FormEvolucion({ p, user, onGuardar, onCancelar, tallaPrevia, triage }: 
         </PasoHC>
 
         <PasoHC n={6} t="Diagnóstico" sub="Codificado con la CIE-10">
+          <div className="mb-3 inline-flex gap-1 rounded-xl bg-secondary p-1 dark:bg-white/5" role="radiogroup" aria-label="Tipo de diagnóstico">
+            {(["Presuntivo", "Confirmado"] as const).map((t) => (
+              <button key={t} type="button" role="radio" aria-checked={tipoDx === t} onClick={() => setTipoDx(t)} className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${tipoDx === t ? "bg-card text-foreground shadow-sm" : "text-muted-foreground"}`}>{t === "Presuntivo" ? "Presuntivo (impresión diagnóstica)" : "Confirmado"}</button>
+            ))}
+          </div>
           <BuscadorCie seleccion={dx} onChange={setDx} />
         </PasoHC>
 
