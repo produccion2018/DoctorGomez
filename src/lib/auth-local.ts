@@ -609,6 +609,24 @@ async function enviarCambios(key: string, antes: ConId[], despues: ConId[]) {
   }
 }
 
+/** Borra un registro de una colección en el servidor y confirma que ya no esté (no alcanza con ocultarlo en pantalla). */
+export async function borrarDeColeccion(key: string, id: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  const quitarLocal = () => {
+    guardarLocal(key, JSON.stringify(leerDato<ConId[]>(key, []).filter((x) => x.id !== id)));
+    window.dispatchEvent(new CustomEvent(EVT, { detail: key }));
+  };
+  if (!(await iniciarBackend())) {
+    quitarLocal();
+    return { ok: true };
+  }
+  const r = await aplicarCambios({ data: { coleccion: key, upserts: [], borrar: [id] } }).catch((e: Error) => ({ ok: false as const, error: e.message || "Sin conexión" }));
+  if (!r.ok) return r;
+  const remoto = await bajarColeccion(key);
+  if (remoto && remoto.some((x) => x.id === id)) return { ok: false, error: "El servidor no confirmó el borrado. Recargue la página e intente de nuevo." };
+  quitarLocal();
+  return { ok: true };
+}
+
 /** Refresca las colecciones abiertas cada 20 s y al volver a la pestaña. */
 const abiertas = new Map<string, number>();
 let reloj: number | null = null;

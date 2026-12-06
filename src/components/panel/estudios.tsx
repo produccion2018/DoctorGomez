@@ -1,13 +1,13 @@
 import { Fragment, useMemo, useState } from "react";
 import type { LucideIcon } from "lucide-react";
-import { Sparkles, Loader2, Printer, Upload, Activity, PenLine, X, Ban, CalendarCheck, Check, Clock, FileText, HeartPulse, Lock, Pencil, Plus, ScanLine, Search, TrendingDown, ChevronRight, FileSpreadsheet, Paperclip, Moon, Sun, Gauge } from "lucide-react";
+import { Trash2, Sparkles, Loader2, Printer, Upload, Activity, PenLine, X, Ban, CalendarCheck, Check, Clock, FileText, HeartPulse, Lock, Pencil, Plus, ScanLine, Search, TrendingDown, ChevronRight, FileSpreadsheet, Paperclip, Moon, Sun, Gauge } from "lucide-react";
 import { KEY_MDPA, PROTOCOLO_ESTANDAR, MOMENTOS_MDPA, CRITERIOS_MDPA, GUIAS_MDPA, GUIA_POR_DEFECTO, type GuiaMdpa, PATRON_NOCTURNO, AVISO_IA, analizar, type MonitoreoMdpa, type ProtocoloMdpa } from "@/lib/mdpa";
 import { Svg, svgSerie, svgMomentos, svgDiario, htmlInformeMdpa, GuiaMedicion } from "@/components/mdpa";
 import { KEY_ESTUDIOS_DX, TIPOS_ESTUDIO_DX, CRITERIOS_MAPA, analizarMapa, esMapa, esNocturna, horaDe, lecturasDeTabla, lecturasDeTexto, svgMapa, htmlInformeMapa, type EstudioDx, type DatosMapa, type LecturaMapa, type TipoEstudioDx } from "@/lib/estudios";
 import { toast } from "sonner";
 import { confirmar as preguntar } from "@/components/confirmar";
 import { Button } from "@/components/ui/button";
-import { hora12, useDato, nuevoId, subirDocumento, abrirDocumento, nombrePropio, KEY_FIRMAS, KEY_EVOLUCIONES, type Evolucion, type SessionUser } from "@/lib/auth-local";
+import { borrarDeColeccion, hora12, useDato, nuevoId, subirDocumento, abrirDocumento, nombrePropio, KEY_FIRMAS, KEY_EVOLUCIONES, type Evolucion, type SessionUser } from "@/lib/auth-local";
 import { Campo, Kpi, LogFn, Modal, PacienteHC, Seccion, Turno, Vacio, datosMedico, estadoPanel, fechaCorta, fechaHora, fechaLarga, hoy, imprimirHtml, inp, nombreCorto, norm, puede, usePacientesClinica } from "./comun";
 
 
@@ -580,6 +580,17 @@ export function MonitoreoMdpaPanel({ user, log, turnos, soloLectura = false, pac
     log(`MDPA: ${accion}`, todos.find((m) => m.id === id)?.paciente);
   };
   const urgentes = lista.filter(({ a }) => a.alertas.some((x) => x.nivel === "Urgente")).length;
+  /** Borra un monitoreo que quedó incompleto (solo ese registro: el paciente y su historia clínica no se tocan). */
+  const eliminarIncompleto = async (m: MonitoreoMdpa) => {
+    const a = analizar(m);
+    if (a.estado !== "Monitoreo incompleto") return void toast.error("Solo se pueden eliminar los monitoreos incompletos.");
+    if (!(await preguntar({ tono: "aviso", titulo: `¿Eliminar el monitoreo incompleto de ${nombrePropio(m.paciente)}?`, texto: `Del ${fechaCorta(m.inicio)} al ${fechaCorta(a.fin)} · ${a.todas.length} mediciones · ${a.cumplimiento}% de cumplimiento. Se borra solo este monitoreo; el paciente y su historia clínica no cambian. No se puede deshacer.`, aceptar: "Eliminar monitoreo" }))) return;
+    const r = await borrarDeColeccion(KEY_MDPA, m.id);
+    if (!r.ok) return void toast.error(`No se eliminó: ${r.error}`);
+    if (abierto === m.id) setAbierto(null);
+    log("MDPA: eliminó un monitoreo incompleto", `${m.paciente} · ${m.inicio}`);
+    toast.success("Monitoreo eliminado.");
+  };
   return (
     <div className="space-y-5">
       {!paciente && (
@@ -598,8 +609,8 @@ export function MonitoreoMdpaPanel({ user, log, turnos, soloLectura = false, pac
         {!lista.length ? <Vacio icon={HeartPulse} texto={paciente ? "Este paciente no tiene monitoreos de presión." : "No hay monitoreos con esos filtros."} /> : (
           <ul className="space-y-2">
             {lista.map(({ m, a }) => (
-              <li key={m.id}>
-                <button type="button" onClick={() => setAbierto(m.id)} className="flex w-full flex-wrap items-center gap-x-4 gap-y-1 rounded-2xl border border-border bg-card px-4 py-3 text-left transition hover:border-[#1E3A8A]/40 hover:shadow-sm">
+              <li key={m.id} className="flex items-center gap-2">
+                <button type="button" onClick={() => setAbierto(m.id)} className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1 rounded-2xl border border-border bg-card px-4 py-3 text-left transition hover:border-[#1E3A8A]/40 hover:shadow-sm">
                   <span className="min-w-[180px] flex-1"><span className="block font-semibold">{nombrePropio(m.paciente)}</span><span className="text-xs text-muted-foreground">{m.dni ? `C.C. ${m.dni} · ` : ""}{fechaCorta(m.inicio)} – {fechaCorta(a.fin)} · {m.protocolo.tipo}</span></span>
                   <span className="text-sm tabular-nums"><b>{a.ultima ? `${a.ultima.s}/${a.ultima.d}` : "—"}</b> <span className="text-xs text-muted-foreground">última</span></span>
                   <span className="text-sm tabular-nums"><b>{a.validas.length ? `${a.pS}/${a.pD}` : "—"}</b> <span className="text-xs text-muted-foreground">promedio</span></span>
@@ -608,6 +619,11 @@ export function MonitoreoMdpaPanel({ user, log, turnos, soloLectura = false, pac
                   <span className={`rounded-lg px-2 py-0.5 text-xs font-semibold ${TONO_ESTADO_MDPA[a.estado] ?? ""}`}>{a.estado}</span>
                   <ChevronRight className="size-4 text-muted-foreground" />
                 </button>
+                {!soloLectura && a.estado === "Monitoreo incompleto" && (
+                  <button type="button" onClick={() => void eliminarIncompleto(m)} aria-label={`Eliminar el monitoreo incompleto de ${m.paciente}`} title="Eliminar monitoreo incompleto" className="grid size-11 shrink-0 place-items-center rounded-2xl border border-border bg-card text-muted-foreground transition hover:border-red-200 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-500/10">
+                    <Trash2 className="size-4" />
+                  </button>
+                )}
               </li>
             ))}
           </ul>

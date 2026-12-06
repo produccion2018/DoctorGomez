@@ -1028,6 +1028,17 @@ export const aplicarCambios = createServerFn({ method: "POST" })
           if (previo && !enSede(previo, sedesQ)) return { ok: false, error: "Ese registro es de otra sede." };
         }
       }
+      // Monitoreos de presión: solo se pueden borrar los que quedaron incompletos (nunca los completados ni los revisados)
+      if (data.coleccion === "gb_mdpa" && data.borrar.length) {
+        const { analizar } = await import("./mdpa");
+        for (const id of data.borrar) {
+          const previo = await c.uno("gb_mdpa", id);
+          if (!previo) continue;
+          const estado = analizar(previo as unknown as Parameters<typeof analizar>[0]).estado;
+          if (estado !== "Monitoreo incompleto") return { ok: false, error: `Ese monitoreo está «${estado}»: solo se pueden eliminar los monitoreos incompletos.` };
+          await (await acceso()).auditar(q.nombre, "MDPA: eliminó un monitoreo incompleto", `${String(previo["paciente"] ?? "")} · desde ${String(previo["inicio"] ?? "")}`);
+        }
+      }
       // Médicos invitados: solo cambian o borran lo que cargaron ellos (nunca lo de otra especialidad)
       const AUTOR: Record<string, string> = { gb_evoluciones: "doctor", gb_recetas: "doctor", gb_laboratorio: "doctor", gb_estudios: "cargadoPor", gb_estudios_dx: "cargadoPor" };
       const campoAutor = AUTOR[data.coleccion];
