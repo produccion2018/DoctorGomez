@@ -4,7 +4,7 @@ import { Electro, InstalarApp } from "@/components/site/PublicLayout";
 import fondoRinonesPanel from "@/assets/fondo-rinones.jpg";
 import fondoCorazonPanel from "@/assets/fondo-corazon.jpg";
 import type { LucideIcon } from "lucide-react";
-import { Landmark, Globe, Activity, PenLine, Zap, X, Menu, Bot, CalendarDays, Check, ChevronDown, ClipboardList, Clock, Droplets, ExternalLink, FileText, FlaskConical, HeartPulse, KeyRound, LayoutDashboard, LogIn, LogOut, Plus, Receipt, Search, ShieldCheck, Syringe, TrendingUp, Users, CheckCircle2, MessagesSquare, Wallet, MapPin } from "lucide-react";
+import { Landmark, Globe, Activity, PenLine, Zap, X, Menu, Bot, CalendarDays, Check, ChevronDown, ClipboardList, Clock, Droplets, ExternalLink, FileText, FlaskConical, HeartPulse, KeyRound, LayoutDashboard, LogIn, LogOut, Plus, Receipt, Search, ShieldCheck, Syringe, TrendingUp, Users, CheckCircle2, MessagesSquare, Wallet, MapPin, UserCog } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { ThemeToggle } from "@/components/theme-provider";
@@ -15,6 +15,7 @@ import { SEED_PERMISOS, nivelPersona, type Permisos } from "@/lib/permisos";
 import { HorariosTab, TurnosLectura, TurnosTab } from "@/components/panel/agenda";
 import { Avatar, CANALES, COLOR_NOTA, Campo, Estado, FocoTurnos, KEY_MENSAJES, LogFn, Mensaje, Modal, Mov, Seccion, SedeCtx, SedeVista, Tab, Tono, Turno, Vacio, VistaFact, VistaFin, abrirIA, cruceCita, diaLocal, esAreaMedica, fechaCorta, fechaLarga, fotoDe, iniciales, inp, leerVistos, nombreCorto, nombrePanelDe, norm, puede, puedeVerCanal, uid, useAgendasSede, usePacientesClinica } from "@/components/panel/comun";
 import { ComunicacionTab } from "@/components/panel/comunicacion";
+import { RRHHTab } from "@/components/panel/rrhh";
 import { TriageTab } from "@/components/panel/enfermeria";
 import { EstudiosTab } from "@/components/panel/estudios";
 import { FacturacionTab, FinanzasTab } from "@/components/panel/finanzas";
@@ -54,6 +55,7 @@ const MODULO_TAB: Partial<Record<string, Tab>> = {
   Estudios: "estudios",
   Finanzas: "finanzas",
   Facturación: "facturacion",
+  "Recursos Humanos": "rrhh",
   Reportes: "analitica",
   "Asistente IA": "asistente",
   Automatizaciones: "automatizaciones",
@@ -123,7 +125,7 @@ const GRUPOS_NAV: { grupo: string; items: ItemNav[] }[] = [
     ],
   },
   { grupo: "Agenda médica", items: [{ id: "horarios", label: "Mis horarios", icon: Clock, tono: "text-teal-300" }] },
-  { grupo: "Equipo", items: [{ id: "comunicacion", label: "Comunicación interna", icon: MessagesSquare, tono: "text-sky-300" }] },
+  { grupo: "Equipo", items: [{ id: "comunicacion", label: "Comunicación interna", icon: MessagesSquare, tono: "text-sky-300" }, { id: "rrhh", label: "Recursos Humanos y Nómina", icon: UserCog, tono: "text-amber-300" }] },
   {
     grupo: "Pagos y facturación",
     items: [
@@ -193,6 +195,7 @@ const TITULOS: Record<Tab, [string, string]> = {
   asistente: ["Asistente IA", "Consultas rápidas sobre citas, finanzas, permisos y actividad."],
   auditoria: ["Auditoría", "Registro de todas las acciones realizadas en el panel."],
   sitio: ["Sitio web", "Datos de contacto, horario de la clínica y música de espera que se ven en la web."],
+  rrhh: ["Recursos Humanos y Nómina", "Legajos del personal, contratos y liquidación mensual de la nómina."],
 };
 
 /* ---------- Panel principal ---------- */
@@ -772,6 +775,7 @@ function Panel() {
         {tabVisible === "auditoria" && <AuditoriaTab audit={audit} log={log} />}
         {tabVisible === "sitio" && <SitioTab log={log} />}
         {tabVisible === "comunicacion" && <ComunicacionTab user={user} log={log} />}
+        {tabVisible === "rrhh" && <RRHHTab user={user} log={log} soloLectura={soloLectura("rrhh")} />}
         {tabVisible === "ministerio" && <MinisterioTab user={user} log={log} turnos={turnos} abrirPaciente={(id) => abrirPaciente("padron", id)} />}
         {seguridad && <MiSeguridad user={user} onCerrar={() => setSeguridad(false)} />}
         {(user.rol === "medico" || user.area === "Dirección general") && <AsistenteVoz user={user} log={log} />}
@@ -803,6 +807,7 @@ const FONDOS: Record<Tab, { a: string; b: string; c: string }> = {
   sitio: { a: "14,165,233", b: "56,132,246", c: "236,72,153" },
   comunicacion: { a: "14,165,233", b: "139,92,246", c: "16,185,129" },
   ministerio: { a: "245,158,11", b: "234,88,12", c: "59,130,246" },
+  rrhh: { a: "245,158,11", b: "13,148,136", c: "56,132,246" },
 };
 
 function FondoModulo({ tab }: { tab: Tab }) {

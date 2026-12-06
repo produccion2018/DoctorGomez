@@ -12,6 +12,7 @@ export const MODULOS = [
   "Estudios",
   "Finanzas",
   "Facturación",
+  "Recursos Humanos",
   "Reportes",
   "Asistente IA",
   "Automatizaciones",
@@ -43,7 +44,7 @@ export const SEED_PERMISOS: Permisos = {
   "Farmacia e insumos": mk({ Finanzas: "ver", Reportes: "ver" }),
   "Administración": mk({ Turnos: "editar", Pacientes: "ver", Finanzas: "ver", Reportes: "ver", "Asistente IA": "ver" }),
   "Facturación": mk({ Turnos: "ver", Finanzas: "editar", Facturación: "editar", Reportes: "ver", "Asistente IA": "ver" }),
-  "Recursos Humanos": mk({ Reportes: "ver" }),
+  "Recursos Humanos": mk({ "Recursos Humanos": "editar", Reportes: "ver" }),
   "Sistemas": mk({ Auditoría: "ver", Reportes: "ver" }),
 };
 // Médicos invitados: atienden pacientes, pero no ven finanzas ni administración
@@ -80,6 +81,10 @@ export const MODULO_COLECCION: Record<string, { ver: string[]; editar: string[] 
   gb_movs: { ver: ["Finanzas", "Reportes"], editar: ["Finanzas"] },
   gb_audit: { ver: ["Auditoría"], editar: [] },
   gb_papelera: { ver: ["Turnos", "Pacientes"], editar: ["Turnos", "Pacientes"] },
+  /** Recursos Humanos y nómina: legajos, salarios y liquidaciones (datos sensibles del personal). */
+  gb_empleados: { ver: ["Recursos Humanos"], editar: ["Recursos Humanos"] },
+  gb_nomina: { ver: ["Recursos Humanos"], editar: ["Recursos Humanos"] },
+  gb_nomina_param: { ver: ["Recursos Humanos"], editar: ["Recursos Humanos"] },
   gb_documentos: { ver: ["Historias clínicas", "Estudios", "Laboratorio", "Portal del paciente"], editar: ["Historias clínicas", "Estudios", "Laboratorio"] },
 };
 

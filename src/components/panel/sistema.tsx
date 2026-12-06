@@ -648,7 +648,10 @@ export function PersonalEquipo({ user, log, areaFija }: { user: SessionUser; log
   const [mail, setMail] = useState("");
   const [area, setArea] = useState(areaFija ?? AREAS[0]!.nombre);
   const [entrega, setEntrega] = useState<EstadoEntrega | null>(null);
-  const setNuevoLink = (link: string | null, p?: Personal) => setEntrega(link && p ? { id: p.id, link, para: p.email ?? "", tel: p.celular ?? "" } : null);
+  // Contacto del legajo de Recursos Humanos (misma cédula), si la persona no lo tiene cargado aquí
+  const [legajos] = useDato<{ documento: string; celular?: string; email?: string }[]>("gb_empleados", []);
+  const deRRHH = (p: Personal) => legajos.find((e) => soloDigitos(e.documento) && soloDigitos(e.documento) === soloDigitos(p.documento));
+  const setNuevoLink = (link: string | null, p?: Personal) => setEntrega(link && p ? { id: p.id, link, para: p.email ?? deRRHH(p)?.email ?? "", tel: p.celular ?? deRRHH(p)?.celular ?? "" } : null);
   /** Guarda en el legajo de la persona el celular o el correo usados para entregarle el acceso. */
   const guardarContacto = (id: string, cambios: { celular?: string; email?: string }) => {
     const p = lista.find((x) => x.id === id);
@@ -716,7 +719,7 @@ export function PersonalEquipo({ user, log, areaFija }: { user: SessionUser; log
     if (r.ok) guardarContacto(p.id, { email: entrega.para });
     setEntrega((e) => e && { ...e, enviando: false, correo: r.ok ? { ok: true, texto: r.prueba ? `Correo en modo prueba: llegó a ${r.prueba} (no a ${r.para}). Para enviarlo de verdad hace falta el dominio propio en Resend.` : `Enviado a ${r.para}.` } : { ok: false, texto: r.error } });
   };
-  const abrirEntrega = (p: Personal) => setEntrega({ id: p.id, link: linkInvitacion(p, origen), para: p.email ?? "", tel: p.celular ?? "" });
+  const abrirEntrega = (p: Personal) => setEntrega({ id: p.id, link: linkInvitacion(p, origen), para: p.email ?? deRRHH(p)?.email ?? "", tel: p.celular ?? deRRHH(p)?.celular ?? "" });
 
   const agregar = (e: FormEvent) => {
     e.preventDefault();
@@ -859,7 +862,7 @@ export function PersonalEquipo({ user, log, areaFija }: { user: SessionUser; log
                   </div>
                   <Button type="button" variant="outline" className="h-10 rounded-xl border-emerald-300 text-emerald-700 dark:text-emerald-300" onClick={whatsappEntrega}><Send className="size-4" /> Enviar por WhatsApp</Button>
                 </div>
-                <p className="text-[11px] text-emerald-900/70 dark:text-emerald-200/70">{p.celular ? "El celular viene de su legajo (RR. HH.). " : "No tiene celular cargado en su legajo: escríbalo y queda guardado. "}WhatsApp se abre con ese número y el mensaje listo (link, cómo entrar con la cédula y cómo instalar la app); el envío se confirma en WhatsApp.</p>
+                <p className="text-[11px] text-emerald-900/70 dark:text-emerald-200/70">{p.celular || deRRHH(p)?.celular ? "El celular viene de su legajo de Recursos Humanos. " : "No tiene celular en su legajo: escríbalo y queda guardado. "}WhatsApp se abre con ese número y el mensaje listo (link, cómo entrar con la cédula y cómo instalar la app); el envío se confirma en WhatsApp.</p>
                 <div className="flex flex-wrap gap-2">
                   <input type="email" value={entrega.para} onChange={(e) => setEntrega({ ...entrega, para: e.target.value, correo: undefined })} placeholder={p.email ? "Correo del legajo" : "Correo del empleado (queda guardado en su legajo)"} className={inp + " h-10 min-w-0 flex-1 bg-white text-sm dark:bg-white/5"} />
                   <Button type="button" variant="outline" className="h-10 rounded-xl" disabled={!entrega.para.includes("@") || entrega.enviando} onClick={() => void correoEntrega()}><Mail className="size-4" /> {entrega.enviando ? "Enviando…" : "Enviar por correo"}</Button>
