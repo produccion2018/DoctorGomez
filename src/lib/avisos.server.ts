@@ -134,6 +134,22 @@ const fichaCita = (t: Cita) => `<table style="width:100%;border-collapse:collaps
     .map(([k, v]) => `<tr><td style="padding:6px 0;color:#64748b;width:110px">${k}</td><td style="padding:6px 0;font-weight:bold">${esc(v)}</td></tr>`)
     .join("")}</table>`;
 
+/** Invitación a una persona del equipo: link para crear su contraseña y cómo entrar después. */
+export async function invitarEquipoPorCorreo(para: string, nombre: string, area: string, panel: string, link: string, documento?: string) {
+  return enviarCorreoDetalle(
+    [para],
+    "Su acceso al panel de HEGO",
+    marco(
+      "Le damos acceso al panel de HEGO",
+      `<p style="margin:0 0 8px">Hola ${esc(nombre.split(" ")[0])}, le habilitamos el acceso como <b>${esc(area)}</b>. Va a entrar al <b>${esc(panel)}</b>.</p>
+       <p style="margin:18px 0"><a href="${esc(link)}" style="display:inline-block;background:#1d4ed8;color:#fff;padding:14px 26px;border-radius:12px;text-decoration:none;font-weight:bold;font-size:16px">Crear mi contraseña</a></p>
+       <p style="font-size:13px;color:#64748b;margin:0 0 6px">El link sirve una sola vez. Si no abre el botón, copie esta dirección en el navegador:<br>${esc(link)}</p>
+       <p style="font-size:14px;margin:14px 0 4px"><b>Para entrar después:</b> ${esc(base())}/login → <b>Equipo</b>${documento ? ` → su cédula (<b>${esc(documento)}</b>)` : " → su nombre"} y su contraseña.</p>
+       <p style="font-size:13px;color:#64748b;margin:0">Puede instalar HEGO como app: en la computadora, con el ícono «Instalar» de la barra de direcciones de Chrome o Edge; en el celular, con «Agregar a pantalla de inicio».</p>`,
+    ),
+  );
+}
+
 /** Cita nueva (web o portal): correo a la administración con el botón "Confirmar cita". */
 export async function avisarCitaNueva(t: Cita, origen: string) {
   const para = env("CORREO_AVISOS").split(",");

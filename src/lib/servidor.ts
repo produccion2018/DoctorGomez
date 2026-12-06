@@ -158,13 +158,18 @@ export const crearClaveServidor = createServerFn({ method: "POST" })
   });
 
 export const ingresarServidor = createServerFn({ method: "POST" })
-  .validator((d: { id: string; password: string }) => d)
+  .validator((d: { id: string; password: string; documento?: string }) => d)
   .handler(async ({ data }): Promise<Resultado<{ usuario?: UsuarioServidor; ticket?: string; configurar2fa?: boolean }>> => {
     const { verificarClave } = await modulo();
     const sql = await (await acceso()).sembrarAdmins();
-    const filas = (await sql`SELECT id, nombre, rol, area, hash FROM usuarios WHERE id = ${data.id} AND activo = true`) as {
+    // El equipo (no médicos) también puede entrar con su número de documento como usuario
+    const doc = String(data.documento ?? "").replace(/\D/g, "");
+    const filas = (doc
+      ? await sql`SELECT id, nombre, rol, area, hash FROM usuarios WHERE regexp_replace(coalesce(documento, ''), '[^0-9]', '', 'g') = ${doc} AND rol <> 'medico' AND activo = true`
+      : await sql`SELECT id, nombre, rol, area, hash FROM usuarios WHERE id = ${data.id} AND activo = true`) as {
       id: string; nombre: string; rol: string; area: string | null; hash: string | null;
     }[];
+    if (doc && filas.length > 1) return { ok: false, error: "Hay más de una persona con ese documento. Pida a la administración que lo revise." };
     const f = filas[0];
     if (!f) return { ok: false, error: "Usuario no autorizado." };
     if (!f.hash) return { ok: false, error: "Este usuario todavía no creó su contraseña." };
@@ -1415,6 +1420,35 @@ export const enviarReciboCorreo = createServerFn({ method: "POST" })
     const r = await (await avisos()).reciboPorCorreo(c, para);
     if (!r.ok) return r;
     await (await acceso()).auditar(q.nombre, "Recibo enviado por correo", `${c["paciente"]} · ${para}${r.redirigidoA ? ` (prueba: llegó a ${r.redirigidoA})` : ""}`);
+    return { ok: true, para, ...(r.redirigidoA ? { prueba: r.redirigidoA } : {}) };
+  });
+
+/** Envía por correo (Resend) el link de invitación de una persona del equipo. Solo médicos administradores o Dirección general. */
+export const invitarEquipoCorreo = createServerFn({ method: "POST" })
+  .validator((d: { id: string; para: string; link: string; panel: string }) => d)
+  .handler(async ({ data }): Promise<Resultado<{ para: string; prueba?: string }>> => {
+    let u: UsuarioServidor;
+    try {
+      u = await (await acceso()).exigirDireccion();
+    } catch (e) {
+      return { ok: false, error: (e as Error).message };
+    }
+    const para = String(data.para ?? "").trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(para)) return { ok: false, error: "Escriba un correo válido." };
+    const sql = await (await modulo()).db();
+    const f = ((await sql`SELECT nombre, area, documento, invitacion, hash FROM usuarios WHERE id = ${String(data.id ?? "")} AND activo = true`) as { nombre: string; area: string | null; documento: string | null; invitacion: string | null; hash: string | null }[])[0];
+    if (!f) return { ok: false, error: "Todavía no se guardó esta persona en el servidor. Espere unos segundos y vuelva a intentar." };
+    if (f.hash) return { ok: false, error: "Esta persona ya creó su contraseña: no necesita invitación." };
+    // El link tiene que ser el de la invitación vigente de esa persona
+    let token = "";
+    try {
+      const codigo = new URL(String(data.link)).searchParams.get("invitacion") ?? "";
+      token = (JSON.parse(Buffer.from(codigo, "base64").toString("utf8")) as { t?: string }).t ?? "";
+    } catch { /* link inválido */ }
+    if (!token || token !== f.invitacion) return { ok: false, error: "El link no es el vigente. Genere uno nuevo." };
+    const r = await (await avisos()).invitarEquipoPorCorreo(para, f.nombre, f.area ?? "Enfermería", String(data.panel ?? "panel"), String(data.link), f.documento ?? undefined);
+    if (!r.ok) return r;
+    await (await acceso()).auditar(u.nombre, "Invitación al panel enviada por correo", `${f.nombre} · ${para}${r.redirigidoA ? ` (prueba: llegó a ${r.redirigidoA})` : ""}`);
     return { ok: true, para, ...(r.redirigidoA ? { prueba: r.redirigidoA } : {}) };
   });
 

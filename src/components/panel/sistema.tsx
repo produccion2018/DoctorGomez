@@ -1,11 +1,11 @@
 import { Fragment, useEffect, useMemo, useState, type Dispatch, type FormEvent, type SetStateAction } from "react";
 import { subirAudioServidor, firmaSubidaMusica, verErroresSistema, limpiarErroresSistema } from "@/lib/servidor";
 import type { LucideIcon } from "lucide-react";
-import { Play, Pause, SkipBack, SkipForward, Sparkles, Volume2, Loader2, ListChecks, Landmark, Globe, Music2, Upload, ChevronUp, Phone, Activity, AlertTriangle, X, ArrowRight, ArrowUpRight, Ban, Bot, Building2, CalendarDays, Check, ChevronDown, ClipboardList, Clock, Eye, FileText, KeyRound, Lock, Pencil, Plus, Receipt, Search, Send, ShieldCheck, Trash2, UserCog, Users, Copy, Mail, Smartphone, UserRound, CheckCircle2, ChevronRight, Megaphone, Wallet, RefreshCw, UserPlus, FileSpreadsheet, CalendarX, Share2, Instagram, Facebook, Youtube, Linkedin, Fingerprint, ShieldAlert, RotateCcw, MapPin } from "lucide-react";
+import { Play, Pause, SkipBack, SkipForward, Sparkles, Volume2, Loader2, ListChecks, Landmark, Globe, Music2, Upload, ChevronUp, Phone, Activity, AlertTriangle, X, ArrowRight, ArrowUpRight, Ban, Bot, Building2, CalendarDays, Check, ChevronDown, ClipboardList, Clock, Eye, FileText, KeyRound, Lock, Pencil, Plus, Receipt, Search, Send, ShieldCheck, Trash2, UserCog, Users, Copy, Mail, Smartphone, UserRound, CheckCircle2, ChevronRight, Megaphone, Wallet, RefreshCw, UserPlus, FileSpreadsheet, CalendarX, Share2, Instagram, Facebook, Youtube, Linkedin, Fingerprint, ShieldAlert, RotateCcw, MapPin, IdCard, MonitorDown, LayoutDashboard } from "lucide-react";
 import { toast } from "sonner";
 import { confirmar as preguntar } from "@/components/confirmar";
 import { Button } from "@/components/ui/button";
-import { ADMINS, estadoSeguridad, iniciar2fa, confirmar2fa, desactivar2fa, guardarEmail, restablecer2fa, cambiarClave, cerrarSesion, hora12, modoServidor, useDato, nuevoId, NOMBRES_DIA, KEY_SUCURSALES, sucursalesDe, type Sucursal, nombrePropio, KEY_PADRON, KEY_FIRMAS, KEY_INTEROP, type Interop, type PacienteClinica, KEY_EVOLUCIONES, KEY_ENFERMERIA, tieneClave, borrarClave, type Personal, areaDe, linkInvitacion, nuevoTokenInvitacion, type Evolucion, isoDe, type Evento, type SessionUser, KEY_SITIO, sitioDe, resumenHorarioClinica, COLORES_PISTA, type DatosSitio, type DiaClinica } from "@/lib/auth-local";
+import { ADMINS, estadoSeguridad, iniciar2fa, confirmar2fa, desactivar2fa, guardarEmail, restablecer2fa, cambiarClave, cerrarSesion, hora12, modoServidor, useDato, nuevoId, NOMBRES_DIA, KEY_SUCURSALES, sucursalesDe, type Sucursal, nombrePropio, KEY_PADRON, KEY_FIRMAS, KEY_INTEROP, type Interop, type PacienteClinica, KEY_EVOLUCIONES, KEY_ENFERMERIA, tieneClave, borrarClave, type Personal, areaDe, linkInvitacion, nuevoTokenInvitacion, invitarEquipoPorCorreo, type Evolucion, isoDe, type Evento, type SessionUser, KEY_SITIO, sitioDe, resumenHorarioClinica, COLORES_PISTA, type DatosSitio, type DiaClinica } from "@/lib/auth-local";
 import { MODULOS, SEED_PERMISOS, nivelDe, nivelPersona, clavePersona, mk, type Nivel, type Permisos } from "@/lib/permisos";
 import { AREAS, Area, Avatar, Campo, ESPECIALIDADES_MED, Interruptor, Kpi, LogFn, MIPRES_URL, Modal, NIVELES, Seccion, Turno, Vacio, descargarExcel, diaLocal, edadDe, fechaCorta, fechaDe, fechaHora, fechaLarga, horaDeIso, iniciales, inp, nombreCorto, norm, puede, rangoTxt, usePacientesClinica, useVerMas } from "./comun";
 
@@ -627,12 +627,24 @@ function FiltroAud({ t, quitar }: { t: string; quitar: () => void }) {
 }
 
 /** Alta del personal de cada departamento, con link de invitación para crear la contraseña (solo médicos). */
+/** A qué panel entra cada perfil (sale del área; los módulos dependen de sus permisos). */
+function panelDeArea(area: string) {
+  if (area === "Enfermería") return "Panel de Enfermería y Triage";
+  if (area === "Dirección general") return "Panel de Dirección general";
+  if (ESPECIALIDADES_MED.some((e) => e.nombre === area)) return `Panel médico de ${area.replace(" (médicos)", "")}`;
+  return `Panel de ${area}`;
+}
+const soloDigitos = (x?: string) => (x ?? "").replace(/\D/g, "");
+
+type EstadoEntrega = { id: string; link: string; copiado?: boolean; whatsapp?: boolean; correo?: { ok: boolean; texto: string } | undefined; enviando?: boolean; para: string };
+
 export function PersonalEquipo({ user, log, areaFija }: { user: SessionUser; log: LogFn; areaFija?: string }) {
   const [lista, setLista] = useDato<Personal[]>(KEY_ENFERMERIA, []);
   const [nombre, setNombre] = useState("");
   const [doc, setDoc] = useState("");
   const [area, setArea] = useState(areaFija ?? AREAS[0]!.nombre);
-  const [nuevoLink, setNuevoLink] = useState<string | null>(null);
+  const [entrega, setEntrega] = useState<EstadoEntrega | null>(null);
+  const setNuevoLink = (link: string | null, p?: Personal) => setEntrega(link && p ? { id: p.id, link, para: "" } : null);
   const [, refrescar] = useState(0);
   const [permisos, setPermisos] = useDato<Permisos>("gb_permisos", SEED_PERMISOS);
   const [verPermisos, setVerPermisos] = useState<string | null>(null);
@@ -661,24 +673,46 @@ export function PersonalEquipo({ user, log, areaFija }: { user: SessionUser; log
   const vmPer = useVerMas(visibles, 5);
 
   const mensaje = (p: Personal) =>
-    `Hola ${p.nombre.replace(/^(Enf\.|Lic\.|Sr\.|Sra\.)\s*/i, "").split(" ")[0]}, le damos acceso al panel del Centro HEGO como ${areaDe(p)}.\n\nEntre a este link y cree su contraseña:\n${linkInvitacion(p, origen)}`;
-  const copiar = async (p: Personal) => {
+    `Hola ${p.nombre.replace(/^(Enf\.|Lic\.|Sr\.|Sra\.)\s*/i, "").split(" ")[0]}, le damos acceso al ${panelDeArea(areaDe(p))} del Centro HEGO.\n\n1. Entre a este link y cree su contraseña (sirve una sola vez):\n${linkInvitacion(p, origen)}\n\n2. Para entrar después: ${origen}/login → "Equipo" → ${p.documento ? `su cédula (${p.documento})` : "su nombre"} y su contraseña.\n\n3. Puede instalar HEGO como app: en la computadora con el ícono "Instalar" de la barra de direcciones (Chrome o Edge); en el celular con "Agregar a pantalla de inicio".`;
+  const personaDe = (id: string) => lista.find((x) => x.id === id);
+  const copiarEntrega = async () => {
+    if (!entrega) return;
     try {
-      await navigator.clipboard.writeText(linkInvitacion(p, origen));
-      toast.success("Link copiado");
+      await navigator.clipboard.writeText(entrega.link);
+      setEntrega({ ...entrega, copiado: true });
+      toast.success("Link copiado. Péguelo donde quiera enviarlo.");
     } catch {
-      setNuevoLink(linkInvitacion(p, origen));
+      toast.error("El navegador no dejó copiar. Seleccione el link y cópielo a mano (Ctrl + C).");
     }
   };
+  const whatsappEntrega = () => {
+    const p = entrega && personaDe(entrega.id);
+    if (!entrega || !p) return;
+    window.open(`https://wa.me/?text=${encodeURIComponent(mensaje(p))}`, "_blank", "noopener");
+    setEntrega({ ...entrega, whatsapp: true });
+    log("Invitación abierta en WhatsApp", `${p.nombre} · ${areaDe(p)}`);
+  };
+  const correoEntrega = async () => {
+    const p = entrega && personaDe(entrega.id);
+    if (!entrega || !p) return;
+    setEntrega({ ...entrega, enviando: true, correo: undefined });
+    const r = await invitarEquipoPorCorreo(p.id, entrega.para.trim(), entrega.link, panelDeArea(areaDe(p)));
+    setEntrega((e) => e && { ...e, enviando: false, correo: r.ok ? { ok: true, texto: r.prueba ? `Correo en modo prueba: llegó a ${r.prueba} (no a ${r.para}). Para enviarlo de verdad hace falta el dominio propio en Resend.` : `Enviado a ${r.para}.` } : { ok: false, texto: r.error } });
+  };
+  const abrirEntrega = (p: Personal) => setEntrega({ id: p.id, link: linkInvitacion(p, origen), para: "" });
 
   const agregar = (e: FormEvent) => {
     e.preventDefault();
     if (!nombre.trim()) return;
-    const n = JSON.parse(JSON.stringify({ id: `enf-${nuevoId()}`, nombre: nombre.trim(), documento: doc.trim() || undefined, area, activo: true, creado: new Date().toISOString(), creadoPor: user.nombre, invitacion: nuevoTokenInvitacion() })) as Personal;
+    const docLimpio = soloDigitos(doc);
+    if (docLimpio.length < 5) return void toast.error("Escriba el número de documento: es el usuario con el que va a entrar.");
+    const repetido = lista.find((x) => soloDigitos(x.documento) === docLimpio);
+    if (repetido) return void toast.error(`Ese documento ya es de ${repetido.nombre} (${areaDe(repetido)}). Búsquela en la lista.`);
+    const n = JSON.parse(JSON.stringify({ id: `enf-${nuevoId()}`, nombre: nombre.trim(), documento: docLimpio, area, activo: true, creado: new Date().toISOString(), creadoPor: user.nombre, invitacion: nuevoTokenInvitacion() })) as Personal;
     setLista((p) => [...p, n]);
-    log("Acceso al panel creado", `${n.nombre} · ${area}`);
-    setNuevoLink(linkInvitacion(n, origen));
-    toast.success("Listo. Envíele el link para que cree su contraseña.");
+    log("Acceso al panel creado", `${n.nombre} · ${area} · ${panelDeArea(area)}`);
+    setNuevoLink(linkInvitacion(n, origen), n);
+    toast.success(`${n.nombre} quedó registrada como usuaria del ${panelDeArea(area)}. Ahora entréguele el link.`);
     setNombre("");
     setDoc("");
   };
@@ -686,7 +720,7 @@ export function PersonalEquipo({ user, log, areaFija }: { user: SessionUser; log
     borrarClave(p.id);
     const act = { ...p, invitacion: nuevoTokenInvitacion() };
     setLista((l) => l.map((x) => (x.id === p.id ? act : x)));
-    setNuevoLink(linkInvitacion(act, origen));
+    setNuevoLink(linkInvitacion(act, origen), act);
     log("Link de invitación nuevo", `${p.nombre} · ${areaDe(p)}`);
     toast.success("Se generó un link nuevo. El anterior ya no sirve.");
   };
@@ -736,42 +770,78 @@ export function PersonalEquipo({ user, log, areaFija }: { user: SessionUser; log
           <span className="grid size-7 place-items-center rounded-lg bg-[rgb(var(--acc))] text-white shadow-sm"><UserPlus className="size-3.5" /></span>
           <p className="text-sm font-semibold">Dar acceso a una persona nueva</p>
         </div>
-        <div className={`grid gap-3 ${areaFija ? "sm:grid-cols-[1fr_210px_auto]" : "sm:grid-cols-2 lg:grid-cols-[1fr_190px_220px_auto]"}`}>
-          <div className="relative">
-            <UserRound className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-            <input value={nombre} onChange={(e) => setNombre(nombrePropio(e.target.value))} placeholder="Nombre y apellido" className={inp + " bg-card pl-10"} />
-          </div>
-          <div className="relative">
-            <FileText className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-            <input value={doc} onChange={(e) => setDoc(e.target.value)} placeholder="Cédula (opcional)" className={inp + " bg-card pl-10"} />
-          </div>
+        <div className={`grid gap-3 ${areaFija ? "sm:grid-cols-2" : "sm:grid-cols-2 lg:grid-cols-3"}`}>
+          <Campo label="Nombre y apellido *">
+            <div className="relative">
+              <UserRound className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+              <input value={nombre} onChange={(e) => setNombre(nombrePropio(e.target.value))} placeholder="Como figura en su documento" className={inp + " bg-card pl-10"} />
+            </div>
+          </Campo>
+          <Campo label="Número de documento * (será su usuario)">
+            <div className="relative">
+              <IdCard className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+              <input value={doc} inputMode="numeric" onChange={(e) => setDoc(e.target.value)} placeholder="Cédula" className={inp + " bg-card pl-10"} />
+            </div>
+          </Campo>
           {!areaFija && (
-            <select value={area} onChange={(e) => setArea(e.target.value)} className={inp + " bg-card"} aria-label="Departamento">
-              <optgroup label="Especialidades médicas (médicos invitados)">{ESPECIALIDADES_MED.map((a) => <option key={a.nombre}>{a.nombre}</option>)}</optgroup>
-              <optgroup label="Áreas de la clínica">{AREAS.map((a) => <option key={a.nombre}>{a.nombre}</option>)}</optgroup>
-            </select>
+            <Campo label="Área o perfil *">
+              <select value={area} onChange={(e) => setArea(e.target.value)} className={inp + " bg-card"} aria-label="Área o perfil">
+                <optgroup label="Especialidades médicas (médicos invitados)">{ESPECIALIDADES_MED.map((a) => <option key={a.nombre}>{a.nombre}</option>)}</optgroup>
+                <optgroup label="Áreas de la clínica">{AREAS.map((a) => <option key={a.nombre}>{a.nombre}</option>)}</optgroup>
+              </select>
+            </Campo>
           )}
-          <Button type="submit" disabled={!nombre.trim()} className="h-11 rounded-xl px-5 shadow-md shadow-[rgba(var(--acc),.25)]"><Plus className="size-4" /> Dar acceso</Button>
         </div>
-        <p className="mt-2.5 flex items-center gap-1.5 text-[11px] text-muted-foreground"><Lock className="size-3" /> Se genera un link de un solo uso para que la persona cree su propia contraseña.</p>
+        <div className="mt-3 flex flex-wrap items-center gap-3">
+          <span className="inline-flex items-center gap-2 rounded-xl bg-card px-3 py-2 text-xs ring-1 ring-border dark:ring-white/10">
+            <LayoutDashboard className="size-4 text-[rgb(var(--acc))]" /> Entrará al: <b>{panelDeArea(area)}</b>
+          </span>
+          <Button type="submit" disabled={!nombre.trim() || soloDigitos(doc).length < 5} className="ml-auto h-11 rounded-xl px-5 shadow-md shadow-[rgba(var(--acc),.25)]"><Plus className="size-4" /> Dar acceso</Button>
+        </div>
+        <p className="mt-2.5 flex items-center gap-1.5 text-[11px] text-muted-foreground"><Lock className="size-3" /> Al guardar se genera un link de un solo uso. La persona lo abre, crea su contraseña y después entra con su cédula y esa contraseña. Los módulos que ve salen de los permisos de su área.</p>
       </form>
 
-      {nuevoLink && (
-        <div className="pn-up mb-6 overflow-hidden rounded-2xl bg-emerald-50 ring-1 ring-emerald-200 dark:bg-emerald-500/10 dark:ring-emerald-500/25">
-          <div className="flex items-start gap-3 p-4">
-            <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-emerald-600 text-white shadow-sm"><CheckCircle2 className="size-5" /></span>
-            <div className="min-w-0 flex-1">
-              <p className="text-sm font-semibold text-emerald-900 dark:text-emerald-200">Link de invitación listo</p>
-              <p className="mt-0.5 text-xs text-emerald-800/80 dark:text-emerald-300/80">La persona lo abre, crea su contraseña y entra. Sirve una sola vez.</p>
-              <div className="mt-3 flex flex-wrap gap-2">
-                <input readOnly value={nuevoLink} onFocus={(e) => e.currentTarget.select()} className={inp + " h-10 min-w-0 flex-1 bg-white font-mono text-xs dark:bg-white/5"} />
-                <Button type="button" className="h-10 rounded-xl bg-emerald-600 hover:bg-emerald-700" onClick={() => { void navigator.clipboard?.writeText(nuevoLink).then(() => toast.success("Link copiado")); }}><Copy className="size-4" /> Copiar</Button>
-                <Button type="button" variant="ghost" className="h-10 rounded-xl" onClick={() => setNuevoLink(null)}>Cerrar</Button>
+      {entrega && (() => {
+        const p = personaDe(entrega.id);
+        if (!p) return null;
+        const enLocal = typeof window !== "undefined" && /^(localhost|127\.|192\.168\.|10\.)/.test(window.location.hostname);
+        const paso = (hecho: boolean | undefined, txt: string) => <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ${hecho ? "bg-emerald-100 text-emerald-800 ring-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-200 dark:ring-emerald-500/30" : "bg-card text-muted-foreground ring-border"}`}>{hecho ? <Check className="size-3" /> : <span className="size-1.5 rounded-full bg-current opacity-50" />} {txt}</span>;
+        return (
+          <div className="pn-up mb-6 overflow-hidden rounded-2xl bg-emerald-50 ring-1 ring-emerald-200 dark:bg-emerald-500/10 dark:ring-emerald-500/25">
+            <div className="flex items-start gap-3 p-4">
+              <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-emerald-600 text-white shadow-sm"><Send className="size-5" /></span>
+              <div className="min-w-0 flex-1 space-y-3">
+                <div>
+                  <p className="text-sm font-semibold text-emerald-900 dark:text-emerald-200">Entregar el acceso a {p.nombre}</p>
+                  <p className="mt-0.5 text-xs text-emerald-800/80 dark:text-emerald-300/80">{panelDeArea(areaDe(p))} · Usuario: {p.documento ? <b>cédula {p.documento}</b> : <b>su nombre en la lista</b>} · El link sirve una sola vez.</p>
+                  <div className="mt-2 flex flex-wrap gap-1.5">{paso(true, "Link generado")}{paso(entrega.copiado, "Copiado")}{paso(entrega.whatsapp, "Abierto en WhatsApp")}{paso(entrega.correo?.ok, "Enviado por correo")}</div>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <input readOnly value={entrega.link} onFocus={(e) => e.currentTarget.select()} aria-label="Link de invitación" className={inp + " h-10 min-w-0 flex-1 bg-white font-mono text-xs dark:bg-white/5"} />
+                  <Button type="button" className="h-10 rounded-xl bg-emerald-600 hover:bg-emerald-700" onClick={() => void copiarEntrega()}>{entrega.copiado ? <Check className="size-4" /> : <Copy className="size-4" />} {entrega.copiado ? "Copiado" : "Copiar link"}</Button>
+                  <Button type="button" variant="outline" className="h-10 rounded-xl border-emerald-300 text-emerald-700 dark:text-emerald-300" onClick={whatsappEntrega}><Send className="size-4" /> WhatsApp</Button>
+                </div>
+                <p className="text-[11px] text-emerald-900/70 dark:text-emerald-200/70">WhatsApp abre el mensaje listo (link, cómo entrar con la cédula y cómo instalar la app). El envío se confirma en WhatsApp.</p>
+                <div className="flex flex-wrap gap-2">
+                  <input type="email" value={entrega.para} onChange={(e) => setEntrega({ ...entrega, para: e.target.value, correo: undefined })} placeholder="Correo de la persona (opcional)" className={inp + " h-10 min-w-0 flex-1 bg-white text-sm dark:bg-white/5"} />
+                  <Button type="button" variant="outline" className="h-10 rounded-xl" disabled={!entrega.para.includes("@") || entrega.enviando} onClick={() => void correoEntrega()}><Mail className="size-4" /> {entrega.enviando ? "Enviando…" : "Enviar por correo"}</Button>
+                </div>
+                {entrega.correo && <p className={`rounded-xl px-3 py-2 text-xs ring-1 ${entrega.correo.ok ? "bg-white text-emerald-800 ring-emerald-200 dark:bg-white/5 dark:text-emerald-200" : "bg-amber-50 text-amber-900 ring-amber-200 dark:bg-amber-500/10 dark:text-amber-200 dark:ring-amber-500/30"}`}>{entrega.correo.ok ? "✓ " : "No se envió: "}{entrega.correo.texto}</p>}
+                {enLocal && <p className="flex items-start gap-1.5 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-900 ring-1 ring-amber-200 dark:bg-amber-500/10 dark:text-amber-200 dark:ring-amber-500/30"><AlertTriangle className="mt-0.5 size-3.5 shrink-0" /> Está usando el panel en esta computadora ({window.location.host}): el link solo abre en este equipo. Para entregarlo a otra persona, genérelo desde la página publicada o guárdelo y reenvíelo cuando esté publicada.</p>}
+                <div className="rounded-xl bg-white/70 p-3 text-xs ring-1 ring-emerald-200 dark:bg-white/5 dark:ring-emerald-500/20">
+                  <p className="mb-1.5 flex items-center gap-1.5 font-semibold text-foreground"><MonitorDown className="size-3.5 text-[rgb(var(--acc))]" /> Cómo la persona abre HEGO en su equipo</p>
+                  <ol className="list-decimal space-y-0.5 pl-5 text-muted-foreground">
+                    <li>Abre el link y crea su contraseña (una sola vez).</li>
+                    <li>Entra en <b>{origen}/login</b> → <b>Equipo</b> → su cédula y su contraseña.</li>
+                    <li>Computadora: en Chrome o Edge, toca el ícono <b>Instalar</b> de la barra de direcciones (o el botón «Instalar el panel» del ingreso) y queda en el escritorio y la barra de tareas. Celular: menú → <b>Agregar a pantalla de inicio</b>.</li>
+                  </ol>
+                </div>
               </div>
+              <button type="button" onClick={() => setEntrega(null)} aria-label="Cerrar" className="rounded-lg p-1.5 text-emerald-800/70 hover:bg-emerald-100 dark:text-emerald-200/70 dark:hover:bg-white/10"><X className="size-4" /></button>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {visibles.length === 0 ? (
         <Vacio icon={UserCog} texto="Todavía no hay personal con acceso. Dele acceso arriba y envíele el link de invitación." />
@@ -796,10 +866,11 @@ export function PersonalEquipo({ user, log, areaFija }: { user: SessionUser; log
                       <p className={`text-[15px] font-semibold ${!n.activo ? "text-muted-foreground" : ""}`}>{n.nombre}</p>
                       <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ring-1 ${est.pill}`}><span className={`size-1.5 rounded-full ${est.dot}`} />{estado}</span>
                       {!areaFija && <span className="rounded-full bg-secondary px-2 py-0.5 text-[11px] font-semibold text-muted-foreground">{areaDe(n)}</span>}
+                      <span className="inline-flex items-center gap-1 rounded-full bg-[rgba(var(--acc),.08)] px-2 py-0.5 text-[11px] font-semibold text-[rgb(var(--acc))]"><LayoutDashboard className="size-3" /> {panelDeArea(areaDe(n))}</span>
                       {propios(n.id) && <span className="inline-flex items-center gap-1 rounded-full bg-violet-50 px-2 py-0.5 text-[11px] font-semibold text-violet-700 ring-1 ring-violet-200 dark:bg-violet-500/10 dark:text-violet-300 dark:ring-violet-500/25"><Sparkles className="size-3" /> Permisos personalizados</span>}
                     </div>
                     <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
-                      {n.documento && <span className="inline-flex items-center gap-1"><FileText className="size-3" /> C.C. {n.documento}</span>}
+                      {n.documento ? <span className="inline-flex items-center gap-1"><IdCard className="size-3" /> Usuario: C.C. {n.documento}</span> : <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-300"><IdCard className="size-3" /> Sin cédula: entra eligiendo su nombre</span>}
                       <span className="inline-flex items-center gap-1"><CalendarDays className="size-3" /> Alta {fechaHora(n.creado)}</span>
                       <span className="inline-flex items-center gap-1"><UserRound className="size-3" /> por {nombreCorto(n.creadoPor)}</span>
                     </p>
@@ -829,14 +900,13 @@ export function PersonalEquipo({ user, log, areaFija }: { user: SessionUser; log
                   <div className="flex flex-wrap items-center gap-1 border-t border-border/60 bg-secondary/30 px-4 py-2 pl-5 dark:border-white/10 dark:bg-white/[.02]">
                     {!conClave && n.invitacion && (
                       <>
-                        <button onClick={() => void copiar(n)} className={accSec}><Copy className="size-3.5" /> Copiar link</button>
-                        <a href={`https://wa.me/?text=${encodeURIComponent(mensaje(n))}`} target="_blank" rel="noreferrer" className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-50 dark:text-emerald-300 dark:hover:bg-emerald-500/10"><Send className="size-3.5" /> Enviar por WhatsApp</a>
+                        <button onClick={() => { abrirEntrega(n); window.scrollTo({ top: 0, behavior: "smooth" }); }} className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-50 dark:text-emerald-300 dark:hover:bg-emerald-500/10"><Send className="size-3.5" /> Entregar acceso (copiar, WhatsApp o correo)</button>
                       </>
                     )}
                     {conClave && (
                       <>
                         <button onClick={() => { void navigator.clipboard?.writeText(`${origen}/login`).then(() => toast.success("Link del panel copiado")); }} className={accSec}><Copy className="size-3.5" /> Copiar link del panel</button>
-                        <a href={`https://wa.me/?text=${encodeURIComponent(`Hola ${n.nombre.split(" ")[0]}, este es el link para entrar al panel de HEGO: ${origen}/login (en "Equipo" elija su nombre y ponga su contraseña).`)}`} target="_blank" rel="noreferrer" className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-50 dark:text-emerald-300 dark:hover:bg-emerald-500/10"><Send className="size-3.5" /> WhatsApp</a>
+                        <a href={`https://wa.me/?text=${encodeURIComponent(`Hola ${n.nombre.split(" ")[0]}, este es el link para entrar al ${panelDeArea(areaDe(n))} de HEGO: ${origen}/login (en "Equipo" escriba ${n.documento ? `su cédula ${n.documento}` : "su nombre"} y su contraseña). Puede instalarlo como app con el botón "Instalar el panel".`)}`} target="_blank" rel="noreferrer" className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-50 dark:text-emerald-300 dark:hover:bg-emerald-500/10"><Send className="size-3.5" /> WhatsApp</a>
                         <button
                           title="Si perdió o cambió el celular: la próxima vez que entre configura la verificación de nuevo"
                           onClick={async () => {

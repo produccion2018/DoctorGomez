@@ -17,12 +17,14 @@ import {
   Stethoscope,
   Syringe,
   Wallet,
+  IdCard,
+  MonitorDown,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import heroDoctors from "@/assets/hero-doctors.jpg";
 import { pedirRecupero, recuperar2fa, usarRecupero, verificar2fa } from "@/lib/auth-local";
-import { ADMINS, aceptarInvitacion, areaDe, crearClave, iniciarBackend, ingresar, leerInvitacion, listarEnfermeras, sesionActual, tieneClave, validarSesion, type Enfermera, type Personal, type Rol } from "@/lib/auth-local";
+import { ADMINS, aceptarInvitacion, areaDe, crearClave, iniciarBackend, ingresar, ingresarConDocumento, leerInvitacion, listarEnfermeras, sesionActual, tieneClave, validarSesion, type Enfermera, type Personal, type Rol } from "@/lib/auth-local";
 
 import logoClinica from "@/assets/logo.png";
 import { Electro, InstalarApp } from "@/components/site/PublicLayout";
@@ -287,8 +289,15 @@ function LoginNormal() {
   const [loading, setLoading] = useState(false);
   const [ticket, setTicket] = useState<string | null>(null);
   const [olvide, setOlvide] = useState(false);
+  /** Equipo: entrar con el número de documento como usuario. */
+  const [cedula, setCedula] = useState("");
+  const conCedula = rol === "enfermeria" && cedula.replace(/\D/g, "").length > 0;
 
   const [listo, setListo] = useState(0);
+  const [instalada, setInstalada] = useState(false);
+  useEffect(() => {
+    setInstalada(window.matchMedia("(display-mode: standalone)").matches || (navigator as Navigator & { standalone?: boolean }).standalone === true);
+  }, []);
   useEffect(() => {
     if (sesionActual()) navigate({ to: "/panel" });
     setEnfermeras(listarEnfermeras().filter((e) => e.activo));
@@ -305,6 +314,7 @@ function LoginNormal() {
 
   const cambiarRol = (r: Rol) => {
     setRol(r);
+    setCedula("");
     const primeraId = r === "medico" ? ADMINS[0]!.id : (listarEnfermeras().find((e) => e.activo)?.id ?? "");
     setAdminId(primeraId);
   };
@@ -318,7 +328,17 @@ function LoginNormal() {
 
   const onSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!adminId) return void toast.error("Elija su usuario.");
+    if (conCedula) {
+      setLoading(true);
+      const r = await ingresarConDocumento(cedula, password);
+      setLoading(false);
+      if (!r.ok) return void toast.error(/todavía no creó/i.test(r.error) ? "Todavía no creó su contraseña: abra el link de invitación que le enviaron." : r.error);
+      if (r.ticket) return void setTicket(r.ticket);
+      toast.success("Bienvenido al panel.");
+      navigate({ to: "/panel" });
+      return;
+    }
+    if (!adminId) return void toast.error(rol === "enfermeria" ? "Escriba su número de documento o elija su nombre." : "Elija su usuario.");
     if (primera) {
       if (password.length < 8) return void toast.error("La contraseña debe tener al menos 8 caracteres.");
       if (password !== password2) return void toast.error("Las contraseñas no coinciden.");
@@ -394,7 +414,16 @@ function LoginNormal() {
         <Link to="/" className="inline-flex w-fit items-center gap-2 text-sm text-muted-foreground transition-colors hover:text-foreground">
           <ArrowLeft className="size-4" /> Volver al sitio
         </Link>
-        <InstalarApp nombre="el panel" className="mt-4 w-fit" />
+        {!instalada && (
+          <div className="mt-4 flex max-w-xl flex-wrap items-center gap-4 rounded-2xl border border-sky-200 bg-gradient-to-r from-sky-50 to-violet-50 p-4 shadow-sm dark:border-sky-500/25 dark:from-sky-500/10 dark:to-violet-500/10">
+            <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-sky-500 to-violet-500 text-white shadow-md"><MonitorDown className="size-5" /></span>
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-semibold">Abra HEGO como una app</p>
+              <p className="text-xs text-muted-foreground">Instálela una vez y queda en el escritorio, en la barra de tareas o en la pantalla de inicio del celular. Se abre con un clic, sin buscar la página.</p>
+            </div>
+            <InstalarApp nombre="el panel" className="w-fit" />
+          </div>
+        )}
 
         <div className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center py-10">
           <div className="lg-up space-y-2" style={{ animationDelay: ".05s" }}>
@@ -405,7 +434,7 @@ function LoginNormal() {
             <p className="text-sm text-muted-foreground">
               {primera
                 ? "Es su primer ingreso. Elija una contraseña personal para entrar al panel."
-                : "Seleccione su usuario e ingresa su contraseña."}
+                : rol === "enfermeria" ? "Ingrese con su número de documento y su contraseña personal." : "Seleccione su usuario e ingresa su contraseña."}
             </p>
           </div>
 
@@ -428,6 +457,17 @@ function LoginNormal() {
               ))}
             </div>
 
+            {rol === "enfermeria" && enfermeras.length > 0 && (
+              <div className="lg-up space-y-1.5" style={{ animationDelay: ".12s" }}>
+                <label htmlFor="cedula" className="text-sm font-medium">Número de documento</label>
+                <div className="group relative">
+                  <IdCard className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground transition-colors group-focus-within:text-primary" />
+                  <input id="cedula" inputMode="numeric" autoComplete="username" placeholder="Su cédula (es su usuario)" value={cedula}
+                    onChange={(e) => { setCedula(e.target.value); if (e.target.value.trim()) { setAdminId(""); setPrimera(false); } }} className={inputClass} />
+                </div>
+                <p className="text-xs text-muted-foreground">O elija su nombre en la lista.</p>
+              </div>
+            )}
             <div className="lg-up grid gap-3" style={{ animationDelay: ".15s" }}>
               {(rol === "medico" ? ADMINS.map((a) => ({ id: a.id, nombre: a.nombre, sub: "Médico · Administrador" })) : enfermeras.map((e) => ({ id: e.id, nombre: e.nombre, sub: tieneClave(e.id) ? areaDe(e) : `${areaDe(e)} · primer ingreso` }))).map((a) => {
                 const activo = a.id === adminId;
@@ -436,7 +476,7 @@ function LoginNormal() {
                     key={a.id}
                     type="button"
                     aria-pressed={activo}
-                    onClick={() => setAdminId(a.id)}
+                    onClick={() => { setAdminId(a.id); setCedula(""); }}
                     className={`flex items-center gap-4 rounded-2xl border p-4 text-left transition-all hover:-translate-y-0.5 hover:shadow-card ${
                       activo ? "border-primary bg-secondary/60 ring-4 ring-primary/10" : "border-border bg-card"
                     }`}

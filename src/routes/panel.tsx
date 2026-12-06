@@ -326,7 +326,9 @@ function Panel() {
     "comunicacion" as Tab,
   ];
   const permitido = (t: Tab) => !esEnf || TABS_ENF.includes(t);
-  const tabVisible: Tab = permitido(tab) ? tab : (TABS_ENF[0] ?? "triage");
+  // Enfermería entra directo a su panel (Enfermería y Triage); el resto, al primer módulo de su área
+  const inicioArea: Tab = areaUsuario === "Enfermería" && TABS_ENF.includes("triage") ? "triage" : (TABS_ENF[0] ?? "triage");
+  const tabVisible: Tab = permitido(tab) ? tab : inicioArea;
   const moduloDe = (t: Tab) => Object.entries(MODULO_TAB).find(([, x]) => x === t)?.[0] ?? "";
   const soloLectura = (t: Tab) => esEnf && nivelEnf(moduloDe(t)) === "ver";
   const gruposVisibles = esEnf

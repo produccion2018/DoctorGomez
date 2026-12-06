@@ -27,6 +27,7 @@ import {
   aplicarCambios,
   horariosOcupados,
   invitarPortalCorreo,
+  invitarEquipoCorreo,
   enviarReciboCorreo,
   siguienteComprobante,
   subirDocumentoServidor,
@@ -342,6 +343,35 @@ export async function ingresar(id: string, password: string): Promise<ResultadoI
   localStorage.setItem(SESSION_KEY, JSON.stringify({ id: admin.id, nombre: admin.nombre, rol: admin.rol, ...(admin.area ? { area: admin.area } : {}) }));
   auditar(admin.nombre, "Inicio de sesión", admin.rol === "medico" ? "Acceso al panel administrativo" : `Acceso al panel · ${admin.area}`);
   return { ok: true };
+}
+
+/** Equipo (no médicos): entrar con el número de documento como usuario. */
+export async function ingresarConDocumento(documento: string, password: string): Promise<ResultadoIngreso> {
+  const doc = documento.replace(/\D/g, "");
+  if (doc.length < 5) return { ok: false, error: "Escriba su número de documento completo." };
+  if (await iniciarBackend()) {
+    const r = await ingresarServidor({ data: { id: "", password, documento: doc } });
+    if (!r.ok) return r;
+    if (r.ticket) return { ok: true, ticket: r.ticket };
+    localStorage.setItem(SESSION_KEY, JSON.stringify(r.usuario));
+    if (r.configurar2fa) localStorage.setItem(FALTA2FA_KEY, "1");
+    else localStorage.removeItem(FALTA2FA_KEY);
+    return { ok: true };
+  }
+  const p = listarEnfermeras().filter((x) => x.activo && (x.documento ?? "").replace(/\D/g, "") === doc);
+  if (p.length !== 1) return { ok: false, error: p.length ? "Hay más de una persona con ese documento." : "No hay una persona del equipo con ese documento." };
+  return ingresar(p[0]!.id, password);
+}
+
+/** Envía por correo el link de invitación de una persona del equipo (solo con servidor y correo configurado). */
+export async function invitarEquipoPorCorreo(id: string, para: string, link: string, panel: string): Promise<{ ok: true; para: string; prueba?: string } | { ok: false; error: string }> {
+  if (!(await iniciarBackend())) return { ok: false, error: "El correo funciona solo en la página publicada (con servidor). Copie el link o envíelo por WhatsApp." };
+  for (let i = 0; i < 4; i++) {
+    const r = await invitarEquipoCorreo({ data: { id, para, link, panel } }).catch((e: Error) => ({ ok: false as const, error: e.message }));
+    if (r.ok || !/Todavía no se guardó/.test(r.error) || i === 3) return r;
+    await new Promise((res) => setTimeout(res, 1500));
+  }
+  return { ok: false, error: "No se pudo enviar." };
 }
 
 export async function cambiarClave(id: string, actual: string, nueva: string): Promise<Result> {
