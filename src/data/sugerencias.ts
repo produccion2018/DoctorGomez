@@ -194,3 +194,15 @@ export function nombreEstudioOrden(e: EstudioOpcion, lado?: string, proyecciones
   const p = proyecciones.map((x, i) => (i ? x.toLowerCase() : x));
   return `${base} · ${p.length > 1 ? `${p.slice(0, -1).join(", ")} y ${p[p.length - 1]}` : p[0]}`;
 }
+
+/* ───────────── Especialidades y servicios para derivar (remisión) ───────────── */
+/** Listado amplio de especialidades médicas y quirúrgicas usadas en Colombia. Para sumar una, agréguela a su grupo. */
+export const ESPECIALIDADES_DERIVACION: { grupo: string; items: string[] }[] = [
+  { grupo: "Medicina general y familiar", items: ["Medicina general", "Medicina familiar", "Medicina interna", "Geriatría", "Medicina del deporte", "Medicina del trabajo", "Medicina alternativa", "Cuidado paliativo"] },
+  { grupo: "Especialidades médicas", items: ["Cardiología", "Electrofisiología cardíaca", "Nefrología", "Neurología", "Endocrinología", "Diabetología", "Gastroenterología", "Hepatología", "Neumología", "Reumatología", "Hematología", "Oncología clínica", "Infectología", "Alergología", "Inmunología clínica", "Dermatología", "Psiquiatría", "Toxicología", "Medicina física y rehabilitación (fisiatría)", "Genética médica", "Medicina nuclear", "Radioterapia", "Clínica del dolor", "Medicina vascular (angiología)", "Nutrición clínica"] },
+  { grupo: "Especialidades quirúrgicas", items: ["Cirugía general", "Cirugía cardiovascular", "Cirugía de tórax (cardiotorácica)", "Cirugía abdominal / gastrointestinal", "Cirugía hepatobiliar", "Coloproctología", "Cirugía de cabeza y cuello", "Cirugía de mano y miembros superiores", "Cirugía de pie y tobillo (miembros inferiores)", "Cirugía vascular periférica", "Cirugía plástica y reconstructiva", "Cirugía oncológica", "Cirugía bariátrica", "Cirugía pediátrica", "Cirugía de trasplantes", "Neurocirugía", "Cirugía de columna", "Traumatología y ortopedia", "Urología", "Oftalmología", "Otorrinolaringología", "Cirugía maxilofacial", "Mastología"] },
+  { grupo: "Mujer y niño", items: ["Ginecología y obstetricia", "Medicina materno-fetal", "Ginecología oncológica", "Fertilidad y reproducción", "Pediatría", "Neonatología", "Cardiología pediátrica", "Neurología pediátrica", "Neumología pediátrica", "Endocrinología pediátrica", "Gastroenterología pediátrica", "Nefrología pediátrica"] },
+  { grupo: "Salud mental, rehabilitación y otros servicios", items: ["Psicología", "Neuropsicología", "Fonoaudiología", "Fisioterapia", "Terapia ocupacional", "Terapia respiratoria", "Nutrición y dietética", "Odontología", "Ortodoncia", "Endodoncia", "Periodoncia", "Optometría", "Trabajo social", "Enfermería (curaciones, programas)", "Clínica de heridas", "Clínica de anticoagulación", "Programa de riesgo cardiovascular", "Programa de nefroprotección"] },
+  { grupo: "Urgencias y hospitalización", items: ["Urgencias", "Hospitalización", "Unidad de cuidados intensivos (UCI)", "Hemodiálisis", "Diálisis peritoneal"] },
+];
+export const LISTA_DERIVACION = ESPECIALIDADES_DERIVACION.flatMap((g) => g.items.map((nombre) => ({ nombre, grupo: g.grupo })));

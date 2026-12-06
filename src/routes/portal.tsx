@@ -2199,6 +2199,16 @@ function Ficha({ ctx }: { ctx: Ctx }) {
   };
 
   const toggleAnt = (a: string) => setF({ ...f, antecedentes: f.antecedentes.includes(a) ? f.antecedentes.filter((x) => x !== a) : [...f.antecedentes, a] });
+  const [otroAnt, setOtroAnt] = useState("");
+  const agregarAnt = () => { const v = otroAnt.trim(); if (v && !f.antecedentes.some((x) => x.toLowerCase() === v.toLowerCase())) setF({ ...f, antecedentes: [...f.antecedentes, v] }); setOtroAnt(""); };
+  // Alergias: las frecuentes se marcan con un toque; las demás se escriben. Se guardan juntas en un solo texto.
+  const alergiasSel = f.alergias.split(",").map((x) => x.trim()).filter(Boolean);
+  const [alergiasOtras, setAlergiasOtras] = useState(() => alergiasSel.filter((x) => !ALERGIAS_PORTAL.some((a) => a.toLowerCase() === x.toLowerCase())).join(", "));
+  const alternarAlergia = (a: string) => {
+    const on = alergiasSel.some((x) => x.toLowerCase() === a.toLowerCase());
+    const marcadas = alergiasSel.filter((x) => ALERGIAS_PORTAL.some((y) => y.toLowerCase() === x.toLowerCase()));
+    setF({ ...f, alergias: [...(on ? marcadas.filter((x) => x.toLowerCase() !== a.toLowerCase()) : [...marcadas, a]), alergiasOtras.trim()].filter(Boolean).join(", ") });
+  };
 
   return (
     <div className="space-y-6">
@@ -2229,7 +2239,21 @@ function Ficha({ ctx }: { ctx: Ctx }) {
               return <button type="button" key={a} onClick={() => toggleAnt(a)} className={`rounded-full px-3 py-1.5 text-xs font-medium transition-all ${on ? "gradient-deep text-white shadow" : "bg-secondary text-muted-foreground hover:text-foreground dark:bg-white/5"}`}>{on && <Check className="mr-1 inline size-3" />}{a}</button>;
             })}
           </div>
-          <label className="mt-4 block space-y-1.5"><span className="text-xs font-medium text-muted-foreground">Alergias (medicamentos, contraste, alimentos)</span><input placeholder="Ej: penicilina" value={f.alergias} onChange={(e) => setF({ ...f, alergias: e.target.value })} className={inp} /></label>
+          <div className="mt-3 flex gap-2">
+            <input placeholder="Otra enfermedad o antecedente (ej.: asma, hipotiroidismo)" value={otroAnt} onChange={(e) => setOtroAnt(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); agregarAnt(); } }} className={inp} />
+            <Button type="button" variant="outline" className="h-11 rounded-xl" onClick={agregarAnt} disabled={!otroAnt.trim()}><Plus className="size-4" /></Button>
+          </div>
+          {f.antecedentes.filter((a) => !(ANTECEDENTES as readonly string[]).includes(a)).length > 0 && (
+            <div className="mt-2 flex flex-wrap gap-2">{f.antecedentes.filter((a) => !(ANTECEDENTES as readonly string[]).includes(a)).map((a) => <span key={a} className="inline-flex items-center gap-1 rounded-full gradient-deep px-3 py-1.5 text-xs font-medium text-white shadow">{a}<button type="button" aria-label={`Quitar ${a}`} onClick={() => toggleAnt(a)}><X className="size-3" /></button></span>)}</div>
+          )}
+          <p className="mb-2 mt-5 text-xs font-medium text-muted-foreground">Alergias a medicamentos o sustancias</p>
+          <div className="flex flex-wrap gap-2">
+            {ALERGIAS_PORTAL.map((a) => {
+              const on = alergiasSel.some((x) => x.toLowerCase() === a.toLowerCase());
+              return <button type="button" key={a} onClick={() => alternarAlergia(a)} className={`rounded-full px-3 py-1.5 text-xs font-medium transition-all ${on ? "bg-red-600 text-white shadow" : "bg-secondary text-muted-foreground hover:text-foreground dark:bg-white/5"}`}>{on && <Check className="mr-1 inline size-3" />}{a}</button>;
+            })}
+          </div>
+          <label className="mt-3 block space-y-1.5"><span className="text-xs font-medium text-muted-foreground">Otras alergias (escríbalas separadas por coma)</span><input placeholder="Ej.: tramadol, mariscos" value={alergiasOtras} onChange={(e) => { setAlergiasOtras(e.target.value); setF({ ...f, alergias: [...alergiasSel.filter((x) => ALERGIAS_PORTAL.some((a) => a.toLowerCase() === x.toLowerCase())), e.target.value.trim()].filter(Boolean).join(", ") }); }} className={inp} /></label>
           <p className="mb-2 mt-5 text-xs font-medium text-muted-foreground">Contacto de emergencia</p>
           <div className="grid gap-3 sm:grid-cols-2">
             <input placeholder="Nombre" value={f.emergenciaNombre} onChange={(e) => setF({ ...f, emergenciaNombre: e.target.value })} className={inp} />
@@ -2254,6 +2278,7 @@ function Ficha({ ctx }: { ctx: Ctx }) {
 
 /* ===================================================================== */
 /* Monitoreo domiciliario de presión arterial (MDPA)                     */
+const ALERGIAS_PORTAL = ["Dipirona", "Penicilina", "Cefalosporinas", "Antiinflamatorios (AINEs)", "Aspirina", "Sulfas", "Yodo o medio de contraste", "Látex", "Mariscos"];
 /* ===================================================================== */
 const hoyCol = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/Bogota" });
 const ahoraCol = () => new Date().toLocaleString("sv-SE", { timeZone: "America/Bogota" }).slice(11, 16);

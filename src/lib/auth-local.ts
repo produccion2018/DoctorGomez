@@ -510,7 +510,7 @@ const COLECCIONES = [
   "gb_controles", "gb_medicacion", "gb_autorizaciones",
   "gb_facturas", "gb_cobros", "gb_equipo", "gb_cierres", "gb_movs",
   "gb_audit", "gb_mensajes", "gb_documentos", "gb_mdpa", "gb_estudios_dx",
-  "gb_empleados", "gb_nomina", "gb_nomina_param",
+  "gb_empleados", "gb_nomina", "gb_nomina_param", "gb_derivaciones",
 ];
 type ConId = { id: string };
 const hayQuien = () => !!sesionActual() || !!localStorage.getItem("gb_sesion_paciente");
@@ -1203,7 +1203,16 @@ export type Medicamento = {
   principio?: string; presentacion?: string; concentracion?: string; frecuencia?: string; via?: string; duracion?: string;
   inicio?: string; fin?: string; observaciones?: string; indicadoPor?: string; especialidad?: string; registradoEl?: string;
   suspendidoPor?: string; suspendidoEl?: string; editadoPor?: string; editadoEl?: string;
+  /** Medicación declarada por el paciente y revisada por un profesional en la consulta. */
+  verificadoPor?: string; verificadoEl?: string;
 };
+/** Derivación (remisión) a otra especialidad: indicación del profesional. No es la autorización de la EPS. */
+export type Derivacion = {
+  id: string; pacienteId: string; paciente: string; especialidad: string; motivo: string; observaciones?: string;
+  prioridad: "Rutinaria" | "Prioritaria" | "Urgente"; doctor: string; servicio?: string; fecha: string;
+  anulada?: { por: string; fecha: string; motivo: string };
+};
+export const KEY_DERIVACIONES = "gb_derivaciones";
 export type ValoresEstudio = { creatinina?: number; egfr?: number; potasio?: number; urea?: number; proteinuria?: number; hemoglobina?: number; ldl?: number; fevi?: number };
 export type Estudio = { id: string; pacienteId: string; tipo: string; fecha: string; titulo: string; informe: string; valores: ValoresEstudio; cargadoPor: string; creado: string };
 /* ---------- Padrón de pacientes de la clínica ---------- */
@@ -1467,6 +1476,8 @@ export type Evolucion = {
   cie10?: { codigo: string; descripcion: string }[];
   /** Diagnóstico presuntivo (impresión diagnóstica) o confirmado. */
   tipoDx?: "Presuntivo" | "Confirmado";
+  /** Tiempo de evolución del problema actual (ej.: «3 días», «2 meses»). */
+  tiempoEvolucion?: string;
   signos: { sistolica?: number; diastolica?: number; pulso?: number; fr?: number; temp?: number; spo2?: number; peso?: number; talla?: number; imc?: number };
   cardio?: { fevi?: number; ritmo?: string; nyha?: string };
   nefro?: { creatinina?: number; egfr?: number; potasio?: number; proteinuria?: number };

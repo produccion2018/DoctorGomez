@@ -584,7 +584,17 @@ export function Interruptor({ on, onChange, label }: { on: boolean; onChange: (v
 }
 
 /* ═══════════════════════ HISTORIA CLÍNICA (general) ═══════════════════════ */
-export type PacienteHC = { id: string; nombre: string; dni?: string; telefono?: string; email?: string; ficha?: PacientePortal["ficha"]; portal: boolean; portalId?: string; origen: "padron" | "portal" | "turno"; creado?: string };
+export type PacienteHC = {
+  id: string; nombre: string; dni?: string; telefono?: string; email?: string; ficha?: PacientePortal["ficha"]; portal: boolean; portalId?: string; origen: "padron" | "portal" | "turno"; creado?: string;
+  /** Lo registrado o verificado por la clínica (padrón) y lo que declaró el paciente en su portal, por separado. */
+  fichaClinica?: { alergias?: string; antecedentes?: string[] };
+  fichaPortal?: PacientePortal["ficha"];
+};
+/** Separa un texto de alergias ("Dipirona, penicilina") en una lista sin repetidos. */
+export const listaAlergias = (t?: string) => {
+  const vistos = new Set<string>();
+  return (t ?? "").split(/[,;/\n]|\by\b/i).map((x) => x.trim()).filter((x) => x && !/^(ninguna|no|niega|ningun[ao]?|sin alergias)$/i.test(x)).filter((x) => { const k = norm(x); if (vistos.has(k)) return false; vistos.add(k); return true; });
+};
 
 export const TONO_HC: Record<string, string> = {
   verde: "bg-emerald-100 text-emerald-800 ring-emerald-200",
@@ -662,6 +672,7 @@ export function usePacientesClinica(turnos: Turno[]): PacienteHC[] {
         portal: false,
         creado: p.creado,
         ficha: { nacimiento: p.nacimiento, obraSocial: p.obraSocial, afiliado: p.afiliado, alergias: p.alergias, antecedentes: p.antecedentes },
+        fichaClinica: { alergias: p.alergias, antecedentes: p.antecedentes },
       } as PacienteHC;
       lista.push(x);
       if (p.dni) porDni.set(p.dni, x);
@@ -672,10 +683,11 @@ export function usePacientesClinica(turnos: Turno[]): PacienteHC[] {
       if (ya) {
         ya.portal = true;
         ya.portalId = p.id;
+        ya.fichaPortal = p.ficha;
         ya.ficha = { ...p.ficha, ...Object.fromEntries(Object.entries(ya.ficha ?? {}).filter(([, v]) => v !== undefined && v !== "" && !(Array.isArray(v) && v.length === 0))) };
         return;
       }
-      lista.push({ id: p.id, nombre: p.nombre, dni: p.dni, telefono: p.telefono, email: p.email, origen: "portal", portal: true, portalId: p.id, creado: p.fecha, ficha: p.ficha } as PacienteHC);
+      lista.push({ id: p.id, nombre: p.nombre, dni: p.dni, telefono: p.telefono, email: p.email, origen: "portal", portal: true, portalId: p.id, creado: p.fecha, ficha: p.ficha, fichaPortal: p.ficha } as PacienteHC);
       porNombre.add(norm(p.nombre));
     });
     turnos.forEach((t) => {

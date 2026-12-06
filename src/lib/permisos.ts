@@ -85,6 +85,8 @@ export const MODULO_COLECCION: Record<string, { ver: string[]; editar: string[] 
   gb_empleados: { ver: ["Recursos Humanos"], editar: ["Recursos Humanos"] },
   gb_nomina: { ver: ["Recursos Humanos"], editar: ["Recursos Humanos"] },
   gb_nomina_param: { ver: ["Recursos Humanos"], editar: ["Recursos Humanos"] },
+  /** Derivaciones (remisiones) a otras especialidades, dentro de la historia clínica. */
+  gb_derivaciones: { ver: ["Historias clínicas"], editar: ["Historias clínicas"] },
   gb_documentos: { ver: ["Historias clínicas", "Estudios", "Laboratorio", "Portal del paciente"], editar: ["Historias clínicas", "Estudios", "Laboratorio"] },
 };
 

@@ -849,7 +849,7 @@ async function areaPermite(q: Extract<Quien, { tipo: "staff" }>, coleccion: stri
 }
 
 /** Colecciones que tienen datos de un paciente (se filtran por especialidad para los médicos invitados). */
-const COLECCIONES_CON_PACIENTE = ["gb_documentos", "gb_papelera", "gb_padron", "gb_pacientes", "gb_turnos", "gb_triage", "gb_notas_enf", "gb_evoluciones", "gb_controles", "gb_medicacion", "gb_recetas", "gb_laboratorio", "gb_estudios", "gb_autorizaciones", "gb_cobros", "gb_mdpa", "gb_estudios_dx"];
+const COLECCIONES_CON_PACIENTE = ["gb_documentos", "gb_papelera", "gb_padron", "gb_pacientes", "gb_turnos", "gb_triage", "gb_notas_enf", "gb_evoluciones", "gb_controles", "gb_medicacion", "gb_recetas", "gb_laboratorio", "gb_estudios", "gb_autorizaciones", "gb_cobros", "gb_mdpa", "gb_estudios_dx", "gb_derivaciones"];
 
 /**
  * Qué pacientes le corresponden a un médico invitado: los de su especialidad.
@@ -1040,7 +1040,7 @@ export const aplicarCambios = createServerFn({ method: "POST" })
         }
       }
       // Médicos invitados: solo cambian o borran lo que cargaron ellos (nunca lo de otra especialidad)
-      const AUTOR: Record<string, string> = { gb_evoluciones: "doctor", gb_recetas: "doctor", gb_laboratorio: "doctor", gb_estudios: "cargadoPor", gb_estudios_dx: "cargadoPor" };
+      const AUTOR: Record<string, string> = { gb_derivaciones: "doctor", gb_evoluciones: "doctor", gb_recetas: "doctor", gb_laboratorio: "doctor", gb_estudios: "cargadoPor", gb_estudios_dx: "cargadoPor" };
       const campoAutor = AUTOR[data.coleccion];
       if (campoAutor && AREAS_MEDICAS.includes(q.area)) {
         for (const id of [...filas.map((f) => f.id), ...data.borrar]) {
