@@ -5,7 +5,7 @@
 import { createServerFn } from "@tanstack/react-start";
 
 export type UsuarioServidor = { id: string; nombre: string; rol: "medico" | "enfermeria" | "personal"; area?: string };
-export type PersonalServidor = { id: string; nombre: string; documento?: string; activo: boolean; creado: string; creadoPor: string; area?: string; invitacion?: string };
+export type PersonalServidor = { id: string; nombre: string; documento?: string; activo: boolean; creado: string; creadoPor: string; area?: string; invitacion?: string; celular?: string; email?: string };
 type Resultado<T = object> = ({ ok: true } & T) | { ok: false; error: string };
 
 /** Datos que cualquiera puede leer (se muestran en la web pública). */
@@ -476,8 +476,8 @@ export const listarPersonalServidor = createServerFn({ method: "GET" }).handler(
     return { ok: false, error: (e as Error).message };
   }
   const sql = await db();
-  const filas = (await sql`SELECT id, nombre, area, documento, activo, invitacion, creado, creado_por, (hash IS NOT NULL) AS con_clave FROM usuarios WHERE rol <> 'medico' ORDER BY creado`) as {
-    id: string; nombre: string; area: string | null; documento: string | null; activo: boolean; invitacion: string | null; creado: string; creado_por: string | null; con_clave: boolean;
+  const filas = (await sql`SELECT id, nombre, area, documento, activo, invitacion, creado, creado_por, celular, email, (hash IS NOT NULL) AS con_clave FROM usuarios WHERE rol <> 'medico' ORDER BY creado`) as {
+    id: string; nombre: string; area: string | null; documento: string | null; activo: boolean; invitacion: string | null; creado: string; creado_por: string | null; celular: string | null; email: string | null; con_clave: boolean;
   }[];
   const { nombrePropio } = await import("./auth-local");
   return {
@@ -492,6 +492,8 @@ export const listarPersonalServidor = createServerFn({ method: "GET" }).handler(
       ...(f.area ? { area: f.area } : {}),
       ...(f.documento ? { documento: f.documento } : {}),
       ...(f.invitacion ? { invitacion: f.invitacion } : {}),
+      ...(f.celular ? { celular: f.celular } : {}),
+      ...(f.email ? { email: f.email } : {}),
     })),
   };
 });
@@ -514,10 +516,10 @@ export const guardarPersonalServidor = createServerFn({ method: "POST" })
       p.nombre = nombrePropio(String(p.nombre ?? "")).trim();
       const area = p.area ?? "Enfermería";
       const rol = area === "Enfermería" ? "enfermeria" : "personal";
-      await sql`INSERT INTO usuarios (id, nombre, rol, area, documento, activo, invitacion, creado, creado_por)
-        VALUES (${p.id}, ${p.nombre}, ${rol}, ${area}, ${p.documento ?? null}, ${p.activo}, ${p.invitacion ?? null}, ${p.creado}, ${p.creadoPor || u.nombre})
+      await sql`INSERT INTO usuarios (id, nombre, rol, area, documento, activo, invitacion, creado, creado_por, celular, email)
+        VALUES (${p.id}, ${p.nombre}, ${rol}, ${area}, ${p.documento ?? null}, ${p.activo}, ${p.invitacion ?? null}, ${p.creado}, ${p.creadoPor || u.nombre}, ${p.celular ?? null}, ${p.email ?? null})
         ON CONFLICT (id) DO UPDATE SET nombre = EXCLUDED.nombre, rol = EXCLUDED.rol, area = EXCLUDED.area, documento = EXCLUDED.documento,
-          activo = EXCLUDED.activo, invitacion = EXCLUDED.invitacion`;
+          activo = EXCLUDED.activo, invitacion = EXCLUDED.invitacion, celular = EXCLUDED.celular, email = COALESCE(EXCLUDED.email, usuarios.email)`;
       if (!p.activo) await sql`DELETE FROM sesiones WHERE usuario_id = ${p.id}`;
     }
     for (const id of data.resetear ?? []) {

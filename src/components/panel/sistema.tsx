@@ -635,16 +635,29 @@ function panelDeArea(area: string) {
   return `Panel de ${area}`;
 }
 const soloDigitos = (x?: string) => (x ?? "").replace(/\D/g, "");
+/** Celular colombiano para WhatsApp: 3001234567 → 573001234567. */
+const waNumero = (x?: string) => { const d = soloDigitos(x); return d.length === 10 && d.startsWith("3") ? `57${d}` : d.length >= 11 ? d : ""; };
 
-type EstadoEntrega = { id: string; link: string; copiado?: boolean; whatsapp?: boolean; correo?: { ok: boolean; texto: string } | undefined; enviando?: boolean; para: string };
+type EstadoEntrega = { id: string; link: string; copiado?: boolean; whatsapp?: boolean; correo?: { ok: boolean; texto: string } | undefined; enviando?: boolean; para: string; tel: string };
 
 export function PersonalEquipo({ user, log, areaFija }: { user: SessionUser; log: LogFn; areaFija?: string }) {
   const [lista, setLista] = useDato<Personal[]>(KEY_ENFERMERIA, []);
   const [nombre, setNombre] = useState("");
   const [doc, setDoc] = useState("");
+  const [cel, setCel] = useState("");
+  const [mail, setMail] = useState("");
   const [area, setArea] = useState(areaFija ?? AREAS[0]!.nombre);
   const [entrega, setEntrega] = useState<EstadoEntrega | null>(null);
-  const setNuevoLink = (link: string | null, p?: Personal) => setEntrega(link && p ? { id: p.id, link, para: "" } : null);
+  const setNuevoLink = (link: string | null, p?: Personal) => setEntrega(link && p ? { id: p.id, link, para: p.email ?? "", tel: p.celular ?? "" } : null);
+  /** Guarda en el legajo de la persona el celular o el correo usados para entregarle el acceso. */
+  const guardarContacto = (id: string, cambios: { celular?: string; email?: string }) => {
+    const p = lista.find((x) => x.id === id);
+    if (!p) return;
+    const nuevo = { ...p, ...(cambios.celular !== undefined ? { celular: soloDigitos(cambios.celular) || undefined } : {}), ...(cambios.email !== undefined ? { email: cambios.email.trim() || undefined } : {}) };
+    if (nuevo.celular === p.celular && nuevo.email === p.email) return;
+    setLista((l) => l.map((x) => (x.id === id ? (JSON.parse(JSON.stringify(nuevo)) as Personal) : x)));
+    log("Datos de contacto del personal actualizados", `${p.nombre}${nuevo.celular ? ` · cel. ${nuevo.celular}` : ""}${nuevo.email ? ` · ${nuevo.email}` : ""}`);
+  };
   const [, refrescar] = useState(0);
   const [permisos, setPermisos] = useDato<Permisos>("gb_permisos", SEED_PERMISOS);
   const [verPermisos, setVerPermisos] = useState<string | null>(null);
@@ -688,18 +701,22 @@ export function PersonalEquipo({ user, log, areaFija }: { user: SessionUser; log
   const whatsappEntrega = () => {
     const p = entrega && personaDe(entrega.id);
     if (!entrega || !p) return;
-    window.open(`https://wa.me/?text=${encodeURIComponent(mensaje(p))}`, "_blank", "noopener");
+    const num = waNumero(entrega.tel);
+    if (entrega.tel.trim() && !num) return void toast.error("Revise el celular: 10 dígitos empezando por 3 (o con código de país).");
+    if (num) guardarContacto(p.id, { celular: entrega.tel });
+    window.open(`https://wa.me/${num}?text=${encodeURIComponent(mensaje(p))}`, "_blank", "noopener");
     setEntrega({ ...entrega, whatsapp: true });
-    log("Invitación abierta en WhatsApp", `${p.nombre} · ${areaDe(p)}`);
+    log("Invitación abierta en WhatsApp", `${p.nombre} · ${areaDe(p)}${num ? ` · ${num}` : ""}`);
   };
   const correoEntrega = async () => {
     const p = entrega && personaDe(entrega.id);
     if (!entrega || !p) return;
     setEntrega({ ...entrega, enviando: true, correo: undefined });
     const r = await invitarEquipoPorCorreo(p.id, entrega.para.trim(), entrega.link, panelDeArea(areaDe(p)));
+    if (r.ok) guardarContacto(p.id, { email: entrega.para });
     setEntrega((e) => e && { ...e, enviando: false, correo: r.ok ? { ok: true, texto: r.prueba ? `Correo en modo prueba: llegó a ${r.prueba} (no a ${r.para}). Para enviarlo de verdad hace falta el dominio propio en Resend.` : `Enviado a ${r.para}.` } : { ok: false, texto: r.error } });
   };
-  const abrirEntrega = (p: Personal) => setEntrega({ id: p.id, link: linkInvitacion(p, origen), para: "" });
+  const abrirEntrega = (p: Personal) => setEntrega({ id: p.id, link: linkInvitacion(p, origen), para: p.email ?? "", tel: p.celular ?? "" });
 
   const agregar = (e: FormEvent) => {
     e.preventDefault();
@@ -708,13 +725,16 @@ export function PersonalEquipo({ user, log, areaFija }: { user: SessionUser; log
     if (docLimpio.length < 5) return void toast.error("Escriba el número de documento: es el usuario con el que va a entrar.");
     const repetido = lista.find((x) => soloDigitos(x.documento) === docLimpio);
     if (repetido) return void toast.error(`Ese documento ya es de ${repetido.nombre} (${areaDe(repetido)}). Búsquela en la lista.`);
-    const n = JSON.parse(JSON.stringify({ id: `enf-${nuevoId()}`, nombre: nombre.trim(), documento: docLimpio, area, activo: true, creado: new Date().toISOString(), creadoPor: user.nombre, invitacion: nuevoTokenInvitacion() })) as Personal;
+    if (cel.trim() && !waNumero(cel)) return void toast.error("Revise el celular: 10 dígitos empezando por 3.");
+    const n = JSON.parse(JSON.stringify({ id: `enf-${nuevoId()}`, nombre: nombre.trim(), documento: docLimpio, area, activo: true, creado: new Date().toISOString(), creadoPor: user.nombre, invitacion: nuevoTokenInvitacion(), celular: soloDigitos(cel) || undefined, email: mail.trim() || undefined })) as Personal;
     setLista((p) => [...p, n]);
     log("Acceso al panel creado", `${n.nombre} · ${area} · ${panelDeArea(area)}`);
     setNuevoLink(linkInvitacion(n, origen), n);
     toast.success(`${n.nombre} quedó registrada como usuaria del ${panelDeArea(area)}. Ahora entréguele el link.`);
     setNombre("");
     setDoc("");
+    setCel("");
+    setMail("");
   };
   const nuevaInvitacion = (p: Personal) => {
     borrarClave(p.id);
@@ -783,6 +803,18 @@ export function PersonalEquipo({ user, log, areaFija }: { user: SessionUser; log
               <input value={doc} inputMode="numeric" onChange={(e) => setDoc(e.target.value)} placeholder="Cédula" className={inp + " bg-card pl-10"} />
             </div>
           </Campo>
+          <Campo label="Celular (WhatsApp) · dato de RR. HH.">
+            <div className="relative">
+              <Phone className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+              <input value={cel} inputMode="tel" onChange={(e) => setCel(e.target.value)} placeholder="Ej.: 300 123 4567" className={inp + " bg-card pl-10"} />
+            </div>
+          </Campo>
+          <Campo label="Correo · dato de RR. HH.">
+            <div className="relative">
+              <Mail className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+              <input type="email" value={mail} onChange={(e) => setMail(e.target.value)} placeholder="correo@ejemplo.com" className={inp + " bg-card pl-10"} />
+            </div>
+          </Campo>
           {!areaFija && (
             <Campo label="Área o perfil *">
               <select value={area} onChange={(e) => setArea(e.target.value)} className={inp + " bg-card"} aria-label="Área o perfil">
@@ -819,11 +851,17 @@ export function PersonalEquipo({ user, log, areaFija }: { user: SessionUser; log
                 <div className="flex flex-wrap gap-2">
                   <input readOnly value={entrega.link} onFocus={(e) => e.currentTarget.select()} aria-label="Link de invitación" className={inp + " h-10 min-w-0 flex-1 bg-white font-mono text-xs dark:bg-white/5"} />
                   <Button type="button" className="h-10 rounded-xl bg-emerald-600 hover:bg-emerald-700" onClick={() => void copiarEntrega()}>{entrega.copiado ? <Check className="size-4" /> : <Copy className="size-4" />} {entrega.copiado ? "Copiado" : "Copiar link"}</Button>
-                  <Button type="button" variant="outline" className="h-10 rounded-xl border-emerald-300 text-emerald-700 dark:text-emerald-300" onClick={whatsappEntrega}><Send className="size-4" /> WhatsApp</Button>
                 </div>
-                <p className="text-[11px] text-emerald-900/70 dark:text-emerald-200/70">WhatsApp abre el mensaje listo (link, cómo entrar con la cédula y cómo instalar la app). El envío se confirma en WhatsApp.</p>
                 <div className="flex flex-wrap gap-2">
-                  <input type="email" value={entrega.para} onChange={(e) => setEntrega({ ...entrega, para: e.target.value, correo: undefined })} placeholder="Correo de la persona (opcional)" className={inp + " h-10 min-w-0 flex-1 bg-white text-sm dark:bg-white/5"} />
+                  <div className="relative min-w-0 flex-1">
+                    <Phone className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+                    <input value={entrega.tel} inputMode="tel" onChange={(e) => setEntrega({ ...entrega, tel: e.target.value })} placeholder="Celular del empleado (WhatsApp)" aria-label="Celular del empleado" className={inp + " h-10 bg-white pl-10 text-sm dark:bg-white/5"} />
+                  </div>
+                  <Button type="button" variant="outline" className="h-10 rounded-xl border-emerald-300 text-emerald-700 dark:text-emerald-300" onClick={whatsappEntrega}><Send className="size-4" /> Enviar por WhatsApp</Button>
+                </div>
+                <p className="text-[11px] text-emerald-900/70 dark:text-emerald-200/70">{p.celular ? "El celular viene de su legajo (RR. HH.). " : "No tiene celular cargado en su legajo: escríbalo y queda guardado. "}WhatsApp se abre con ese número y el mensaje listo (link, cómo entrar con la cédula y cómo instalar la app); el envío se confirma en WhatsApp.</p>
+                <div className="flex flex-wrap gap-2">
+                  <input type="email" value={entrega.para} onChange={(e) => setEntrega({ ...entrega, para: e.target.value, correo: undefined })} placeholder={p.email ? "Correo del legajo" : "Correo del empleado (queda guardado en su legajo)"} className={inp + " h-10 min-w-0 flex-1 bg-white text-sm dark:bg-white/5"} />
                   <Button type="button" variant="outline" className="h-10 rounded-xl" disabled={!entrega.para.includes("@") || entrega.enviando} onClick={() => void correoEntrega()}><Mail className="size-4" /> {entrega.enviando ? "Enviando…" : "Enviar por correo"}</Button>
                 </div>
                 {entrega.correo && <p className={`rounded-xl px-3 py-2 text-xs ring-1 ${entrega.correo.ok ? "bg-white text-emerald-800 ring-emerald-200 dark:bg-white/5 dark:text-emerald-200" : "bg-amber-50 text-amber-900 ring-amber-200 dark:bg-amber-500/10 dark:text-amber-200 dark:ring-amber-500/30"}`}>{entrega.correo.ok ? "✓ " : "No se envió: "}{entrega.correo.texto}</p>}
@@ -871,6 +909,8 @@ export function PersonalEquipo({ user, log, areaFija }: { user: SessionUser; log
                     </div>
                     <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
                       {n.documento ? <span className="inline-flex items-center gap-1"><IdCard className="size-3" /> Usuario: C.C. {n.documento}</span> : <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-300"><IdCard className="size-3" /> Sin cédula: entra eligiendo su nombre</span>}
+                      {n.celular && <span className="inline-flex items-center gap-1"><Phone className="size-3" /> {n.celular}</span>}
+                      {n.email && <span className="inline-flex items-center gap-1"><Mail className="size-3" /> {n.email}</span>}
                       <span className="inline-flex items-center gap-1"><CalendarDays className="size-3" /> Alta {fechaHora(n.creado)}</span>
                       <span className="inline-flex items-center gap-1"><UserRound className="size-3" /> por {nombreCorto(n.creadoPor)}</span>
                     </p>
@@ -906,7 +946,7 @@ export function PersonalEquipo({ user, log, areaFija }: { user: SessionUser; log
                     {conClave && (
                       <>
                         <button onClick={() => { void navigator.clipboard?.writeText(`${origen}/login`).then(() => toast.success("Link del panel copiado")); }} className={accSec}><Copy className="size-3.5" /> Copiar link del panel</button>
-                        <a href={`https://wa.me/?text=${encodeURIComponent(`Hola ${n.nombre.split(" ")[0]}, este es el link para entrar al ${panelDeArea(areaDe(n))} de HEGO: ${origen}/login (en "Equipo" escriba ${n.documento ? `su cédula ${n.documento}` : "su nombre"} y su contraseña). Puede instalarlo como app con el botón "Instalar el panel".`)}`} target="_blank" rel="noreferrer" className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-50 dark:text-emerald-300 dark:hover:bg-emerald-500/10"><Send className="size-3.5" /> WhatsApp</a>
+                        <a href={`https://wa.me/${waNumero(n.celular)}?text=${encodeURIComponent(`Hola ${n.nombre.split(" ")[0]}, este es el link para entrar al ${panelDeArea(areaDe(n))} de HEGO: ${origen}/login (en "Equipo" escriba ${n.documento ? `su cédula ${n.documento}` : "su nombre"} y su contraseña). Puede instalarlo como app con el botón "Instalar el panel".`)}`} target="_blank" rel="noreferrer" className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-50 dark:text-emerald-300 dark:hover:bg-emerald-500/10"><Send className="size-3.5" /> WhatsApp</a>
                         <button
                           title="Si perdió o cambió el celular: la próxima vez que entre configura la verificación de nuevo"
                           onClick={async () => {

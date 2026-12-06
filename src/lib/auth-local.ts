@@ -193,7 +193,9 @@ export function profesionalesAgenda(agendas: Record<string, { nombre?: string; e
 
 /* ---------- Personal de enfermería (lo dan de alta los médicos) ---------- */
 /** Persona del equipo con acceso al panel (enfermería, recepción, secretaría, etc.). */
-export type Enfermera = { id: string; nombre: string; documento?: string; activo: boolean; creado: string; creadoPor: string; area?: string; invitacion?: string };
+export type Enfermera = { id: string; nombre: string; documento?: string; activo: boolean; creado: string; creadoPor: string; area?: string; invitacion?: string;
+  /** Datos de contacto del legajo (Recursos Humanos): para entregarle el acceso por WhatsApp o correo. */
+  celular?: string; email?: string };
 export type Personal = Enfermera;
 export const KEY_ENFERMERIA = "gb_enfermeria";
 export function listarEnfermeras(): Enfermera[] {
