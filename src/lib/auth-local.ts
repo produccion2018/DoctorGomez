@@ -7,6 +7,7 @@ import {
   estadoBackend,
   guardarDatoServidor,
   guardarPersonalServidor,
+  eliminarPersonalServidor,
   ingresarServidor,
   verificar2faServidor,
   recuperar2faServidor,
@@ -195,7 +196,11 @@ export function profesionalesAgenda(agendas: Record<string, { nombre?: string; e
 /** Persona del equipo con acceso al panel (enfermería, recepción, secretaría, etc.). */
 export type Enfermera = { id: string; nombre: string; documento?: string; activo: boolean; creado: string; creadoPor: string; area?: string; invitacion?: string;
   /** Datos de contacto del legajo (Recursos Humanos): para entregarle el acceso por WhatsApp o correo. */
-  celular?: string; email?: string };
+  celular?: string; email?: string;
+  /** Archivado (dejó de trabajar en la clínica): no tiene acceso, pero se conservan sus datos para reactivarlo. */
+  archivado?: string; archivadoPor?: string; motivoBaja?: string;
+  /** Permisos personales que tenía al archivarlo (JSON), para restaurarlos si vuelve. */
+  permisosPrevios?: string };
 export type Personal = Enfermera;
 export const KEY_ENFERMERIA = "gb_enfermeria";
 export function listarEnfermeras(): Enfermera[] {
@@ -217,6 +222,22 @@ export function usuarioPorId(id: string): (SessionUser & { rol: Rol }) | null {
   if (!e) return null;
   const area = areaDe(e);
   return { id: e.id, nombre: e.nombre, rol: area === "Enfermería" ? "enfermeria" : "personal", area };
+}
+
+/** Elimina definitivamente a una persona ya archivada (solo su usuario de acceso; los registros clínicos quedan). */
+export async function eliminarPersonalDefinitivo(id: string): Promise<Result> {
+  if (modoServidor()) {
+    const r = await eliminarPersonalServidor({ data: { id } }).catch((e: Error) => ({ ok: false as const, error: e.message }));
+    if (!r.ok) return r;
+    await sincronizarPersonal();
+    if (listarEnfermeras().some((x) => x.id === id)) return { ok: false, error: "El servidor no confirmó la eliminación." };
+    return { ok: true };
+  }
+  const p = listarEnfermeras().find((x) => x.id === id);
+  if (!p?.archivado) return { ok: false, error: "Primero archívela." };
+  localStorage.removeItem(PW_KEY + id);
+  guardarPersonal(listarEnfermeras().filter((x) => x.id !== id));
+  return { ok: true };
 }
 
 /* ---------- Invitaciones del personal (link para crear la contraseña) ---------- */

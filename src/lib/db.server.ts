@@ -66,6 +66,11 @@ export async function db(): Promise<Sql> {
       await sql`ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS email text`;
       // Datos de contacto del personal (los carga Recursos Humanos / administración)
       await sql`ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS celular text`;
+      // Personal archivado (dejó de trabajar): se conservan sus datos para poder reactivarlo
+      await sql`ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS archivado timestamptz`;
+      await sql`ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS archivado_por text`;
+      await sql`ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS motivo_baja text`;
+      await sql`ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS permisos_previos text`;
       await sql`ALTER TABLE sesiones ADD COLUMN IF NOT EXISTS limitada boolean NOT NULL DEFAULT false`;
       // Dos citas activas nunca pueden ocupar el mismo profesional, día y hora (aunque lleguen a la vez)
       try {

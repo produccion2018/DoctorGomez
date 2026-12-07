@@ -222,7 +222,7 @@ function PersonalRRHH({ empleados, setEmpleados, user, log, soloLectura, param }
   const [ver, setVer] = useState<"Activo" | "Retirado">("Activo");
   const [editando, setEditando] = useState<Empleado | "nuevo" | null>(null);
   const [personal] = useDato<Personal[]>(KEY_ENFERMERIA, []);
-  const accesoDe = (e: Empleado) => personal.find((p) => soloDig(p.documento) && soloDig(p.documento) === soloDig(e.documento));
+  const accesoDe = (e: Empleado) => personal.find((p) => !p.archivado && soloDig(p.documento) && soloDig(p.documento) === soloDig(e.documento));
   const lista = empleados
     .filter((e) => e.estado === ver && norm(`${e.nombre} ${e.documento} ${e.cargo} ${e.area}`).includes(norm(q)))
     .sort((a, b) => a.area.localeCompare(b.area) || a.nombre.localeCompare(b.nombre));

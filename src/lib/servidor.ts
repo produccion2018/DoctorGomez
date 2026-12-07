@@ -5,7 +5,9 @@
 import { createServerFn } from "@tanstack/react-start";
 
 export type UsuarioServidor = { id: string; nombre: string; rol: "medico" | "enfermeria" | "personal"; area?: string };
-export type PersonalServidor = { id: string; nombre: string; documento?: string; activo: boolean; creado: string; creadoPor: string; area?: string; invitacion?: string; celular?: string; email?: string };
+export type PersonalServidor = { id: string; nombre: string; documento?: string; activo: boolean; creado: string; creadoPor: string; area?: string; invitacion?: string; celular?: string; email?: string;
+  /** Personal archivado: fecha, quién lo archivó, motivo y los permisos personales que tenía (JSON) para restaurarlos. */
+  archivado?: string; archivadoPor?: string; motivoBaja?: string; permisosPrevios?: string };
 type Resultado<T = object> = ({ ok: true } & T) | { ok: false; error: string };
 
 /** Datos que cualquiera puede leer (se muestran en la web pública). */
@@ -476,8 +478,9 @@ export const listarPersonalServidor = createServerFn({ method: "GET" }).handler(
     return { ok: false, error: (e as Error).message };
   }
   const sql = await db();
-  const filas = (await sql`SELECT id, nombre, area, documento, activo, invitacion, creado, creado_por, celular, email, (hash IS NOT NULL) AS con_clave FROM usuarios WHERE rol <> 'medico' ORDER BY creado`) as {
+  const filas = (await sql`SELECT id, nombre, area, documento, activo, invitacion, creado, creado_por, celular, email, archivado, archivado_por, motivo_baja, permisos_previos, (hash IS NOT NULL) AS con_clave FROM usuarios WHERE rol <> 'medico' ORDER BY creado`) as {
     id: string; nombre: string; area: string | null; documento: string | null; activo: boolean; invitacion: string | null; creado: string; creado_por: string | null; celular: string | null; email: string | null; con_clave: boolean;
+    archivado: string | null; archivado_por: string | null; motivo_baja: string | null; permisos_previos: string | null;
   }[];
   const { nombrePropio } = await import("./auth-local");
   return {
@@ -494,6 +497,10 @@ export const listarPersonalServidor = createServerFn({ method: "GET" }).handler(
       ...(f.invitacion ? { invitacion: f.invitacion } : {}),
       ...(f.celular ? { celular: f.celular } : {}),
       ...(f.email ? { email: f.email } : {}),
+      ...(f.archivado ? { archivado: new Date(f.archivado).toISOString() } : {}),
+      ...(f.archivado_por ? { archivadoPor: f.archivado_por } : {}),
+      ...(f.motivo_baja ? { motivoBaja: f.motivo_baja } : {}),
+      ...(f.permisos_previos ? { permisosPrevios: f.permisos_previos } : {}),
     })),
   };
 });
@@ -516,17 +523,48 @@ export const guardarPersonalServidor = createServerFn({ method: "POST" })
       p.nombre = nombrePropio(String(p.nombre ?? "")).trim();
       const area = p.area ?? "Enfermería";
       const rol = area === "Enfermería" ? "enfermeria" : "personal";
-      await sql`INSERT INTO usuarios (id, nombre, rol, area, documento, activo, invitacion, creado, creado_por, celular, email)
-        VALUES (${p.id}, ${p.nombre}, ${rol}, ${area}, ${p.documento ?? null}, ${p.activo}, ${p.invitacion ?? null}, ${p.creado}, ${p.creadoPor || u.nombre}, ${p.celular ?? null}, ${p.email ?? null})
+      const archivado = p.archivado ? new Date(p.archivado).toISOString() : null;
+      const activo = archivado ? false : p.activo;
+      await sql`INSERT INTO usuarios (id, nombre, rol, area, documento, activo, invitacion, creado, creado_por, celular, email, archivado, archivado_por, motivo_baja, permisos_previos)
+        VALUES (${p.id}, ${p.nombre}, ${rol}, ${area}, ${p.documento ?? null}, ${activo}, ${archivado ? null : (p.invitacion ?? null)}, ${p.creado}, ${p.creadoPor || u.nombre}, ${p.celular ?? null}, ${p.email ?? null},
+          ${archivado}, ${archivado ? (p.archivadoPor ?? u.nombre) : null}, ${archivado ? (p.motivoBaja ?? null) : null}, ${p.permisosPrevios ?? null})
         ON CONFLICT (id) DO UPDATE SET nombre = EXCLUDED.nombre, rol = EXCLUDED.rol, area = EXCLUDED.area, documento = EXCLUDED.documento,
-          activo = EXCLUDED.activo, invitacion = EXCLUDED.invitacion, celular = EXCLUDED.celular, email = COALESCE(EXCLUDED.email, usuarios.email)`;
-      if (!p.activo) await sql`DELETE FROM sesiones WHERE usuario_id = ${p.id}`;
+          activo = EXCLUDED.activo, invitacion = EXCLUDED.invitacion, celular = EXCLUDED.celular, email = COALESCE(EXCLUDED.email, usuarios.email),
+          archivado = EXCLUDED.archivado, archivado_por = EXCLUDED.archivado_por, motivo_baja = EXCLUDED.motivo_baja, permisos_previos = EXCLUDED.permisos_previos`;
+      if (!activo) await sql`DELETE FROM sesiones WHERE usuario_id = ${p.id}`;
+      // Archivado = sin ningún acceso: se anula la contraseña y el 2FA (al reactivarlo crea una nueva con su link)
+      if (archivado) await sql`UPDATE usuarios SET hash = NULL, totp = NULL, totp_ok = false, respaldo = NULL WHERE id = ${p.id} AND (hash IS NOT NULL OR totp IS NOT NULL)`;
     }
     for (const id of data.resetear ?? []) {
       if (ADMINS_IDS.includes(id)) continue;
       await sql`UPDATE usuarios SET hash = NULL, totp = NULL, totp_ok = false, respaldo = NULL WHERE id = ${id}`;
       await sql`DELETE FROM sesiones WHERE usuario_id = ${id}`;
     }
+    return { ok: true };
+  });
+
+/** Elimina DEFINITIVAMENTE a una persona del personal. Solo si antes fue archivada.
+ *  Borra únicamente su usuario de acceso (y sus sesiones); las historias clínicas, notas, citas y nómina
+ *  guardan el nombre de quien las hizo, así que no se pierde ningún registro. */
+export const eliminarPersonalServidor = createServerFn({ method: "POST" })
+  .validator((d: { id: string }) => d)
+  .handler(async ({ data }): Promise<Resultado> => {
+    const { db } = await modulo();
+    let u: UsuarioServidor;
+    try {
+      u = await (await acceso()).exigirDireccion();
+    } catch (e) {
+      return { ok: false, error: (e as Error).message };
+    }
+    if (ADMINS_IDS.includes(data.id)) return { ok: false, error: "Los médicos administradores no se pueden eliminar." };
+    const sql = await db();
+    const f = (await sql`SELECT nombre, area, documento, archivado FROM usuarios WHERE id = ${data.id} AND rol <> 'medico'`) as { nombre: string; area: string | null; documento: string | null; archivado: string | null }[];
+    if (!f[0]) return { ok: false, error: "Esa persona ya no está en el sistema." };
+    if (!f[0].archivado) return { ok: false, error: "Primero archívela; la eliminación definitiva solo se hace desde «Personal archivado»." };
+    await sql`DELETE FROM usuarios WHERE id = ${data.id}`;
+    const quedo = (await sql`SELECT 1 FROM usuarios WHERE id = ${data.id}`) as unknown[];
+    if (quedo.length) return { ok: false, error: "La base de datos no confirmó la eliminación. Intente de nuevo." };
+    await (await acceso()).auditar(u.nombre, "Personal eliminado definitivamente", `${f[0].nombre} · ${f[0].area ?? "Enfermería"}${f[0].documento ? ` · C.C. ${f[0].documento}` : ""}`);
     return { ok: true };
   });
 

@@ -1,11 +1,11 @@
 import { Fragment, useEffect, useMemo, useState, type Dispatch, type FormEvent, type SetStateAction } from "react";
 import { subirAudioServidor, firmaSubidaMusica, verErroresSistema, limpiarErroresSistema } from "@/lib/servidor";
 import type { LucideIcon } from "lucide-react";
-import { Play, Pause, SkipBack, SkipForward, Sparkles, Volume2, Loader2, ListChecks, Landmark, Globe, Music2, Upload, ChevronUp, Phone, Activity, AlertTriangle, X, ArrowRight, ArrowUpRight, Ban, Bot, Building2, CalendarDays, Check, ChevronDown, ClipboardList, Clock, Eye, FileText, KeyRound, Lock, Pencil, Plus, Receipt, Search, Send, ShieldCheck, Trash2, UserCog, Users, Copy, Mail, Smartphone, UserRound, CheckCircle2, ChevronRight, Megaphone, Wallet, RefreshCw, UserPlus, FileSpreadsheet, CalendarX, Share2, Instagram, Facebook, Youtube, Linkedin, Fingerprint, ShieldAlert, RotateCcw, MapPin, IdCard, MonitorDown, LayoutDashboard } from "lucide-react";
+import { Play, Pause, SkipBack, SkipForward, Sparkles, Volume2, Loader2, ListChecks, Landmark, Globe, Music2, Upload, ChevronUp, Phone, Activity, AlertTriangle, X, ArrowRight, ArrowUpRight, Ban, Bot, Building2, CalendarDays, Check, ChevronDown, ClipboardList, Clock, Eye, FileText, KeyRound, Lock, Pencil, Plus, Receipt, Search, Send, ShieldCheck, Trash2, UserCog, Users, Copy, Mail, Smartphone, UserRound, CheckCircle2, ChevronRight, Megaphone, Wallet, RefreshCw, UserPlus, FileSpreadsheet, CalendarX, Share2, Instagram, Facebook, Youtube, Linkedin, Fingerprint, ShieldAlert, RotateCcw, MapPin, IdCard, MonitorDown, LayoutDashboard, Archive } from "lucide-react";
 import { toast } from "sonner";
 import { confirmar as preguntar } from "@/components/confirmar";
 import { Button } from "@/components/ui/button";
-import { ADMINS, estadoSeguridad, iniciar2fa, confirmar2fa, desactivar2fa, guardarEmail, restablecer2fa, cambiarClave, cerrarSesion, hora12, modoServidor, useDato, nuevoId, NOMBRES_DIA, KEY_SUCURSALES, sucursalesDe, type Sucursal, nombrePropio, KEY_PADRON, KEY_FIRMAS, KEY_INTEROP, type Interop, type PacienteClinica, KEY_EVOLUCIONES, KEY_ENFERMERIA, tieneClave, borrarClave, type Personal, areaDe, linkInvitacion, nuevoTokenInvitacion, invitarEquipoPorCorreo, type Evolucion, isoDe, type Evento, type SessionUser, KEY_SITIO, sitioDe, resumenHorarioClinica, COLORES_PISTA, type DatosSitio, type DiaClinica } from "@/lib/auth-local";
+import { ADMINS, estadoSeguridad, iniciar2fa, confirmar2fa, desactivar2fa, guardarEmail, restablecer2fa, cambiarClave, cerrarSesion, hora12, modoServidor, useDato, nuevoId, NOMBRES_DIA, KEY_SUCURSALES, sucursalesDe, type Sucursal, nombrePropio, KEY_PADRON, KEY_FIRMAS, KEY_INTEROP, type Interop, type PacienteClinica, KEY_EVOLUCIONES, KEY_ENFERMERIA, tieneClave, borrarClave, eliminarPersonalDefinitivo, leerDato, KEY_TRIAGE, KEY_NOTAS_ENF, type Personal, areaDe, linkInvitacion, nuevoTokenInvitacion, invitarEquipoPorCorreo, type Evolucion, isoDe, type Evento, type SessionUser, KEY_SITIO, sitioDe, resumenHorarioClinica, COLORES_PISTA, type DatosSitio, type DiaClinica } from "@/lib/auth-local";
 import { MODULOS, SEED_PERMISOS, nivelDe, nivelPersona, clavePersona, mk, type Nivel, type Permisos } from "@/lib/permisos";
 import { AREAS, Area, Avatar, Campo, ESPECIALIDADES_MED, Interruptor, Kpi, LogFn, MIPRES_URL, Modal, NIVELES, Seccion, Turno, Vacio, descargarExcel, diaLocal, edadDe, fechaCorta, fechaDe, fechaHora, fechaLarga, horaDeIso, iniciales, inp, nombreCorto, norm, puede, rangoTxt, usePacientesClinica, useVerMas } from "./comun";
 
@@ -685,8 +685,83 @@ export function PersonalEquipo({ user, log, areaFija }: { user: SessionUser; log
     toast.success(`${n.nombre.split(" ")[0]} vuelve a tener los permisos de ${areaDe(n)}.`);
   };
   const origen = typeof window === "undefined" ? "" : window.location.origin;
-  const visibles = (areaFija ? lista.filter((x) => areaDe(x) === areaFija) : lista).slice().sort((a, b) => areaDe(a).localeCompare(areaDe(b)) || a.nombre.localeCompare(b.nombre));
+  /* ---- Bajas: archivar (se conservan los datos), reactivar y eliminar definitivamente ---- */
+  const puedeBajas = user.rol === "medico" || user.area === "Dirección general";
+  const [buscar, setBuscar] = useState("");
+  const [bajaDe, setBajaDe] = useState<Personal | null>(null);
+  const [motivoBaja, setMotivoBaja] = useState("");
+  const [reactivarDe, setReactivarDe] = useState<Personal | null>(null);
+  const [areaReac, setAreaReac] = useState("");
+  const [restaurarPerm, setRestaurarPerm] = useState(true);
+  const [borrarDe, setBorrarDe] = useState<Personal | null>(null);
+  const [confirmaTxt, setConfirmaTxt] = useState("");
+  const [borrando, setBorrando] = useState(false);
+  const [verArchivados, setVerArchivados] = useState(false);
+  const delArea = areaFija ? lista.filter((x) => areaDe(x) === areaFija) : lista;
+  const archivados = delArea.filter((x) => x.archivado).sort((a, b) => (b.archivado ?? "").localeCompare(a.archivado ?? ""));
+  const qN = norm(buscar.trim());
+  const coincide = (x: Personal) => !qN || norm(`${x.nombre} ${x.documento ?? ""} ${areaDe(x)} ${x.celular ?? ""} ${x.email ?? ""}`).includes(qN) || (!!soloDigitos(buscar) && soloDigitos(x.documento).includes(soloDigitos(buscar)));
+  const enEquipo = delArea.filter((x) => !x.archivado);
+  const visibles = enEquipo.filter(coincide).slice().sort((a, b) => areaDe(a).localeCompare(areaDe(b)) || a.nombre.localeCompare(b.nombre));
+  const archivadosVis = archivados.filter(coincide);
   const vmPer = useVerMas(visibles, 5);
+  /** Registros que esa persona hizo (no se borran nunca: guardan su nombre). */
+  const registrosDe = (n: Personal) => {
+    const tri = leerDato<{ enfermeraId?: string }[]>(KEY_TRIAGE, []).filter((x) => x.enfermeraId === n.id).length;
+    const notas = leerDato<{ enfermeraId?: string }[]>(KEY_NOTAS_ENF, []).filter((x) => x.enfermeraId === n.id).length;
+    return { tri, notas };
+  };
+  const archivar = () => {
+    const n = bajaDe;
+    if (!n) return;
+    const previos = permisos[clavePersona(n.id)];
+    if (previos) setPermisos((p) => { const out = { ...p }; delete out[clavePersona(n.id)]; return out; });
+    const arch = JSON.parse(JSON.stringify({ ...n, activo: false, invitacion: undefined, archivado: new Date().toISOString(), archivadoPor: user.nombre, motivoBaja: motivoBaja.trim() || undefined, permisosPrevios: previos ? JSON.stringify(previos) : undefined })) as Personal;
+    setLista((l) => l.map((x) => (x.id === n.id ? arch : x)));
+    if (!modoServidor()) borrarClave(n.id);
+    if (entrega?.id === n.id) setEntrega(null);
+    if (verPermisos === n.id) setVerPermisos(null);
+    log("Personal archivado (dejó de trabajar)", `${n.nombre} · ${areaDe(n)}${motivoBaja.trim() ? ` · ${motivoBaja.trim()}` : ""}`);
+    toast.success(`${n.nombre} salió de la lista activa y ya no puede entrar. Sus datos quedan en «Personal archivado».`);
+    setBajaDe(null);
+    setMotivoBaja("");
+  };
+  const abrirReactivar = (n: Personal) => { setReactivarDe(n); setAreaReac(areaFija ?? areaDe(n)); setRestaurarPerm(true); };
+  const reactivar = () => {
+    const n = reactivarDe;
+    if (!n) return;
+    const otro = lista.find((x) => x.id !== n.id && !x.archivado && soloDigitos(n.documento) && soloDigitos(x.documento) === soloDigitos(n.documento));
+    if (otro) return void toast.error(`La cédula ${n.documento} ya está en uso por ${otro.nombre} en el equipo activo.`);
+    const { archivado: _a, archivadoPor: _b, motivoBaja: _c, permisosPrevios, ...resto } = n;
+    const act = JSON.parse(JSON.stringify({ ...resto, area: areaReac, activo: true, invitacion: nuevoTokenInvitacion() })) as Personal;
+    setLista((l) => l.map((x) => (x.id === n.id ? act : x)));
+    let restaurados = false;
+    if (restaurarPerm && permisosPrevios && areaReac === areaDe(n)) {
+      try {
+        const prev = JSON.parse(permisosPrevios) as Permisos[string];
+        setPermisos((p) => ({ ...p, [clavePersona(n.id)]: prev }));
+        restaurados = true;
+      } catch { /* permisos guardados ilegibles: queda con los de su departamento */ }
+    }
+    setNuevoLink(linkInvitacion(act, origen), act);
+    setReactivarDe(null);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    log("Personal reactivado", `${n.nombre} · ${areaReac}${restaurados ? " · con sus permisos personales anteriores" : ` · permisos de ${areaReac}`}`);
+    toast.success(`${n.nombre} volvió al equipo. Entréguele el link para que cree una contraseña nueva.`);
+  };
+  const eliminarDefinitivo = async () => {
+    const n = borrarDe;
+    if (!n || norm(confirmaTxt.trim()) !== "eliminar") return;
+    setBorrando(true);
+    const r = await eliminarPersonalDefinitivo(n.id);
+    setBorrando(false);
+    if (!r.ok) return void toast.error(r.error);
+    setPermisos((p) => { if (!p[clavePersona(n.id)]) return p; const out = { ...p }; delete out[clavePersona(n.id)]; return out; });
+    log("Personal eliminado definitivamente", `${n.nombre} · ${areaDe(n)}${n.documento ? ` · C.C. ${n.documento}` : ""}`);
+    toast.success(`${n.nombre} fue eliminada del sistema. Sus registros clínicos y administrativos se conservan.`);
+    setBorrarDe(null);
+    setConfirmaTxt("");
+  };
 
   const mensaje = (p: Personal) =>
     `Hola ${p.nombre.replace(/^(Enf\.|Lic\.|Sr\.|Sra\.)\s*/i, "").split(" ")[0]}, le damos acceso al ${panelDeArea(areaDe(p))} del Centro HEGO.\n\n1. Entre a este link y cree su contraseña (sirve una sola vez):\n${linkInvitacion(p, origen)}\n\n2. Para entrar después: ${origen}/login → "Equipo" → ${p.documento ? `su cédula (${p.documento})` : "su nombre"} y su contraseña.\n\n3. Puede instalar HEGO como app: en la computadora con el ícono "Instalar" de la barra de direcciones (Chrome o Edge); en el celular con "Agregar a pantalla de inicio".`;
@@ -727,6 +802,7 @@ export function PersonalEquipo({ user, log, areaFija }: { user: SessionUser; log
     const docLimpio = soloDigitos(doc);
     if (docLimpio.length < 5) return void toast.error("Escriba el número de documento: es el usuario con el que va a entrar.");
     const repetido = lista.find((x) => soloDigitos(x.documento) === docLimpio);
+    if (repetido?.archivado) { setVerArchivados(true); return void toast.error(`Ese documento es de ${repetido.nombre}, que está archivada. Reactívela desde «Personal archivado» para no cargarla de nuevo.`); }
     if (repetido) return void toast.error(`Ese documento ya es de ${repetido.nombre} (${areaDe(repetido)}). Búsquela en la lista.`);
     if (cel.trim() && !waNumero(cel)) return void toast.error("Revise el celular: 10 dígitos empezando por 3.");
     const n = JSON.parse(JSON.stringify({ id: `enf-${nuevoId()}`, nombre: nombre.trim(), documento: docLimpio, area, activo: true, creado: new Date().toISOString(), creadoPor: user.nombre, invitacion: nuevoTokenInvitacion(), celular: soloDigitos(cel) || undefined, email: mail.trim() || undefined })) as Personal;
@@ -749,10 +825,10 @@ export function PersonalEquipo({ user, log, areaFija }: { user: SessionUser; log
   };
 
   const resumen = {
-    total: visibles.length,
-    activos: visibles.filter((x) => x.activo && tieneClave(x.id)).length,
-    pendientes: visibles.filter((x) => x.activo && !tieneClave(x.id)).length,
-    bloqueados: visibles.filter((x) => !x.activo).length,
+    total: enEquipo.length,
+    activos: enEquipo.filter((x) => x.activo && tieneClave(x.id)).length,
+    pendientes: enEquipo.filter((x) => x.activo && !tieneClave(x.id)).length,
+    bloqueados: enEquipo.filter((x) => !x.activo).length,
   };
   const EST = {
     Activo: { pill: "bg-emerald-50 text-emerald-700 ring-emerald-200 dark:bg-emerald-500/10 dark:text-emerald-300 dark:ring-emerald-500/25", dot: "bg-emerald-500", barra: "bg-emerald-500" },
@@ -768,7 +844,7 @@ export function PersonalEquipo({ user, log, areaFija }: { user: SessionUser; log
       sub={areaFija ? "Alta del equipo y link para que cada persona cree su contraseña" : "Cada persona entra con los permisos de su departamento"}
     >
       {/* Resumen */}
-      {visibles.length > 0 && (
+      {enEquipo.length > 0 && (
         <div className="mb-5 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
           {[
             { l: "En el equipo", v: resumen.total, i: Users, c: "text-[rgb(var(--acc))] bg-[rgba(var(--acc),.1)]" },
@@ -884,8 +960,21 @@ export function PersonalEquipo({ user, log, areaFija }: { user: SessionUser; log
         );
       })()}
 
+      {(enEquipo.length > 3 || archivados.length > 0) && (
+        <div className="mb-3 flex flex-wrap items-center gap-2">
+          <div className="relative min-w-[220px] flex-1">
+            <Search className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+            <input value={buscar} onChange={(e) => setBuscar(e.target.value)} placeholder="Buscar por nombre, cédula o área…" className={inp + " bg-card pl-10"} />
+          </div>
+          {archivados.length > 0 && (
+            <button type="button" onClick={() => setVerArchivados((v) => !v)} className={`inline-flex h-11 items-center gap-1.5 rounded-xl px-3.5 text-xs font-semibold ring-1 transition ${verArchivados ? "bg-slate-700 text-white ring-transparent" : "bg-card text-muted-foreground ring-border hover:text-foreground"}`}>
+              <Archive className="size-4" /> Personal archivado ({archivados.length})
+            </button>
+          )}
+        </div>
+      )}
       {visibles.length === 0 ? (
-        <Vacio icon={UserCog} texto="Todavía no hay personal con acceso. Dele acceso arriba y envíele el link de invitación." />
+        <Vacio icon={UserCog} texto={qN && enEquipo.length ? "Nadie del equipo activo coincide con la búsqueda." : "Todavía no hay personal con acceso. Dele acceso arriba y envíele el link de invitación."} />
       ) : (
         <ul className="space-y-3">
           {vmPer.items.map((n) => {
@@ -936,6 +1025,11 @@ export function PersonalEquipo({ user, log, areaFija }: { user: SessionUser; log
                     >
                       {n.activo ? <><Ban className="size-3.5" /> Bloquear</> : <><CheckCircle2 className="size-3.5" /> Habilitar</>}
                     </button>
+                    {puedeBajas && (
+                      <button onClick={() => { setBajaDe(n); setMotivoBaja(""); }} title="Dejó de trabajar en la clínica: sale de la lista activa y se archiva" className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-card px-3.5 text-xs font-semibold text-red-600 ring-1 ring-red-200 transition hover:bg-red-50 dark:ring-red-500/30 dark:hover:bg-red-500/10">
+                        <Trash2 className="size-3.5" /> Eliminar
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -1008,6 +1102,126 @@ export function PersonalEquipo({ user, log, areaFija }: { user: SessionUser; log
           {vmPer.boton && <li className="list-none">{vmPer.boton}</li>}
         </ul>
       )}
+      {verArchivados && archivados.length > 0 && (
+        <div className="mt-6 rounded-2xl bg-slate-50 p-4 ring-1 ring-slate-200 dark:bg-white/[.03] dark:ring-white/10">
+          <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <p className="flex items-center gap-2 text-sm font-semibold"><Archive className="size-4 text-slate-600" /> Personal archivado · inactivo</p>
+              <p className="text-xs text-muted-foreground">Dejaron de trabajar en la clínica. No pueden entrar, pero sus datos se conservan: si vuelven, reactívelos sin cargarlos de nuevo.</p>
+            </div>
+            <button type="button" onClick={() => setVerArchivados(false)} aria-label="Cerrar" className="rounded-lg p-1.5 text-muted-foreground hover:bg-slate-100 dark:hover:bg-white/10"><X className="size-4" /></button>
+          </div>
+          {archivadosVis.length === 0 ? (
+            <p className="py-4 text-center text-xs text-muted-foreground">Nadie archivado coincide con la búsqueda.</p>
+          ) : (
+            <ul className="space-y-2">
+              {archivadosVis.map((n) => (
+                <li key={n.id} className="flex flex-wrap items-center gap-3 rounded-xl bg-card p-3 ring-1 ring-border/70 dark:ring-white/10">
+                  <div className="opacity-60 grayscale"><Avatar nombre={n.nombre} size="size-10" /></div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-sm font-semibold text-muted-foreground">{n.nombre}</p>
+                      <span className="rounded-full bg-slate-200 px-2 py-0.5 text-[11px] font-semibold text-slate-700 dark:bg-white/10 dark:text-slate-300">Inactivo</span>
+                      <span className="rounded-full bg-secondary px-2 py-0.5 text-[11px] font-semibold text-muted-foreground">{areaDe(n)}</span>
+                      {n.permisosPrevios && <span className="rounded-full bg-violet-50 px-2 py-0.5 text-[11px] font-semibold text-violet-700 dark:bg-violet-500/10 dark:text-violet-300">Tenía permisos personalizados</span>}
+                    </div>
+                    <p className="mt-0.5 flex flex-wrap gap-x-3 text-xs text-muted-foreground">
+                      {n.documento && <span>C.C. {n.documento}</span>}
+                      {n.celular && <span>{n.celular}</span>}
+                      <span>Archivado el {fechaHora(n.archivado ?? "")}{n.archivadoPor ? ` por ${nombreCorto(n.archivadoPor)}` : ""}</span>
+                      {n.motivoBaja && <span>Motivo: {n.motivoBaja}</span>}
+                    </p>
+                  </div>
+                  {puedeBajas && (
+                    <div className="flex shrink-0 items-center gap-2">
+                      <button onClick={() => abrirReactivar(n)} className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[rgb(var(--acc))] px-3.5 text-xs font-semibold text-white shadow-md shadow-[rgba(var(--acc),.25)] hover:opacity-90"><RotateCcw className="size-3.5" /> Reactivar</button>
+                      <button onClick={() => { setBorrarDe(n); setConfirmaTxt(""); }} className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-card px-3 text-xs font-semibold text-red-600 ring-1 ring-red-200 hover:bg-red-50 dark:ring-red-500/30 dark:hover:bg-red-500/10"><Trash2 className="size-3.5" /> Eliminar definitivamente</button>
+                    </div>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+
+      {bajaDe && (
+        <Modal titulo={`Eliminar a ${bajaDe.nombre} de la lista activa`} onCerrar={() => setBajaDe(null)} ancho="max-w-lg">
+          <div className="space-y-4 text-sm">
+            <p className="text-muted-foreground">Úselo cuando la persona deja de trabajar en la clínica.</p>
+            <ul className="space-y-1.5 rounded-xl bg-secondary/50 p-3 text-xs dark:bg-white/5">
+              <li className="flex gap-2"><Ban className="mt-0.5 size-3.5 shrink-0 text-red-600" /> Sale de la lista de usuarios habilitados y pierde todos sus permisos: se anulan su contraseña, sus sesiones abiertas y su link de invitación.</li>
+              <li className="flex gap-2"><Archive className="mt-0.5 size-3.5 shrink-0 text-slate-600" /> Sus datos (nombre, cédula, contacto, área{propios(bajaDe.id) ? " y sus permisos personalizados" : ""}) quedan guardados en «Personal archivado» para reactivarla si vuelve.</li>
+              <li className="flex gap-2"><ShieldCheck className="mt-0.5 size-3.5 shrink-0 text-emerald-600" /> No se borra ningún registro clínico ni administrativo que haya hecho.</li>
+            </ul>
+            <Campo label="Motivo (opcional)">
+              <input value={motivoBaja} onChange={(e) => setMotivoBaja(e.target.value)} placeholder="Ej.: renuncia, fin de contrato, licencia larga…" className={inp} />
+            </Campo>
+            <div className="flex flex-wrap justify-end gap-2">
+              <Button variant="outline" className="rounded-xl" onClick={() => setBajaDe(null)}>Cancelar</Button>
+              <Button className="rounded-xl bg-red-600 text-white hover:bg-red-700" onClick={archivar}><Archive className="size-4" /> Quitar de la lista y archivar</Button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {reactivarDe && (
+        <Modal titulo={`Reactivar a ${reactivarDe.nombre}`} onCerrar={() => setReactivarDe(null)} ancho="max-w-lg">
+          <div className="space-y-4 text-sm">
+            <p className="text-muted-foreground">Vuelve a la lista activa con sus datos guardados. Como su contraseña anterior se anuló, se genera un link nuevo para que cree otra.</p>
+            {!areaFija && (
+              <Campo label="Área en la que vuelve">
+                <select value={areaReac} onChange={(e) => setAreaReac(e.target.value)} className={inp}>
+                  {AREAS.map((a) => <option key={a.nombre} value={a.nombre}>{a.nombre}</option>)}
+                </select>
+              </Campo>
+            )}
+            {reactivarDe.permisosPrevios ? (
+              areaReac === areaDe(reactivarDe) ? (
+                <label className="flex items-start gap-2 rounded-xl bg-violet-50 p-3 text-xs ring-1 ring-violet-200 dark:bg-violet-500/10 dark:ring-violet-500/30">
+                  <input type="checkbox" checked={restaurarPerm} onChange={(e) => setRestaurarPerm(e.target.checked)} className="mt-0.5" />
+                  <span>Devolverle los permisos personalizados que tenía. Si lo desmarca, entra con los permisos de {areaReac}.</span>
+                </label>
+              ) : (
+                <p className="rounded-xl bg-secondary/50 p-3 text-xs text-muted-foreground">Cambió de área: entra con los permisos de {areaReac}. Después puede ajustarlos con el botón Permisos.</p>
+              )
+            ) : (
+              <p className="rounded-xl bg-secondary/50 p-3 text-xs text-muted-foreground">Entra con los permisos de {areaReac}. Después puede ajustarlos con el botón Permisos.</p>
+            )}
+            <div className="flex flex-wrap justify-end gap-2">
+              <Button variant="outline" className="rounded-xl" onClick={() => setReactivarDe(null)}>Cancelar</Button>
+              <Button className="rounded-xl" onClick={reactivar}><RotateCcw className="size-4" /> Reactivar y generar link</Button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {borrarDe && (() => {
+        const reg = registrosDe(borrarDe);
+        const ok = norm(confirmaTxt.trim()) === "eliminar";
+        return (
+          <Modal titulo="Eliminación definitiva" onCerrar={() => !borrando && setBorrarDe(null)} ancho="max-w-lg">
+            <div className="space-y-4 text-sm">
+              <div className="flex gap-3 rounded-xl bg-red-50 p-3 text-red-800 ring-1 ring-red-200 dark:bg-red-500/10 dark:text-red-200 dark:ring-red-500/30">
+                <AlertTriangle className="mt-0.5 size-5 shrink-0" />
+                <p>Se borra para siempre el usuario de <b>{borrarDe.nombre}</b>{borrarDe.documento ? ` (C.C. ${borrarDe.documento})` : ""}: ya no se podrá reactivar y, si vuelve, habrá que cargarla de nuevo. Esto no se puede deshacer.</p>
+              </div>
+              <div className="rounded-xl bg-secondary/50 p-3 text-xs dark:bg-white/5">
+                <p className="mb-1 font-semibold">Lo que se conserva</p>
+                <p className="text-muted-foreground">Los registros que hizo quedan intactos con su nombre{reg.tri || reg.notas ? `: ${[reg.tri ? `${reg.tri} triage${reg.tri === 1 ? "" : "s"}` : "", reg.notas ? `${reg.notas} nota${reg.notas === 1 ? "" : "s"} de enfermería` : ""].filter(Boolean).join(" y ")}` : ""}, además de historias clínicas, citas, auditoría y su legajo de Recursos Humanos y nómina.</p>
+              </div>
+              <Campo label='Para confirmar, escriba "ELIMINAR"'>
+                <input value={confirmaTxt} onChange={(e) => setConfirmaTxt(e.target.value)} placeholder="ELIMINAR" className={inp} autoFocus />
+              </Campo>
+              <div className="flex flex-wrap justify-end gap-2">
+                <Button variant="outline" className="rounded-xl" disabled={borrando} onClick={() => setBorrarDe(null)}>Cancelar</Button>
+                <Button className="rounded-xl bg-red-600 text-white hover:bg-red-700" disabled={!ok || borrando} onClick={() => void eliminarDefinitivo()}>{borrando ? <Loader2 className="size-4 animate-spin" /> : <Trash2 className="size-4" />} Eliminar definitivamente</Button>
+              </div>
+            </div>
+          </Modal>
+        );
+      })()}
+
       <p className="mt-5 flex items-center gap-2 rounded-xl bg-secondary/40 px-3.5 py-2.5 text-[11px] text-muted-foreground dark:bg-white/[.03]"><ShieldCheck className="size-3.5 shrink-0 text-[rgb(var(--acc))]" />{areaFija ? `Los módulos que ve se configuran en Permisos y accesos → ${areaFija}.` : "Cada persona tiene los permisos de su departamento. Con el botón Permisos puede ver y cambiar los de una persona en particular."}</p>
     </Seccion>
   );
