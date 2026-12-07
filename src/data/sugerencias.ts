@@ -2,6 +2,15 @@
  * Sugerencias para el texto predictivo de la historia clínica.
  * Son frases de uso habitual en la consulta en Colombia; el médico siempre puede escribir libre.
  */
+/** Nombre PROVISIONAL de la especialidad cardiovascular: pendiente de confirmación del cliente.
+ *  Para definir el nombre definitivo, cambiar solo este texto. */
+export const ESPECIALIDAD_CARDIOVASCULAR = "Salud cardiovascular";
+
+/** Especialidades de consulta, en el orden en que se ofrecen en los formularios del panel. */
+export const ESPECIALIDADES_CONSULTA = [
+  "Medicina Interna", "Nefrología", "Cardiología", "Cardiología Crítica", "Cardiología del Deporte", ESPECIALIDAD_CARDIOVASCULAR,
+];
+
 export const MOTIVOS_CONSULTA = [
   "Control", "Primera vez", "Control de hipertensión arterial", "Control de diabetes mellitus", "Control de enfermedad renal crónica",
   "Control posoperatorio", "Lectura de exámenes", "Lectura de estudios", "Renovación de fórmula", "Dolor torácico", "Disnea", "Palpitaciones",
@@ -9,6 +18,7 @@ export const MOTIVOS_CONSULTA = [
   "Fatiga", "Pérdida de peso", "Dolor lumbar", "Dolor articular", "Disuria", "Hematuria", "Oliguria", "Valoración prequirúrgica",
   "Chequeo preventivo", "Valoración cardiovascular", "Seguimiento de tratamiento", "Ajuste de medicación", "Resultado de Holter",
   "Resultado de MAPA", "Resultado de ecocardiograma", "Valoración para actividad física",
+  "Control de Medicina Interna", "Control de Nefrología", "Control de Cardiología", `Control de ${ESPECIALIDAD_CARDIOVASCULAR.toLowerCase()}`,
 ];
 
 export const SINTOMAS = [

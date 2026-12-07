@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { ADMINS, ADMIN_IDS, profesionalesAgenda, especialidadesDe, claveNombre, type RangoDia, sesionActual, guardarYConfirmar, hora12, bloquesDe, horasDeBloque, servicioEn, type BloqueAgenda, useDato, leerDato, agendaDe, horariosDelDia, rangoDia, atiendeEl, proximosDias, resumenAgenda, NOMBRES_DIA, KEY_AGENDA, ahoraClinica, yaPaso, GRACIA_CITA_MIN, KEY_PAPELERA, type ItemPapelera, nombrePropio, limpiarDoc, KEY_ENFERMERIA, type Personal, areaDe, isoDe, type AgendaDoctor, type Agendas, type SessionUser } from "@/lib/auth-local";
 import { DOCTORS, ESPECIALIDADES } from "@/data/clinic";
 import { KEY_ESTUDIOS_DX, type EstudioDx } from "@/lib/estudios";
-import { Avatar, Campo, ESTADOS, ESTADO_CLASE, ESTADO_DOT, Estadito, Estado, FocoTurnos, Interruptor, LogFn, Modal, Seccion, SedeCtx, Turno, Vacio, abrirIA, cruceCita, esAreaMedica, esProcedimiento, fechaCorta, fechaHora, fechaISO, fotoDe, hoy, iniciales, inp, maniana, nombreCorto, norm, num, uid, useAgendasSede, usePacientesClinica, waDe } from "./comun";
+import { Avatar, Campo, ESTADOS, ESTADO_CLASE, ESTADO_DOT, Estadito, Estado, FocoTurnos, Interruptor, LogFn, Modal, NOMBRES_ESPECIALIDADES, Seccion, SedeCtx, Turno, Vacio, abrirIA, cruceCita, esAreaMedica, esProcedimiento, fechaCorta, fechaHora, fechaISO, fotoDe, hoy, iniciales, inp, maniana, nombreCorto, norm, num, uid, useAgendasSede, usePacientesClinica, waDe } from "./comun";
 
 
 function HoraChip({ hora, className = "" }: { hora: string; className?: string }) {
@@ -1414,7 +1414,7 @@ export function HorariosTab({ user, log, puedeEditarOtros, inicial = null }: { u
               <input value={nuevo.nombre} onChange={(e) => setNuevo({ ...nuevo, nombre: e.target.value })} placeholder="Nombre del profesional" list="personal-medico" className={inp + " h-10"} />
               <datalist id="personal-medico">{personal.filter((p) => p.activo && esAreaMedica(areaDe(p))).map((p) => <option key={p.id} value={p.nombre} />)}</datalist>
               <input value={nuevo.especialidad} onChange={(e) => setNuevo({ ...nuevo, especialidad: e.target.value })} placeholder="Especialidades (separe con coma: Medicina Interna, Cardiología)" list="especialidades-web" className={inp + " h-10"} />
-              <datalist id="especialidades-web">{ESPECIALIDADES.map((e) => <option key={e.slug} value={e.nombre} />)}</datalist>
+              <datalist id="especialidades-web">{NOMBRES_ESPECIALIDADES.map((e) => <option key={e} value={e} />)}</datalist>
               <div className="flex gap-2">
                 <Button type="button" onClick={agregarProfesional} className="h-9 flex-1 rounded-xl"><Plus className="size-4" /> Agregar a la agenda</Button>
                 <Button type="button" variant="ghost" onClick={() => setAgregando(false)} className="h-9 rounded-xl">Cancelar</Button>

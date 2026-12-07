@@ -11,7 +11,7 @@ import { toast } from "sonner";
 import { confirmar as preguntar } from "@/components/confirmar";
 import { Button } from "@/components/ui/button";
 import { ADMINS, hora12, profesionalesAgenda, useDato, KEY_DERIVACIONES, type Derivacion, KEY_PADRON, ANTECEDENTES, type PacienteClinica, nuevoId, KEY_AGENDA, KEY_ESTUDIOS, KEY_DOCUMENTOS, CATEGORIAS_DOC, subirDocumento, abrirDocumento, codigoReceta, exportarPaciente, borrarDocumento, type DocumentoPaciente, nombrePropio, KEY_CONTROLES, clasificarPresion, KEY_RECETAS, KEY_FIRMAS, KEY_LAB, type Receta, type ItemReceta, type PedidoLab, KEY_MEDICACION, KEY_EVOLUCIONES, KEY_TRIAGE, KEY_NOTAS_ENF, type NotaEnfermeria, type Triage, type NivelTriage, type Evolucion, type Medicamento, type Estudio, type Control, isoDe, type Agendas, type SessionUser } from "@/lib/auth-local";
-import { listaAlergias, ACCIONES_ENF, AccionEnf, Avatar, BuscadorMedicamento, COLOR_NOTA, Campo, ChipsSignos, Cie, EstadoNota, GrillaSignos, Kpi, LogFn, Modal, NOMBRES_ESPECIALIDADES, PacienteHC, SIN_ESPECIALIDAD, Seccion, TONO_HC, TextoPredictivo, Turno, Vacio, calcularImc, datosMedico, diaLocal, dxDe, edadDe, especialidadDe, estadoPanel, fechaCorta, fechaDe, fechaHora, fueraDeRango, horaDeIso, htmlReceta, imprimirHtml, iniciales, inp, limpiarTextoNota, nombreCorto, norm, num, puede, usePacientesClinica, useVerMas } from "./comun";
+import { listaAlergias, ACCIONES_ENF, AccionEnf, Avatar, BuscadorMedicamento, COLOR_NOTA, Campo, ChipsSignos, Cie, EstadoNota, GrillaSignos, Kpi, LogFn, Modal, NOMBRES_ESPECIALIDADES, PacienteHC, SIN_ESPECIALIDAD, Seccion, TONO_HC, TextoPredictivo, Turno, Vacio, calcularImc, datosMedico, diaLocal, dxDe, edadDe, especialidadDe, estadoPanel, sugerirEspecialidad, fechaCorta, fechaDe, fechaHora, fueraDeRango, horaDeIso, htmlReceta, imprimirHtml, iniciales, inp, limpiarTextoNota, nombreCorto, norm, num, puede, usePacientesClinica, useVerMas } from "./comun";
 import { VentanaRegistroEnf, VentanaSignos } from "./enfermeria";
 import { EstudiosHC } from "./estudios";
 import { SeguimientoLab } from "./recetas-laboratorio";
@@ -1181,7 +1181,7 @@ function DiagnosticosPaciente({ p, evols, user, soloLectura, onGuardar }: { p: P
             <div className="mb-6 rounded-2xl border border-border p-4">
               <p className="mb-3 text-sm font-semibold">Registrar diagnóstico</p>
               <div className="space-y-3">
-                <Campo label="Especialidad"><TextoPredictivo value={servicio} onChange={setServicio} sugerencias={(q) => sugerirFrase([NOMBRES_ESPECIALIDADES], q, 8)} vacias={NOMBRES_ESPECIALIDADES.slice(0, 8)} placeholder="Ej.: Cardiología" /></Campo>
+                <Campo label="Especialidad"><TextoPredictivo value={servicio} onChange={setServicio} sugerencias={(q) => sugerirEspecialidad(q, 8)} vacias={NOMBRES_ESPECIALIDADES.slice(0, 8)} placeholder="Ej.: Cardiología" /></Campo>
                 <Campo label="Diagnósticos (CIE-10 o escrito)"><BuscadorCie seleccion={dx} onChange={setDx} /></Campo>
                 <Campo label="Observación (opcional)"><input value={obs} onChange={(e) => setObs(e.target.value)} className={inp} placeholder="Ej.: confirmado con ecocardiograma" /></Campo>
                 <p className="text-xs text-muted-foreground">Queda en la historia única del paciente a nombre de {user.nombre}, con fecha, hora y especialidad, y lo ven todos los especialistas.</p>
@@ -1302,7 +1302,7 @@ function MedicacionPaciente({ p, user, soloLectura, log }: { p: PacienteHC; user
                 <Campo label="Frecuencia"><TextoPredictivo value={f.frecuencia} onChange={set("frecuencia")} sugerencias={(q) => sugerirFrase([FRECUENCIAS], q, 8)} vacias={FRECUENCIAS.slice(0, 6)} placeholder="Ej.: Cada 12 horas" /></Campo>
                 <Campo label="Vía de administración"><TextoPredictivo value={f.via} onChange={set("via")} sugerencias={(q) => sugerirFrase([cat?.vias ?? [], VIAS], q, 8)} vacias={cat?.vias.length ? cat.vias : VIAS.slice(0, 6)} placeholder="Ej.: Oral" /></Campo>
                 <Campo label="Duración del tratamiento"><TextoPredictivo value={f.duracion} onChange={set("duracion")} sugerencias={(q) => sugerirFrase([DURACIONES], q, 8)} vacias={DURACIONES.slice(0, 6)} placeholder="Ej.: 30 días" /></Campo>
-                <Campo label="Especialidad que indica"><TextoPredictivo value={f.especialidad} onChange={set("especialidad")} sugerencias={(q) => sugerirFrase([NOMBRES_ESPECIALIDADES], q, 8)} vacias={NOMBRES_ESPECIALIDADES.slice(0, 6)} placeholder="Ej.: Cardiología" /></Campo>
+                <Campo label="Especialidad que indica"><TextoPredictivo value={f.especialidad} onChange={set("especialidad")} sugerencias={(q) => sugerirEspecialidad(q, 8)} vacias={NOMBRES_ESPECIALIDADES.slice(0, 6)} placeholder="Ej.: Cardiología" /></Campo>
                 <Campo label="Fecha de inicio"><input type="date" value={f.inicio} onChange={(e) => set("inicio")(e.target.value)} className={inp} /></Campo>
                 <Campo label="Fecha de finalización (opcional)"><input type="date" value={f.fin} onChange={(e) => set("fin")(e.target.value)} className={inp} /></Campo>
                 <div className="sm:col-span-2"><Campo label="Observaciones"><input value={f.observaciones} onChange={(e) => set("observaciones")(e.target.value)} className={inp} placeholder="Ej.: tomar con alimentos, controlar presión" /></Campo></div>
@@ -1805,7 +1805,7 @@ function FormEvolucion({ p, user, onGuardar, onCancelar, tallaPrevia, triage }: 
 
         <PasoHC n={2} t="Especialidad y motivo" sub="Desde qué especialidad atiende y por qué consulta hoy">
           <div className="grid gap-3 sm:grid-cols-[minmax(0,.8fr)_minmax(0,1.2fr)]">
-            <TextoPredictivo value={servicio} onChange={setServicio} sugerencias={(q) => sugerirFrase([NOMBRES_ESPECIALIDADES], q, 8)} vacias={NOMBRES_ESPECIALIDADES.slice(0, 8)} placeholder="Especialidad (ej.: Cardiología)" />
+            <TextoPredictivo value={servicio} onChange={setServicio} sugerencias={(q) => sugerirEspecialidad(q, 8)} vacias={NOMBRES_ESPECIALIDADES.slice(0, 8)} placeholder="Especialidad (ej.: Cardiología)" />
             <TextoPredictivo value={f.motivo} onChange={setTxt("motivo")} sugerencias={(q) => sugerirFrase([MOTIVOS_CONSULTA, aprendido.motivo], q, 8)} vacias={MOTIVOS_CONSULTA.slice(0, 6)} placeholder="Ej.: Control, dolor torácico, cefalea…" />
           </div>
           {plantillaDe(servicio) && (

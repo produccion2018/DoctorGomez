@@ -6,6 +6,7 @@ import { type TipoMuestra } from "@/data/examenes";
 import { buscarMedicamentos, type Medicamento as MedCatalogo } from "@/data/medicamentos";
 import { ADMINS, profesionalesAgenda, hora12, bloquesDe, horasDeBloque, useDato, leerDato, agendaDe, KEY_AGENDA, KEY_PACIENTES, SUCURSAL_PRINCIPAL, agendaEnSucursal, type Sucursal, KEY_PAPELERA, type ItemPapelera, nombrePropio, limpiarDoc, clasificarPresion, KEY_PADRON, type PacienteClinica, type Receta, type PedidoLab, type EstadoLab, type Factura, type NotaEnfermeria, type Triage, type Evolucion, isoDe, type Agendas, type PacientePortal, type Evento, type SessionUser } from "@/lib/auth-local";
 import { DOCTORS, ESPECIALIDADES } from "@/data/clinic";
+import { ESPECIALIDADES_CONSULTA, sugerirFrase } from "@/data/sugerencias";
 import fotoAlberto from "@/assets/doctor-alberto.jpg";
 import fotoAlonso from "@/assets/doctor-alonso.jpg";
 import logoClinica from "@/assets/logo.png";
@@ -647,7 +648,14 @@ export const dxDe = (e: Evolucion): Cie[] => e.cie10 ?? (e.diagnosticos ?? []).m
 /** Especialidad de una evolución (las viejas pueden no tenerla). */
 export const SIN_ESPECIALIDAD = "Sin especialidad registrada";
 export const especialidadDe = (e: Evolucion): string => e.servicio || e.especialidad || SIN_ESPECIALIDAD;
-export const NOMBRES_ESPECIALIDADES = ESPECIALIDADES.map((x) => x.nombre);
+/** Especialidades del panel: primero las de consulta (incluye la cardiovascular provisional), luego las demás de la web, sin duplicar. */
+export const NOMBRES_ESPECIALIDADES = [...new Set([...ESPECIALIDADES_CONSULTA, ...ESPECIALIDADES.map((x) => x.nombre)])];
+/** Sugerencias del campo Especialidad: si lo escrito ya es una especialidad (o está vacío), muestra todas para poder cambiarla. */
+export const sugerirEspecialidad = (q: string, max = 8): string[] => {
+  const t = norm(q.trim());
+  if (!t || NOMBRES_ESPECIALIDADES.some((e) => norm(e) === t)) return NOMBRES_ESPECIALIDADES.filter((e) => norm(e) !== t).slice(0, max);
+  return sugerirFrase([NOMBRES_ESPECIALIDADES], q, max);
+};
 export const fechaLarga = (f: string) => new Date(`${f}T12:00:00`).toLocaleDateString("es-CO", { day: "numeric", month: "long", year: "numeric" });
 
 /* ═══════════════════════ PACIENTES (padrón unificado) ═══════════════════════ */
