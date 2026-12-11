@@ -263,7 +263,6 @@ export function HistoriaTab({
   const [agendas] = useDato<Agendas>(KEY_AGENDA, {});
   const [vista, setVista] = useState<"pacientes" | "padron" | "mdpa">(verPadron ? vistaInicial : "pacientes");
   const [q, setQ] = useState("");
-  const [qOtro, setQOtro] = useState("");
   const [selId, setSelId] = useState<string | null>(null);
   const [nueva, setNueva] = useState(false);
   const [filtro, setFiltro] = useState<"todos" | EstadoFila>("todos");
@@ -328,13 +327,27 @@ export function HistoriaTab({
           .map((x) => ({ key: `tri-${x.id}`, orden: horaDeIso(x.fecha) ? new Date(x.fecha).toTimeString().slice(0, 5) : "", tri: x, p: pacientes.find((p) => esDe(p, x.pacienteId)) ?? pacientes.find((p) => norm(p.nombre) === norm(x.paciente)), nombre: x.paciente, estado: (x.evolucionId ? "atendido" : "espera") as EstadoFila }))
       : []),
   ];
+  // Triages de días anteriores que todavía no atendió ningún médico: siguen en «Esperando atención»
+  if (fecha === hoyIso && (prof === "Todos" || yoInvitado)) {
+    const yaEsta = (pid: string, nombre: string) => filasDia.some((f) => (f.p ? esDe(f.p, pid) : false) || norm(f.nombre) === norm(nombre));
+    [...triagesTodos]
+      .filter((x) => !x.evolucionId && diaLocal(x.fecha) < hoyIso)
+      .sort((a, b) => b.fecha.localeCompare(a.fecha))
+      .filter((x, i, l) => l.findIndex((y) => y.pacienteId === x.pacienteId) === i)
+      .filter((x) => !yaEsta(x.pacienteId, x.paciente))
+      .forEach((x) => filasDia.push({ key: `pend-${x.id}`, orden: `00-${x.fecha}`, tri: x, p: pacientes.find((p) => esDe(p, x.pacienteId)) ?? pacientes.find((p) => norm(p.nombre) === norm(x.paciente)), nombre: x.paciente, estado: "espera" }));
+  }
   const cuenta = { todos: filasDia.length, espera: filasDia.filter((x) => x.estado === "espera").length, atendido: filasDia.filter((x) => x.estado === "atendido").length, ausente: filasDia.filter((x) => x.estado === "ausente").length };
   const visibles = filasDia
     .filter((x) => filtro === "todos" || x.estado === filtro)
-    .filter((x) => !q.trim() || norm(`${x.nombre} ${x.p?.dni ?? x.t?.dni ?? ""}`).includes(norm(q)))
+    .filter((x) => !q.trim() || norm(`${x.nombre} ${x.p?.nombre ?? ""}`).includes(norm(q).trim()) || (q.replace(/\D/g, "").length >= 3 && (x.p?.dni ?? x.t?.dni ?? "").replace(/\D/g, "").includes(q.replace(/\D/g, ""))))
     .sort((a, b) => a.orden.localeCompare(b.orden));
   const vm = useVerMas(visibles, 30);
-  const otros = norm(qOtro).trim().length >= 2 ? pacientes.filter((p) => norm(`${p.nombre} ${p.dni ?? ""}`).includes(norm(qOtro))).slice(0, 10) : [];
+  // El buscador también encuentra pacientes que no están en la lista del día (padrón, portal y citas de otros días)
+  const qn = norm(q).trim();
+  const qDig = q.replace(/\D/g, "");
+  const coincide = (nombre: string, dni?: string) => (qn.length >= 2 && norm(nombre).includes(qn)) || (qDig.length >= 3 && (dni ?? "").replace(/\D/g, "").includes(qDig));
+  const otros = qn.length >= 2 || qDig.length >= 3 ? pacientes.filter((p) => coincide(p.nombre, p.dni) && !visibles.some((x) => x.p?.id === p.id)).slice(0, 12) : [];
 
   /* ----- Acciones de la agenda del día (las mismas que tenía Pacientes) ----- */
   const puedeAgenda = !!setTurnos && verPadron && !soloLecturaPadron;
@@ -418,34 +431,15 @@ export function HistoriaTab({
               </button>
             ))}
           </div>
-          <div className="ml-auto flex w-full flex-wrap gap-2 sm:w-auto">
-            <div className="relative flex-1 sm:w-56 sm:flex-none">
-              <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-              <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filtrar por nombre o documento" className={inp + " h-9 pl-9 text-sm"} />
-            </div>
-            {puedeHC && (
-              <div className="relative flex-1 sm:w-60 sm:flex-none">
-                <Users className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-                <input value={qOtro} onChange={(e) => setQOtro(e.target.value)} placeholder="Abrir historia de otro paciente" className={inp + " h-9 pl-9 text-sm"} />
-                {otros.length > 0 && (
-                  <ul className="absolute inset-x-0 top-full z-30 mt-1.5 max-h-72 overflow-y-auto rounded-2xl border border-border bg-card p-1.5 shadow-xl">
-                    {otros.map((p) => (
-                      <li key={p.id}>
-                        <button type="button" onClick={() => { setQOtro(""); abrirHC(p.id); }} className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left hover:bg-secondary">
-                          <Avatar nombre={p.nombre} size="size-8 !rounded-lg" />
-                          <span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold">{nombrePropio(p.nombre)}</span><span className="block truncate text-xs text-muted-foreground">{p.dni ? `C.C. ${p.dni}` : "Sin documento"}</span></span>
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            )}
+          <div className="relative ml-auto w-full sm:w-80">
+            <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar paciente por nombre o documento" className={inp + " h-10 pl-9 pr-9 text-sm"} />
+            {q && <button type="button" onClick={() => setQ("")} aria-label="Limpiar búsqueda" className="absolute right-2 top-1/2 grid size-7 -translate-y-1/2 place-items-center rounded-lg text-muted-foreground hover:bg-secondary"><X className="size-4" /></button>}
           </div>
         </div>
 
         {visibles.length === 0 ? (
-          <Vacio icon={CalendarCheck} texto={filasDia.length ? "Ningún paciente en esta categoría." : esHoy ? "Hoy no hay pacientes agendados ni triageados." : "No hay pacientes para ese día."} />
+          <Vacio icon={CalendarCheck} texto={q.trim() ? (otros.length ? "Ninguno de la lista del día coincide; vea abajo los otros pacientes encontrados." : "No se encontró ningún paciente con esa búsqueda.") : filasDia.length ? "Ningún paciente en esta categoría." : esHoy ? "Hoy no hay pacientes agendados ni triageados." : "No hay pacientes para ese día."} />
         ) : (
           <div className="overflow-hidden rounded-2xl ring-1 ring-border/70 dark:ring-white/10">
             <div className={`hidden gap-4 bg-gradient-to-r from-secondary/80 to-secondary/30 px-5 py-2.5 text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground lg:grid dark:from-white/[0.04] dark:to-transparent ${COLS}`}>
@@ -470,7 +464,7 @@ export function HistoriaTab({
                       {/* Hora: de la cita, o del triage si llegó sin cita */}
                       <div className="col-span-2 flex items-center gap-2.5 sm:col-span-3 lg:col-span-1 lg:block">
                         <span className="font-display text-[15px] font-semibold leading-tight tabular-nums">{t ? hora12(t.hora) : horaDeIso(tri!.fecha)}</span>
-                        <span className="block truncate text-[11px] text-muted-foreground">{tri ? `Triage ${horaDeIso(tri.fecha)}` : t ? "Cita" : ""}{!t ? " · sin cita" : ""}</span>
+                        <span className={`block truncate text-[11px] ${!t && tri && diaLocal(tri.fecha) !== fecha ? "font-semibold text-amber-700 dark:text-amber-300" : "text-muted-foreground"}`}>{!t && tri && diaLocal(tri.fecha) !== fecha ? `Triage del ${fechaCorta(diaLocal(tri.fecha))}` : tri ? `Triage ${horaDeIso(tri.fecha)}` : t ? "Cita" : ""}{!t && tri && diaLocal(tri.fecha) === fecha ? " · sin cita" : ""}</span>
                       </div>
                       <div className="col-span-2 flex min-w-0 items-center gap-3 sm:col-span-3 lg:col-span-1">
                         <Avatar nombre={x.nombre} size="size-9 !rounded-xl shadow-sm" />
@@ -504,7 +498,7 @@ export function HistoriaTab({
                             {(activa || t.estado === "Vencida") && !t.llegada && !t.ausente && yaPaso(t.fecha, t.hora) && <button type="button" onClick={() => void ausente(t)} className="inline-flex h-8 items-center gap-1 rounded-xl border border-red-200 bg-card px-2.5 text-[11px] font-semibold text-red-700 transition hover:bg-red-50 dark:border-red-500/30 dark:text-red-300"><UserXIc className="size-3.5" /> No asistió</button>}
                           </>
                         )}
-                        {!t && p && x.estado === "espera" && hoyFila && puedeHC && !soloLectura && <button type="button" onClick={() => abrirHC(p.id, true)} className="pn-acc-tile inline-flex h-8 items-center gap-1 rounded-xl px-3 text-[11px] font-semibold text-white transition hover:brightness-110"><NotebookPen className="size-3.5" /> Atender</button>}
+                        {!t && p && x.estado === "espera" && esHoy && puedeHC && !soloLectura && <button type="button" onClick={() => abrirHC(p.id, true)} className="pn-acc-tile inline-flex h-8 items-center gap-1 rounded-xl px-3 text-[11px] font-semibold text-white transition hover:brightness-110"><NotebookPen className="size-3.5" /> Atender</button>}
                         {puedeHC && <ChevronRight className="hidden size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 lg:block" />}
                       </div>
                     </div>
@@ -515,6 +509,28 @@ export function HistoriaTab({
           </div>
         )}
         {vm.boton}
+        {otros.length > 0 && (
+          <div className="mt-4">
+            <p className="mb-2 px-1 text-[10.5px] font-bold uppercase tracking-[0.14em] text-muted-foreground">Otros pacientes que coinciden · {otros.length}</p>
+            <ul className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+              {otros.map((p) => {
+                const ult = evols.filter((e) => esDe(p, e.pacienteId)).sort((a, b) => b.fecha.localeCompare(a.fecha))[0];
+                return (
+                  <li key={p.id}>
+                    <button type="button" onClick={() => abrirHC(p.id)} className="flex w-full items-center gap-3 rounded-2xl bg-card px-3.5 py-2.5 text-left ring-1 ring-border/70 transition hover:bg-[rgba(var(--acc),.04)] hover:ring-[rgba(var(--acc),.35)] dark:ring-white/10">
+                      <Avatar nombre={p.nombre} size="size-9 !rounded-xl" />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-semibold">{nombrePropio(p.nombre)}</span>
+                        <span className="block truncate text-[11px] text-muted-foreground">{p.dni ? `C.C. ${p.dni}` : "Sin documento"} · {ult ? `última consulta ${fechaDe(ult.fecha)}` : "sin consultas"}</span>
+                      </span>
+                      <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        )}
         <p className="mt-3 flex items-center gap-1.5 px-1 text-[11px] text-muted-foreground"><Clock className="size-3.5 shrink-0" /> A los {GRACIA_CITA_MIN} min sin llegada la cita pasa sola a Ausentes. Al guardar la evolución, el paciente pasa solo a Atendidos.</p>
       </Seccion>
       )}
