@@ -6,8 +6,8 @@ import { medicamentoPorNombre, type Medicamento as MedCatalogo } from "@/data/me
 import { toast } from "sonner";
 import { confirmar as preguntar } from "@/components/confirmar";
 import { Button } from "@/components/ui/button";
-import { ADMINS, hora12, useDato, nuevoId, ahoraClinica, nombrePropio, clasificarPresion, KEY_TRIAGE, KEY_NOTAS_ENF, type NotaEnfermeria, type Triage, isoDe, type SessionUser } from "@/lib/auth-local";
-import { ACCIONES_ENF, AccionEnf, Avatar, BuscadorMedicamento, COLOR_NOTA, ESTADO_CLASE, Estado, EstadoNota, GrillaSignos, Kpi, LogFn, PacienteHC, Seccion, SelectorPaciente, TONO_HC, TextoPredictivo, Turno, Vacio, calcularImc, diaLocal, edadDe, esProcedimiento, familiaMuestra, fechaHora, fueraDeRango, horaDeIso, inp, limpiarTextoNota, nombreCorto, norm, num, puede, uid, usePacientesClinica, useVerMas } from "./comun";
+import { ADMINS, hora12, useDato, nuevoId, profesionalesAgenda, agendaDe, ahoraClinica, nombrePropio, clasificarPresion, KEY_TRIAGE, KEY_NOTAS_ENF, type NotaEnfermeria, type Triage, isoDe, type SessionUser } from "@/lib/auth-local";
+import { ACCIONES_ENF, AccionEnf, Avatar, BuscadorMedicamento, COLOR_NOTA, ESTADO_CLASE, Estado, EstadoNota, GrillaSignos, Kpi, LogFn, PacienteHC, Seccion, SelectorPaciente, useAgendasSede, TONO_HC, TextoPredictivo, Turno, Vacio, calcularImc, diaLocal, edadDe, esProcedimiento, familiaMuestra, fechaHora, fueraDeRango, horaDeIso, inp, limpiarTextoNota, nombreCorto, norm, num, puede, uid, usePacientesClinica, useVerMas } from "./comun";
 import { ExamenesSangre } from "./recetas-laboratorio";
 import { PersonalEquipo } from "./sistema";
 
@@ -34,6 +34,54 @@ function CampoVital({ l, u, ph, value, onChange, alerta }: { l: string; u: strin
   );
 }
 
+/** Campo con búsqueda predictiva que solo acepta una de las opciones (no texto libre). */
+function ComboPredictivo({ label, valor, opciones, onElegir, placeholder, vacio, deshabilitado = false }: { label: string; valor: string; opciones: { id: string; titulo: string; sub?: string }[]; onElegir: (id: string) => void; placeholder: string; vacio: string; deshabilitado?: boolean }) {
+  const sel = opciones.find((o) => o.id === valor);
+  const [q, setQ] = useState("");
+  const [abierto, setAbierto] = useState(false);
+  const [activo, setActivo] = useState(0);
+  const filtradas = opciones.filter((o) => !q.trim() || norm(`${o.titulo} ${o.sub ?? ""}`).includes(norm(q).trim()));
+  const elegir = (id: string) => { onElegir(id); setQ(""); setAbierto(false); };
+  return (
+    <label className="relative block">
+      <span className="mb-1.5 block text-xs font-medium text-muted-foreground">{label}</span>
+      <div className="relative">
+        <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+        <input
+          value={abierto ? q : sel?.titulo ?? ""}
+          onChange={(e) => { setQ(e.target.value); setAbierto(true); setActivo(0); }}
+          onFocus={() => { setAbierto(true); setQ(""); }}
+          onBlur={() => window.setTimeout(() => setAbierto(false), 150)}
+          onKeyDown={(e) => {
+            if (e.key === "ArrowDown") { e.preventDefault(); setActivo((a) => Math.min(a + 1, filtradas.length - 1)); }
+            if (e.key === "ArrowUp") { e.preventDefault(); setActivo((a) => Math.max(a - 1, 0)); }
+            if (e.key === "Enter" && abierto && filtradas[activo]) { e.preventDefault(); elegir(filtradas[activo]!.id); }
+            if (e.key === "Escape") setAbierto(false);
+          }}
+          disabled={deshabilitado}
+          autoComplete="off"
+          placeholder={placeholder}
+          className={`${inp} pl-9 ${deshabilitado ? "opacity-60" : ""}`}
+        />
+        {sel && !abierto && <Check className="pointer-events-none absolute right-3 top-1/2 size-4 -translate-y-1/2 text-emerald-600" />}
+      </div>
+      {abierto && !deshabilitado && (
+        <ul className="absolute inset-x-0 top-full z-40 mt-1.5 max-h-64 overflow-y-auto rounded-2xl border border-border bg-card p-1.5 shadow-2xl">
+          {filtradas.map((o, i) => (
+            <li key={o.id}>
+              <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => elegir(o.id)} className={`flex w-full flex-col rounded-xl px-3 py-2 text-left text-sm transition ${i === activo ? "bg-[rgba(var(--acc),.08)]" : "hover:bg-secondary"} ${o.id === valor ? "font-semibold" : ""}`}>
+                <span>{o.titulo}</span>
+                {o.sub && <span className="text-[11px] text-muted-foreground">{o.sub}</span>}
+              </button>
+            </li>
+          ))}
+          {filtradas.length === 0 && <li className="px-3 py-3 text-center text-xs text-muted-foreground">{opciones.length ? "Ninguna coincidencia." : vacio}</li>}
+        </ul>
+      )}
+    </label>
+  );
+}
+
 /** Ventana de toma de signos vitales (se abre desde la card «Turnos de hoy»). */
 export function VentanaSignos({ user, log, turnos, soloLectura, onCerrar, inicial = "" }: { user: SessionUser; log: LogFn; turnos: Turno[]; soloLectura: boolean; onCerrar: () => void; inicial?: string }) {
   const pacientes = usePacientesClinica(turnos);
@@ -44,6 +92,20 @@ export function VentanaSignos({ user, log, turnos, soloLectura, onCerrar, inicia
   const vacio = { s: "", d: "", fc: "", fr: "", temp: "", peso: "", talla: "" };
   const [f, setF] = useState(vacio);
   const set = (k: keyof typeof vacio) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
+  // Derivación: especialidades y profesionales que realmente están registrados y activos en la agenda
+  const agendas = useAgendasSede();
+  const profsActivos = profesionalesAgenda(agendas).filter((x) => agendaDe(agendas, x.id).activo !== false);
+  const espsDe = (x: (typeof profsActivos)[number]) => (x.especialidades.length ? x.especialidades : x.especialidad ? [x.especialidad] : []);
+  const especialidades = Array.from(new Set(profsActivos.flatMap(espsDe))).sort((a, b) => a.localeCompare(b, "es"));
+  const [esp, setEsp] = useState("");
+  const [profId, setProfId] = useState("");
+  const profsDeEsp = esp ? profsActivos.filter((x) => espsDe(x).some((e) => norm(e) === norm(esp))) : [];
+  const elegirEsp = (e: string) => {
+    setEsp(e);
+    // Al cambiar la especialidad se limpia el profesional; si hay uno solo, queda elegido
+    const lista = profsActivos.filter((x) => espsDe(x).some((y) => norm(y) === norm(e)));
+    setProfId(lista.length === 1 ? lista[0]!.id : "");
+  };
 
   useEffect(() => {
     const esc = (e: KeyboardEvent) => e.key === "Escape" && onCerrar();
@@ -72,6 +134,15 @@ export function VentanaSignos({ user, log, turnos, soloLectura, onCerrar, inicia
     const p = pacientes.find((x) => x.id === id);
     const ult = p ? triages.filter((t) => esDe(p, t.pacienteId) && t.signos.talla).sort((a, b) => b.fecha.localeCompare(a.fecha))[0] : undefined;
     setF({ ...vacio, talla: ult?.signos.talla ? String(ult.signos.talla) : "" });
+    // Si tiene cita hoy, se sugiere la especialidad y el profesional de esa cita (se pueden cambiar)
+    const cita = p ? turnosHoy.find((t) => pacDeTurno(t)?.id === p.id) : undefined;
+    const pr = cita ? profsActivos.find((x) => norm(x.nombre) === norm(cita.doctor)) : undefined;
+    if (pr) {
+      const motivo = norm((cita!.motivo || "").split(" · ")[0] ?? "");
+      const e = espsDe(pr).find((y) => motivo.includes(norm(y))) ?? espsDe(pr)[0] ?? "";
+      setEsp(e);
+      setProfId(e ? pr.id : "");
+    } else { setEsp(""); setProfId(""); }
   };
   useEffect(() => {
     if (inicial) elegir(inicial);
@@ -85,13 +156,18 @@ export function VentanaSignos({ user, log, turnos, soloLectura, onCerrar, inicia
     if (!pac) { toast.error("Seleccione un paciente"); return; }
     const signos = { sistolica: num(f.s), diastolica: num(f.d), pulso: num(f.fc), fr: num(f.fr), temp: num(f.temp), peso: num(f.peso), talla: num(f.talla), imc: imc?.valor };
     if (Object.values(signos).every((v) => v === undefined)) { toast.error("Registre al menos un signo vital"); return; }
-    const t = JSON.parse(JSON.stringify({ id: nuevoId(), pacienteId: pac.id, paciente: pac.nombre, fecha: new Date().toISOString(), enfermeraId: user.id, enfermera: user.nombre, signos })) as Triage;
+    if (!esp) { toast.error("Elija la especialidad médica"); return; }
+    const prof = profsDeEsp.find((x) => x.id === profId);
+    if (!prof) { toast.error(profsDeEsp.length ? "Elija el profesional asignado" : `No hay profesionales activos de ${esp}`); return; }
+    const t = JSON.parse(JSON.stringify({ id: nuevoId(), pacienteId: pac.id, paciente: pac.nombre, fecha: new Date().toISOString(), enfermeraId: user.id, enfermera: user.nombre, signos, especialidad: esp, profesionalId: prof.id, profesional: prof.nombre })) as Triage;
     setTriages((prev) => [t, ...prev]);
-    log("Signos vitales registrados", pac.nombre);
+    log("Signos vitales registrados", `${pac.nombre} · ${esp} · derivado a ${prof.nombre}`);
     const cita = turnosHoy.find((x) => pacDeTurno(x)?.id === pac.id);
-    toast.success(`Chequeo de ${pac.nombre} guardado en el registro de enfermería.`, { description: cita ? `Ya lo ve ${nombreCorto(cita.doctor)} en la historia clínica del paciente.` : "Ya lo ven los médicos en la historia clínica del paciente." });
+    toast.success(`Chequeo de ${pac.nombre} guardado en el registro de enfermería.`, { description: `${esp} · derivado a ${nombreCorto(prof.nombre)}. Ya aparece en su Historia Clínica.` });
     setPacId("");
     setF(vacio);
+    setEsp("");
+    setProfId("");
   };
 
   return createPortal(
@@ -171,6 +247,28 @@ export function VentanaSignos({ user, log, turnos, soloLectura, onCerrar, inicia
                     <Lock className="size-4 shrink-0" /> Solo el personal de enfermería puede cargar signos vitales. Como médico los ve en la Historia Clínica al iniciar la evolución.
                   </div>
                 )}
+                {/* Derivación: especialidad por la que consulta y profesional que lo atenderá */}
+                <div className={`grid gap-3 rounded-2xl bg-secondary/40 p-4 ring-1 ring-border/60 sm:grid-cols-2 dark:bg-white/[0.03] ${bloqueado ? "pointer-events-none opacity-60" : ""}`}>
+                  <ComboPredictivo
+                    label="Especialidad médica"
+                    valor={esp}
+                    opciones={especialidades.map((e) => ({ id: e, titulo: e, sub: `${profsActivos.filter((x) => espsDe(x).some((y) => norm(y) === norm(e))).length} profesional(es)` }))}
+                    onElegir={elegirEsp}
+                    placeholder="Escriba la especialidad…"
+                    vacio="No hay especialidades con profesionales activos en la agenda."
+                  />
+                  <ComboPredictivo
+                    label="Profesional asignado"
+                    valor={profId}
+                    opciones={profsDeEsp.map((x) => ({ id: x.id, titulo: x.nombre, sub: espsDe(x).join(" · ") }))}
+                    onElegir={setProfId}
+                    placeholder={esp ? "Escriba nombre o apellido…" : "Primero elija la especialidad"}
+                    vacio={`No hay profesionales activos de ${esp || "esa especialidad"}.`}
+                    deshabilitado={!esp}
+                  />
+                  {esp && profsDeEsp.length === 0 && <p className="text-xs font-medium text-amber-700 sm:col-span-2 dark:text-amber-300">No hay profesionales activos de {esp} para recibir pacientes.</p>}
+                </div>
+
                 <fieldset disabled={bloqueado} className={`min-w-0 border-0 p-0 ${bloqueado ? "pointer-events-none opacity-60" : ""}`}>
                 <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
                   <div className="col-span-2 md:col-span-1">
@@ -277,7 +375,7 @@ export function TriageTab({ user, log, turnos, esMedico, abrirHistoria, soloLect
                   <Avatar nombre={t.paciente} size="size-10" />
                   <div className="min-w-0 flex-1">
                     <p className="flex flex-wrap items-center gap-2 truncate font-semibold">{t.paciente}{(() => { const al = pacientes.find((x) => esDe(x, t.pacienteId))?.ficha?.alergias; return al ? <span className="inline-flex items-center gap-1 rounded-full bg-red-100 px-2 py-0.5 text-[11px] font-bold text-red-700 ring-1 ring-red-200"><AlertTriangle className="size-3" /> Alergia: {al}</span> : null; })()}</p>
-                    <p className="text-[11px] text-muted-foreground">{horaDeIso(t.fecha)} · {t.enfermera}</p>
+                    <p className="text-[11px] text-muted-foreground">{horaDeIso(t.fecha)} · {t.enfermera}{t.especialidad ? ` · ${t.especialidad}` : ""}{t.profesional ? ` · derivado a ${nombreCorto(t.profesional)}` : ""}</p>
                   </div>
                   {t.evolucionId ? (
                     <span className="rounded-full bg-violet-100 px-2.5 py-1 text-[11px] font-semibold text-violet-700 ring-1 ring-violet-200">Atendido · {nombreCorto(t.atendidoPor ?? "")}</span>

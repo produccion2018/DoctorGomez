@@ -1482,6 +1482,10 @@ export type Triage = {
   motivo?: string;
   observaciones?: string;
   signos: { sistolica?: number; diastolica?: number; pulso?: number; fr?: number; temp?: number; spo2?: number; peso?: number; talla?: number; imc?: number };
+  /** Especialidad por la que consulta y profesional al que enfermería lo deriva. */
+  especialidad?: string;
+  profesionalId?: string;
+  profesional?: string;
   /** Se completa cuando el médico usa estos signos en la evolución. */
   atendidoPor?: string;
   evolucionId?: string;

@@ -319,9 +319,10 @@ export function HistoriaTab({
       const estado: EstadoFila = t.estado === "Atendido" || !!tri?.evolucionId ? "atendido" : t.estado === "Vencida" ? "ausente" : "espera";
       return { key: t.id, orden: t.hora, t, tri, p, nombre: t.paciente, estado };
     }),
-    // Llegaron sin cita y enfermería ya los triageó (los ven todos, salvo que se filtre un profesional)
+    // Llegaron sin cita y enfermería ya los triageó: se filtran por el profesional que les asignó enfermería
     ...(true
       ? triagesDia
+          .filter((x) => (yoInvitado ? !x.profesional || x.profesional === user.nombre : prof === "Todos" || x.profesional === prof))
           .filter((x, i, l) => l.findIndex((y) => y.pacienteId === x.pacienteId) === i)
           .filter((x) => !todasCitasDia.some((t) => { const p = pacDeTurno(t); return p ? esDe(p, x.pacienteId) : norm(t.paciente) === norm(x.paciente); }))
           .map((x) => ({ key: `tri-${x.id}`, orden: horaDeIso(x.fecha) ? new Date(x.fecha).toTimeString().slice(0, 5) : "", tri: x, p: pacientes.find((p) => esDe(p, x.pacienteId)) ?? pacientes.find((p) => norm(p.nombre) === norm(x.paciente)), nombre: x.paciente, estado: (x.evolucionId ? "atendido" : "espera") as EstadoFila }))
@@ -335,7 +336,7 @@ export function HistoriaTab({
       .sort((a, b) => b.fecha.localeCompare(a.fecha))
       .filter((x, i, l) => l.findIndex((y) => y.pacienteId === x.pacienteId) === i)
       .filter((x) => !yaEsta(x.pacienteId, x.paciente))
-      .filter((x) => { if (!yoInvitado) return true; const c = turnos.find((t) => t.fecha === diaLocal(x.fecha) && t.estado !== "Cancelado" && norm(t.paciente) === norm(x.paciente)); return !c || c.doctor === user.nombre; })
+      .filter((x) => { if (!yoInvitado) return prof === "Todos" || x.profesional === prof; if (x.profesional) return x.profesional === user.nombre; const c = turnos.find((t) => t.fecha === diaLocal(x.fecha) && t.estado !== "Cancelado" && norm(t.paciente) === norm(x.paciente)); return !c || c.doctor === user.nombre; })
       .forEach((x) => filasDia.push({ key: `pend-${x.id}`, orden: `00-${x.fecha}`, tri: x, p: pacientes.find((p) => esDe(p, x.pacienteId)) ?? pacientes.find((p) => norm(p.nombre) === norm(x.paciente)), nombre: x.paciente, estado: "espera" }));
   }
   const cuenta = { todos: filasDia.length, espera: filasDia.filter((x) => x.estado === "espera").length, atendido: filasDia.filter((x) => x.estado === "atendido").length, ausente: filasDia.filter((x) => x.estado === "ausente").length };
@@ -470,8 +471,8 @@ export function HistoriaTab({
                       <div className="col-span-2 flex min-w-0 items-center gap-3 sm:col-span-3 lg:col-span-1">
                         <Avatar nombre={x.nombre} size="size-9 !rounded-xl shadow-sm" />
                         <span className="min-w-0">
-                          <span className="block truncate font-semibold tracking-tight">{nombrePropio(p?.nombre ?? x.nombre)}</span>
-                          <span className="block truncate text-[11px] text-muted-foreground">{(tri?.motivo || t?.motivo || "Consulta").split(" · ")[0]}{t ? ` · ${nombreCorto(t.doctor)}` : ""}{tri ? ` · enf. ${nombreCorto(tri.enfermera)}` : ""}</span>
+                          <span className="flex min-w-0 items-center gap-1.5"><span className="truncate font-semibold tracking-tight">{nombrePropio(p?.nombre ?? x.nombre)}</span>{tri?.profesionalId === user.id && x.estado === "espera" && <span className="shrink-0 rounded-full bg-[rgba(var(--acc),.1)] px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[rgb(var(--acc))]">Para usted</span>}</span>
+                          <span className="block truncate text-[11px] text-muted-foreground">{tri?.especialidad ?? (tri?.motivo || t?.motivo || "Consulta").split(" · ")[0]}{tri?.profesional ? ` · derivado a ${nombreCorto(tri.profesional)}` : t ? ` · ${nombreCorto(t.doctor)}` : ""}{tri ? ` · enf. ${nombreCorto(tri.enfermera)}` : ""}</span>
                         </span>
                       </div>
                       <div className="min-w-0">
@@ -1208,6 +1209,7 @@ export function FichaHC({
                 {nivelPend && <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ring-1 ${nivelPend.clase}`}>{nivelPend.nombre}</span>}
               </p>
               {pendiente && <p className="text-xs text-muted-foreground">Signos vitales: {pendiente.enfermera} · {fechaHora(pendiente.fecha)}{pendiente.motivo ? ` · Motivo: ${pendiente.motivo}` : ""}</p>}
+              {pendiente?.especialidad && <p className="mt-0.5 text-xs font-semibold text-emerald-800 dark:text-emerald-200">{pendiente.especialidad}{pendiente.profesional ? ` · derivado a ${pendiente.profesional}` : ""}</p>}
               {pendiente && <div className="mt-2"><GrillaSignos s={pendiente.signos} compacta /></div>}
             </div>
             {!soloLectura && <Button className="rounded-xl" onClick={() => setNueva(true)}><NotebookPen className="size-4" /> Iniciar evolución</Button>}
@@ -2091,7 +2093,7 @@ function FormEvolucion({ p, user, onGuardar, onCancelar, tallaPrevia, triage }: 
   const [dx, setDx] = useState<Cie[]>([]);
   const [tipoDx, setTipoDx] = useState<"Presuntivo" | "Confirmado">("Presuntivo");
   const [agendasEv] = useDato<Agendas>(KEY_AGENDA, {});
-  const [servicio, setServicio] = useState(() => profesionalesAgenda(agendasEv).find((x) => x.id === user.id)?.especialidad ?? "");
+  const [servicio, setServicio] = useState(() => (triage?.especialidad && triage.profesionalId === user.id ? triage.especialidad : profesionalesAgenda(agendasEv).find((x) => x.id === user.id)?.especialidad ?? ""));
   // Vocabulario del equipo: frases ya escritas en otras evoluciones (todas las especialidades)
   const [evolsPrev] = useDato<Evolucion[]>(KEY_EVOLUCIONES, []);
   const aprendido = useMemo(() => ({
