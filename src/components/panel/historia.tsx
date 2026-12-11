@@ -276,7 +276,7 @@ export function HistoriaTab({
   const moverDia = (n: number) => setFecha(isoDe(new Date(new Date(`${fecha}T12:00:00`).getTime() + n * 86400000)));
   const profs = profesionalesAgenda(agendas);
   const yoInvitado = user.rol !== "medico" && AREAS_MEDICAS.includes(user.area ?? "");
-  const [prof, setProf] = useState(profs.some((x) => x.id === user.id) ? user.nombre : "Todos");
+  const [prof, setProf] = useState("Todos");
 
   const esDe = (p: PacienteHC, id: string) => id === p.id || id === p.portalId;
   const regDe = (p?: PacienteHC) => (p ? padron.find((x) => x.id === p.id || (!!p.dni && x.dni === p.dni)) : undefined);
@@ -320,7 +320,7 @@ export function HistoriaTab({
       return { key: t.id, orden: t.hora, t, tri, p, nombre: t.paciente, estado };
     }),
     // Llegaron sin cita y enfermería ya los triageó (los ven todos, salvo que se filtre un profesional)
-    ...(prof === "Todos" || yoInvitado
+    ...(true
       ? triagesDia
           .filter((x, i, l) => l.findIndex((y) => y.pacienteId === x.pacienteId) === i)
           .filter((x) => !todasCitasDia.some((t) => { const p = pacDeTurno(t); return p ? esDe(p, x.pacienteId) : norm(t.paciente) === norm(x.paciente); }))
@@ -328,13 +328,14 @@ export function HistoriaTab({
       : []),
   ];
   // Triages de días anteriores que todavía no atendió ningún médico: siguen en «Esperando atención»
-  if (fecha === hoyIso && (prof === "Todos" || yoInvitado)) {
+  if (fecha === hoyIso) {
     const yaEsta = (pid: string, nombre: string) => filasDia.some((f) => (f.p ? esDe(f.p, pid) : false) || norm(f.nombre) === norm(nombre));
     [...triagesTodos]
       .filter((x) => !x.evolucionId && diaLocal(x.fecha) < hoyIso)
       .sort((a, b) => b.fecha.localeCompare(a.fecha))
       .filter((x, i, l) => l.findIndex((y) => y.pacienteId === x.pacienteId) === i)
       .filter((x) => !yaEsta(x.pacienteId, x.paciente))
+      .filter((x) => { if (!yoInvitado) return true; const c = turnos.find((t) => t.fecha === diaLocal(x.fecha) && t.estado !== "Cancelado" && norm(t.paciente) === norm(x.paciente)); return !c || c.doctor === user.nombre; })
       .forEach((x) => filasDia.push({ key: `pend-${x.id}`, orden: `00-${x.fecha}`, tri: x, p: pacientes.find((p) => esDe(p, x.pacienteId)) ?? pacientes.find((p) => norm(p.nombre) === norm(x.paciente)), nombre: x.paciente, estado: "espera" }));
   }
   const cuenta = { todos: filasDia.length, espera: filasDia.filter((x) => x.estado === "espera").length, atendido: filasDia.filter((x) => x.estado === "atendido").length, ausente: filasDia.filter((x) => x.estado === "ausente").length };
