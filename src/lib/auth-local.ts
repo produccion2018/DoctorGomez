@@ -1260,7 +1260,18 @@ export type PacienteClinica = {
   municipio?: string; // código DIVIPOLA de 5 dígitos (ej. 20001 = Valledupar)
   zona?: "urbana" | "rural";
   tipoUsuario?: string; // tabla RIPSTipoUsuarioVersion2 (01 a 13)
+  /** Antecedentes y alergias estructurados de la historia clínica. */
+  hc?: AntecedentesHC;
   creado: string;
+};
+export type CirugiaHC = { id: string; tipo: string; fecha?: string; motivo?: string; institucion?: string; observaciones?: string; registradoPor?: string; registradoEl?: string };
+export type AntecedentesHC = {
+  personales?: string; familiares?: string; patologicos?: string; internaciones?: string;
+  alergiasEstado?: "refiere" | "no_refiere" | "desconoce";
+  alergiaMedicamentos?: string; alergiaAlimentos?: string; alergiaOtras?: string; reacciones?: string;
+  operado?: "si" | "no";
+  cirugias?: CirugiaHC[];
+  actualizadoPor?: string; actualizadoEl?: string;
 };
 export const KEY_PADRON = "gb_padron";
 /** Tipo de usuario para el RIPS (tabla RIPSTipoUsuarioVersion2 del Ministerio). */
@@ -1490,6 +1501,14 @@ export type Evolucion = {
   semiologia?: string;
   /** Conducta médica e indicaciones. */
   plan?: string;
+  /** Estado general y hallazgos clínicos del examen físico. */
+  estadoGeneral?: string;
+  hallazgos?: string;
+  /** Tratamiento indicado e indicaciones/seguimiento. */
+  tratamiento?: string;
+  seguimiento?: string;
+  /** Correcciones: la evolución firmada no se edita ni se borra; se agregan anotaciones. */
+  aclaraciones?: { id: string; fecha: string; por: string; texto: string }[];
   triageId?: string;
   /** Quién tomó los signos vitales y cuándo (enfermería o el propio médico). */
   signosPor?: { nombre: string; fecha: string; rol: Rol };

@@ -1,6 +1,7 @@
-import { Fragment, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { buscarMedicamentosInvima, type PrincipioInvima, type ProductoInvima } from "@/lib/servidor";
-import { Loader2, Printer, Upload, Activity, AlertTriangle, Scale, Thermometer, X, ArrowRight, ArrowUpRight, CalendarCheck, Check, ChevronDown, ClipboardList, Download, Droplets, Eye, FileText, FlaskConical, HeartPulse, Lock, NotebookPen, Pill, Plus, ScanLine, Search, ShieldCheck, Stethoscope, Syringe, Trash2, Users, ChevronRight, Ruler, Paperclip, UserRound, Send } from "lucide-react";
+import { Loader2, Printer, Upload, Activity, AlertTriangle, Scale, Thermometer, X, ArrowRight, ArrowUpRight, CalendarCheck, Check, ChevronDown, ClipboardList, Download, Droplets, Eye, FileText, FlaskConical, HeartPulse, Lock, NotebookPen, Pill, Plus, ScanLine, Search, ShieldCheck, Stethoscope, Syringe, Trash2, Users, ChevronRight, Ruler, Paperclip, UserRound, Send, Clock, Scissors, MessageSquarePlus } from "lucide-react";
 import { buscarExamenes } from "@/data/examenes";
 import { MOTIVOS_CONSULTA, SINTOMAS, EXAMEN_FISICO, CONDUCTA, FRECUENCIAS, DURACIONES, VIAS, sugerirFrase, completarFrase, frasesDe, horariosDeFrecuencia, ESTUDIOS_DIAGNOSTICOS, type TipoOrden } from "@/data/sugerencias";
 import { KEY_ESTUDIOS_DX, type EstudioDx } from "@/lib/estudios";
@@ -10,7 +11,7 @@ import { medicamentoPorNombre, MEDICAMENTOS as MEDICAMENTOS_CAT, type Medicament
 import { toast } from "sonner";
 import { confirmar as preguntar } from "@/components/confirmar";
 import { Button } from "@/components/ui/button";
-import { ADMINS, hora12, profesionalesAgenda, useDato, KEY_DERIVACIONES, type Derivacion, KEY_PADRON, ANTECEDENTES, type PacienteClinica, nuevoId, KEY_AGENDA, KEY_ESTUDIOS, KEY_DOCUMENTOS, CATEGORIAS_DOC, subirDocumento, abrirDocumento, codigoReceta, exportarPaciente, borrarDocumento, type DocumentoPaciente, nombrePropio, KEY_CONTROLES, clasificarPresion, KEY_RECETAS, KEY_FIRMAS, KEY_LAB, type Receta, type ItemReceta, type PedidoLab, KEY_MEDICACION, KEY_EVOLUCIONES, KEY_TRIAGE, KEY_NOTAS_ENF, type NotaEnfermeria, type Triage, type NivelTriage, type Evolucion, type Medicamento, type Estudio, type Control, isoDe, type Agendas, type SessionUser } from "@/lib/auth-local";
+import { ADMINS, hora12, profesionalesAgenda, useDato, KEY_DERIVACIONES, type Derivacion, KEY_PADRON, ANTECEDENTES, type PacienteClinica, type AntecedentesHC, type CirugiaHC, nuevoId, KEY_AGENDA, KEY_ESTUDIOS, KEY_DOCUMENTOS, CATEGORIAS_DOC, subirDocumento, abrirDocumento, codigoReceta, exportarPaciente, borrarDocumento, type DocumentoPaciente, nombrePropio, KEY_CONTROLES, clasificarPresion, KEY_RECETAS, KEY_FIRMAS, KEY_LAB, type Receta, type ItemReceta, type PedidoLab, KEY_MEDICACION, KEY_EVOLUCIONES, KEY_TRIAGE, KEY_NOTAS_ENF, type NotaEnfermeria, type Triage, type NivelTriage, type Evolucion, type Medicamento, type Estudio, type Control, isoDe, type Agendas, type SessionUser } from "@/lib/auth-local";
 import { listaAlergias, ACCIONES_ENF, AccionEnf, Avatar, BuscadorMedicamento, COLOR_NOTA, Campo, ChipsSignos, Cie, EstadoNota, GrillaSignos, Kpi, LogFn, Modal, NOMBRES_ESPECIALIDADES, PacienteHC, SIN_ESPECIALIDAD, Seccion, TONO_HC, TextoPredictivo, Turno, Vacio, calcularImc, datosMedico, diaLocal, dxDe, edadDe, especialidadDe, estadoPanel, sugerirEspecialidad, fechaCorta, fechaDe, fechaHora, fueraDeRango, horaDeIso, htmlReceta, imprimirHtml, iniciales, inp, limpiarTextoNota, nombreCorto, norm, num, puede, usePacientesClinica, useVerMas } from "./comun";
 import { VentanaRegistroEnf, VentanaSignos } from "./enfermeria";
 import { EstudiosHC } from "./estudios";
@@ -174,203 +175,230 @@ function SugerenciasTexto({ value, onChange, listas }: { value: string; onChange
   );
 }
 
+/** Reloj que avanza solo (para la edad en tiempo real). */
+function useAhora(ms = 1000) {
+  const [ahora, setAhora] = useState(() => new Date());
+  useEffect(() => {
+    const t = window.setInterval(() => setAhora(new Date()), ms);
+    return () => window.clearInterval(t);
+  }, [ms]);
+  return ahora;
+}
+/** Edad exacta en años, meses y días a partir de la fecha de nacimiento (no del triage). */
+function edadExacta(nac: string | undefined, ahora: Date) {
+  if (!nac) return null;
+  const [y, m, d] = nac.slice(0, 10).split("-").map(Number);
+  if (!y || !m || !d) return null;
+  const n = new Date(y, m - 1, d);
+  if (Number.isNaN(n.getTime()) || n > ahora) return null;
+  let a = ahora.getFullYear() - n.getFullYear();
+  let me = ahora.getMonth() - n.getMonth();
+  let di = ahora.getDate() - n.getDate();
+  if (di < 0) { me--; di += new Date(ahora.getFullYear(), ahora.getMonth(), 0).getDate(); }
+  if (me < 0) { a--; me += 12; }
+  return a < 130 ? { a, m: me, d: di } : null;
+}
+function EdadViva({ nac, claro = false }: { nac?: string | undefined; claro?: boolean }) {
+  const ahora = useAhora(1000);
+  const e = edadExacta(nac, ahora);
+  if (!e) return <span className={claro ? "text-white/60" : "text-muted-foreground"}>Sin fecha de nacimiento</span>;
+  return (
+    <span className="inline-flex items-center gap-1.5 tabular-nums" title="Se actualiza sola a partir de la fecha de nacimiento">
+      <span className={`size-1.5 shrink-0 animate-pulse rounded-full ${claro ? "bg-emerald-300" : "bg-emerald-500"}`} />
+      <span><b className="font-semibold">{e.a}</b> {e.a === 1 ? "año" : "años"}, <b className="font-semibold">{e.m}</b> {e.m === 1 ? "mes" : "meses"}, <b className="font-semibold">{e.d}</b> {e.d === 1 ? "día" : "días"}</span>
+    </span>
+  );
+}
+const fechaNacTxt = (nac?: string) => {
+  if (!nac) return "—";
+  const [y, m, d] = nac.slice(0, 10).split("-").map(Number);
+  return y && m && d ? new Date(y, m - 1, d).toLocaleDateString("es-CO", { day: "2-digit", month: "short", year: "numeric" }).replace(".", "") : "—";
+};
+const SEXO_TXT: Record<string, string> = { F: "Femenino", M: "Masculino", X: "Indeterminado" };
+
+/** Historia clínica en ventana amplia, sobre el listado. */
+function VentanaHC({ titulo, onCerrar, children }: { titulo: string; onCerrar: () => void; children: ReactNode }) {
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape" && document.querySelectorAll('[role="dialog"]').length <= 1) onCerrar(); };
+    window.addEventListener("keydown", esc);
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => { window.removeEventListener("keydown", esc); document.body.style.overflow = prev; };
+  }, [onCerrar]);
+  return createPortal(
+    <div className="saas pn-root fixed inset-0 z-[80] flex justify-center sm:p-4" role="dialog" aria-modal="true" aria-label={titulo}>
+      <div className="absolute inset-0 bg-slate-950/55 backdrop-blur-sm animate-in fade-in duration-200" onClick={onCerrar} />
+      <div className="relative flex h-full w-full max-w-[1400px] flex-col overflow-hidden bg-background shadow-2xl animate-in fade-in duration-300 sm:rounded-[1.75rem]">
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border/60 bg-card/90 px-5 py-2.5">
+          <p className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground"><Lock className="size-3.5" /> {titulo}</p>
+          <button type="button" onClick={onCerrar} className="inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-sm font-semibold text-muted-foreground transition hover:bg-secondary hover:text-foreground"><X className="size-4" /> Cerrar</button>
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">{children}</div>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
 export function HistoriaTab({ user, log, turnos, inicial, soloLectura = false, notasEnf = false }: { user: SessionUser; log: LogFn; turnos: Turno[]; inicial: string | null; soloLectura?: boolean; notasEnf?: boolean }) {
   const [evols, setEvols] = useDato<Evolucion[]>(KEY_EVOLUCIONES, []);
   const [estudios] = useDato<Estudio[]>(KEY_ESTUDIOS, []);
   const [controles] = useDato<Control[]>(KEY_CONTROLES, []);
   const [meds] = useDato<Medicamento[]>(KEY_MEDICACION, []);
+  const [padron] = useDato<PacienteClinica[]>(KEY_PADRON, []);
+  const [triagesTodos] = useDato<Triage[]>(KEY_TRIAGE, []);
   const [q, setQ] = useState("");
-  const [selId, setSelId] = useState<string | null>(inicial);
+  const [qOtro, setQOtro] = useState("");
+  const [selId, setSelId] = useState<string | null>(null);
   const [nueva, setNueva] = useState(false);
+  const [filtro, setFiltro] = useState<"todos" | "espera" | "atendidos">("todos");
   const pacientes = usePacientesClinica(turnos);
 
   const esDe = (p: PacienteHC, id: string) => id === p.id || id === p.portalId;
-  const ultimaDe = (p: PacienteHC) => evols.filter((e) => esDe(p, e.pacienteId)).sort((a, b) => b.fecha.localeCompare(a.fecha))[0];
-  const [vista, setVista] = useState<"todas" | "hoy" | "conHistoria" | null>(null);
-  const conHistoria = (p: PacienteHC) => evols.some((e) => esDe(p, e.pacienteId));
-  const visibles = pacientes.filter((p) => (!q || norm(`${p.nombre} ${p.dni ?? ""}`).includes(norm(q))) && (vista !== "conHistoria" || conHistoria(p)));
+  const regDe = (p?: PacienteHC) => (p ? padron.find((x) => x.id === p.id || (!!p.dni && x.dni === p.dni)) : undefined);
+  const nacDe = (p?: PacienteHC) => regDe(p)?.nacimiento ?? p?.ficha?.nacimiento;
   const sel = pacientes.find((p) => p.id === selId) ?? null;
   const hoyIso = isoDe(new Date());
-  const evolsHoy = evols.filter((e) => diaLocal(e.fecha) === hoyIso);
-  const listaKpi = [...(vista === "hoy" ? evolsHoy : evols)].sort((a, b) => b.fecha.localeCompare(a.fecha));
-  // Evoluciones agrupadas por día (las de días anteriores quedan archivadas, no se borran)
-  const porDia = listaKpi.reduce<{ dia: string; items: Evolucion[] }[]>((acc, e) => {
-    const d = diaLocal(e.fecha);
-    const g = acc.find((x) => x.dia === d);
-    if (g) g.items.push(e);
-    else acc.push({ dia: d, items: [e] });
-    return acc;
-  }, []);
-  const [verArchivo, setVerArchivo] = useState(false);
-  const [evolVer, setEvolVer] = useState<Evolucion | null>(null);
-  /** Paciente de una evolución: por su id y, si no aparece, por cédula o nombre. */
-  const pacDeEvol = (e: Evolucion) => pacientes.find((p) => esDe(p, e.pacienteId)) ?? pacientes.find((p) => norm(p.nombre) === norm(e.paciente));
+
+  /** Abre la historia en la ventana amplia y deja constancia del acceso (auditoría). */
   const abrirHC = (pacId: string, evolucionar = false) => {
+    const p = pacientes.find((x) => x.id === pacId);
     setSelId(pacId);
     setNueva(evolucionar && !soloLectura);
-    setVista(null);
-    window.setTimeout(() => document.getElementById("ficha-hc")?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
+    if (p) log("Abrió la historia clínica", p.nombre);
   };
+  const cerrarHC = () => { setSelId(null); setNueva(false); };
+  // Llegada desde otra pestaña (Enfermería, Pacientes, Inicio): abre directo la historia (una sola vez)
+  const inicialAbierto = useRef<string | null>(null);
+  useEffect(() => {
+    if (!inicial || inicialAbierto.current === inicial) return;
+    const p = pacientes.find((x) => x.id === inicial || x.portalId === inicial);
+    if (!p) return;
+    inicialAbierto.current = inicial;
+    abrirHC(p.id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [inicial, pacientes.length]);
 
-  /* ----- Pacientes de hoy: citas del médico + los que enfermería ya chequeó hoy ----- */
-  const [triagesTodos] = useDato<Triage[]>(KEY_TRIAGE, []);
-  const yoMedico = user.rol === "medico" || AREAS_MEDICAS.includes(user.area ?? "");
-  const citasHoy = turnos.filter((t) => t.fecha === hoyIso && t.estado !== "Cancelado" && (!yoMedico || t.doctor === user.nombre)).sort((a, b) => a.hora.localeCompare(b.hora));
-  const pacDeTurno = (t: Turno) => pacientes.find((p) => (t.pacienteId && esDe(p, t.pacienteId)) || (!!t.dni && p.dni === t.dni)) ?? pacientes.find((p) => norm(p.nombre) === norm(t.paciente));
-  const triageHoy = (p?: PacienteHC) => (p ? triagesTodos.filter((x) => esDe(p, x.pacienteId) && diaLocal(x.fecha) === hoyIso).sort((a, b) => b.fecha.localeCompare(a.fecha))[0] : undefined);
-  const evolHoyDe = (p?: PacienteHC) => (p ? evolsHoy.find((e) => esDe(p, e.pacienteId)) : undefined);
-  const todasCitasHoy = turnos.filter((t) => t.fecha === hoyIso && t.estado !== "Cancelado");
-  const deHoy = [
-    ...citasHoy.map((t) => ({ key: t.id, t, p: pacDeTurno(t), nombre: t.paciente })),
-    ...triagesTodos
-      .filter((x) => diaLocal(x.fecha) === hoyIso && !todasCitasHoy.some((t) => { const p = pacDeTurno(t); return p ? esDe(p, x.pacienteId) : norm(t.paciente) === norm(x.paciente); }))
-      .filter((x, i, l) => l.findIndex((y) => y.pacienteId === x.pacienteId) === i)
-      .map((x) => ({ key: `tri-${x.id}`, t: undefined as Turno | undefined, p: pacientes.find((p) => esDe(p, x.pacienteId)), nombre: x.paciente })),
-  ].map((x) => ({ ...x, tri: triageHoy(x.p), ev: evolHoyDe(x.p) }));
-  // Listos para consulta: triage guardado hoy y sin evolución, en orden de llegada
-  const llegada = (x: (typeof deHoy)[number]) => x.t?.llegada ?? x.tri?.fecha ?? "";
-  const listos = deHoy.filter((x) => x.tri && !x.ev).sort((a, b) => llegada(a).localeCompare(llegada(b)));
-  const esperandoTriage = deHoy.filter((x) => !x.tri && !x.ev && x.t?.estado !== "Vencida" && x.t?.estado !== "Atendido");
-  const atendidosHoy = deHoy.filter((x) => !!x.ev);
-  const [verOtros, setVerOtros] = useState(false);
+  /* ----- Pacientes triageados por enfermería (un renglón por paciente y día, el triage más reciente) ----- */
+  const yoInvitado = user.rol !== "medico" && AREAS_MEDICAS.includes(user.area ?? "");
+  const pacDeTriage = (t: Triage) => pacientes.find((p) => esDe(p, t.pacienteId)) ?? pacientes.find((p) => norm(p.nombre) === norm(t.paciente));
+  const citaDe = (t: Triage, p?: PacienteHC) => turnos.find((c) => c.fecha === diaLocal(t.fecha) && c.estado !== "Cancelado" && ((p && c.pacienteId && esDe(p, c.pacienteId)) || (!!p?.dni && c.dni === p.dni) || norm(c.paciente) === norm(t.paciente)));
+  const filas = [...triagesTodos]
+    .sort((a, b) => b.fecha.localeCompare(a.fecha))
+    .filter((t, i, l) => l.findIndex((x) => x.pacienteId === t.pacienteId && diaLocal(x.fecha) === diaLocal(t.fecha)) === i)
+    .map((t) => { const p = pacDeTriage(t); return { t, p, cita: citaDe(t, p), ev: t.evolucionId ? evols.find((e) => e.id === t.evolucionId) : undefined }; })
+    // Los médicos invitados ven a sus pacientes (citas con ellos) y a los que llegaron sin cita
+    .filter((x) => !yoInvitado || !x.cita || x.cita.doctor === user.nombre);
+  const enEspera = filas.filter((x) => !x.t.evolucionId);
+  const atendidos = filas.filter((x) => !!x.t.evolucionId);
+  const visibles = (filtro === "espera" ? enEspera : filtro === "atendidos" ? atendidos : filas)
+    .filter((x) => !q.trim() || norm(`${x.t.paciente} ${x.p?.dni ?? ""}`).includes(norm(q)))
+    // En espera primero, en orden de llegada; después los atendidos
+    .sort((a, b) => (!a.t.evolucionId && b.t.evolucionId ? -1 : a.t.evolucionId && !b.t.evolucionId ? 1 : !a.t.evolucionId ? a.t.fecha.localeCompare(b.t.fecha) : b.t.fecha.localeCompare(a.t.fecha)));
+  const vm = useVerMas(visibles, 25);
+  const otros = norm(qOtro).trim().length >= 2 ? pacientes.filter((p) => norm(`${p.nombre} ${p.dni ?? ""}`).includes(norm(qOtro))).slice(0, 10) : [];
 
   return (
-    <div className="space-y-6">
-      <div className="grid gap-4 sm:grid-cols-3">
-        <Kpi icon={FileText} label="Evoluciones" value={String(evols.length)} hint="Historial: hoy y archivadas" onClick={() => setVista(vista === "todas" ? null : "todas")} activo={vista === "todas"} />
-        <Kpi icon={CalendarCheck} label="Hoy" value={String(evolsHoy.length)} hint="Consultas registradas hoy" tono="verde" delay={0.05} onClick={() => setVista(vista === "hoy" ? null : "hoy")} activo={vista === "hoy"} />
-        <Kpi icon={Users} label="Pacientes con historia" value={String(pacientes.filter(conHistoria).length)} hint={`de ${pacientes.length} ${pacientes.length === 1 ? "paciente" : "pacientes"} · filtra la lista`} tono="violeta" delay={0.1} onClick={() => setVista(vista === "conHistoria" ? null : "conHistoria")} activo={vista === "conHistoria"} />
-      </div>
-
-      <Seccion icon={Stethoscope} titulo="Pacientes listos para consulta" sub={`${listos.length} con triage completo, en orden de llegada · ${esperandoTriage.length} esperando triage · ${atendidosHoy.length} ya atendidos hoy · se actualiza solo`}>
-        {listos.length === 0 ? (
-          <Vacio icon={Syringe} texto={esperandoTriage.length ? "Todavía ningún paciente terminó el triage. Aparecen aquí apenas enfermería guarda sus controles." : yoMedico ? "Hoy no hay pacientes con triage completo para usted." : "Hoy no hay pacientes con triage completo."} />
-        ) : (
-          <ol className="space-y-2">
-            {listos.map((x, i) => (
-              <li key={x.key} className="flex flex-wrap items-center gap-3 rounded-2xl border border-border bg-card p-3 transition hover:border-[#1E3A8A]/40 hover:shadow-sm dark:border-white/10">
-                <button type="button" disabled={!x.p} onClick={() => x.p && abrirHC(x.p.id)} className="flex min-w-0 flex-1 items-center gap-3 text-left disabled:cursor-not-allowed">
-                  <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-[#1E3A8A] text-sm font-bold text-white">{i + 1}</span>
-                  <span className="w-20 shrink-0"><span className="block text-xs font-semibold tabular-nums">Llegó {horaDeIso(llegada(x))}</span><span className="block text-[10px] text-muted-foreground">{x.t ? `Cita ${hora12(x.t.hora)}` : "Sin cita"}</span></span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate font-semibold">{nombrePropio(x.nombre)}</span>
-                    <span className="block truncate text-xs text-muted-foreground">{x.p?.dni ? `C.C. ${x.p.dni}` : x.t?.dni ? `C.C. ${x.t.dni}` : "Sin cédula"}{edadDe(x.p?.ficha?.nacimiento) !== null ? ` · ${edadDe(x.p?.ficha?.nacimiento)} años` : ""} · {(x.tri?.motivo || x.t?.motivo || "Consulta").split(" · ")[0]}{!yoMedico && x.t ? ` · ${nombreCorto(x.t.doctor)}` : ""}</span>
-                  </span>
-                </button>
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 ring-1 ring-emerald-200 dark:bg-emerald-500/10 dark:text-emerald-300 dark:ring-emerald-500/25"><Syringe className="size-3" /> {x.tri!.signos.sistolica ? `PA ${x.tri!.signos.sistolica}/${x.tri!.signos.diastolica}` : "Triage"}{x.tri!.signos.pulso ? ` · FC ${x.tri!.signos.pulso}` : ""}{x.tri!.signos.temp ? ` · ${x.tri!.signos.temp} °C` : ""} · {nombreCorto(x.tri!.enfermera)}</span>
-                {x.p && !soloLectura && <Button size="sm" className="rounded-xl" onClick={() => abrirHC(x.p!.id, true)}><NotebookPen className="size-4" /> Atender</Button>}
-                {!x.p && <span className="text-[11px] text-muted-foreground">Sin ficha: cárguelo en Pacientes</span>}
-              </li>
+    <div className="space-y-5">
+      <Seccion
+        icon={Stethoscope}
+        titulo="Pacientes triageados por enfermería"
+        sub={`${enEspera.length} esperando médico · ${atendidos.length} atendidos · aparecen solos cuando enfermería guarda el triage`}
+        acciones={
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filtrar por nombre o documento" className={inp + " h-10 pl-9 sm:w-64"} />
+          </div>
+        }
+      >
+        <div className="mb-4 flex flex-wrap items-center gap-2">
+          <div className="inline-flex flex-wrap gap-1 rounded-2xl bg-secondary/80 p-1 ring-1 ring-border/60">
+            {([["todos", "Todos", filas.length], ["espera", "Esperando médico", enEspera.length], ["atendidos", "Atendidos", atendidos.length]] as const).map(([id, l, n]) => (
+              <button key={id} type="button" onClick={() => setFiltro(id)} className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition-all ${filtro === id ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}>
+                {l} <span className={`rounded-full px-1.5 text-[11px] tabular-nums ${filtro === id ? "bg-secondary" : ""}`}>{n}</span>
+              </button>
             ))}
-          </ol>
-        )}
-        {(esperandoTriage.length > 0 || atendidosHoy.length > 0) && (
-          <div className="mt-4">
-            <button type="button" onClick={() => setVerOtros(!verOtros)} className="inline-flex items-center gap-2 rounded-xl bg-secondary px-3.5 py-2 text-xs font-semibold text-muted-foreground transition hover:text-foreground dark:bg-white/5">
-              <ChevronDown className={`size-3.5 transition-transform ${verOtros ? "rotate-180" : ""}`} /> Esperando triage ({esperandoTriage.length}) · Atendidos hoy ({atendidosHoy.length})
-            </button>
-            {verOtros && (
-              <ul className="mt-2 space-y-1.5">
-                {[...esperandoTriage, ...atendidosHoy].map((x) => (
-                  <li key={x.key} className="flex flex-wrap items-center gap-3 rounded-xl px-3 py-2 text-sm opacity-80">
-                    <button type="button" disabled={!x.p} onClick={() => x.p && abrirHC(x.p.id)} className="flex min-w-0 flex-1 items-center gap-3 text-left disabled:cursor-not-allowed">
-                      <span className="w-16 shrink-0 text-xs tabular-nums text-muted-foreground">{x.t ? hora12(x.t.hora) : "—"}</span>
-                      <span className="min-w-0 flex-1 truncate font-medium">{nombrePropio(x.nombre)}</span>
+          </div>
+          {/* Cualquier otro paciente del padrón (sin triage) */}
+          <div className="relative ml-auto w-full sm:w-72">
+            <Users className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+            <input value={qOtro} onChange={(e) => setQOtro(e.target.value)} placeholder="Abrir otro paciente (sin triage)" className={inp + " h-9 pl-9 text-sm"} />
+            {otros.length > 0 && (
+              <ul className="absolute inset-x-0 top-full z-30 mt-1.5 max-h-72 overflow-y-auto rounded-2xl border border-border bg-card p-1.5 shadow-xl">
+                {otros.map((p) => (
+                  <li key={p.id}>
+                    <button type="button" onClick={() => { setQOtro(""); abrirHC(p.id); }} className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left hover:bg-secondary">
+                      <Avatar nombre={p.nombre} size="size-8 !rounded-lg" />
+                      <span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold">{nombrePropio(p.nombre)}</span><span className="block truncate text-xs text-muted-foreground">{p.dni ? `C.C. ${p.dni}` : "Sin documento"}</span></span>
                     </button>
-                    {x.ev ? <span className="inline-flex items-center gap-1 rounded-full bg-[#D1FAE5] px-2 py-0.5 text-[11px] font-semibold text-[#065F46]"><Check className="size-3" /> Atendido {horaDeIso(x.ev.fecha)}</span> : <span className="rounded-full bg-secondary px-2 py-0.5 text-[11px] text-muted-foreground">Esperando triage</span>}
                   </li>
                 ))}
               </ul>
             )}
           </div>
-        )}
-      </Seccion>
-
-      {(vista === "todas" || vista === "hoy") && (
-        <Seccion icon={FileText} titulo={vista === "hoy" ? "Evoluciones de hoy" : "Historial de evoluciones"} sub={`${listaKpi.length} ${listaKpi.length === 1 ? "evolución" : "evoluciones"} · toque una para abrir la historia del paciente`}>
-          {listaKpi.length === 0 ? (
-            <Vacio icon={FileText} texto={vista === "hoy" ? "Hoy todavía no se registraron consultas." : "Todavía no hay evoluciones registradas."} />
-          ) : (
-            <div className="space-y-4">
-              {porDia.filter((g) => g.dia === hoyIso || vista === "hoy" || verArchivo).map((g) => (
-                <div key={g.dia}>
-                  <p className="mb-1 px-2 text-[11px] font-bold uppercase tracking-[0.12em] text-muted-foreground">{g.dia === hoyIso ? "Hoy" : fechaCorta(g.dia)} · {g.items.length}</p>
-                  <ul className="divide-y divide-border/60">
-                    {g.items.map((e) => {
-                      const dx0 = dxDe(e)[0];
-                      const pac = pacDeEvol(e);
-                      return (
-                        <li key={e.id}>
-                          <button onClick={() => (pac ? abrirHC(pac.id) : setEvolVer(e))} className="flex w-full flex-wrap items-center gap-3 rounded-xl px-2 py-3 text-left transition hover:bg-secondary">
-                            <Avatar nombre={e.paciente} size="size-9" />
-                            <div className="min-w-0 flex-1">
-                              <p className="font-medium">{e.paciente} <span className="font-normal text-muted-foreground">· {e.motivo || "Consulta"}</span></p>
-                              <p className="truncate text-xs text-muted-foreground">{dx0 ? `${dx0.codigo ? `${dx0.codigo} ` : ""}${dx0.descripcion} · ` : ""}{nombreCorto(e.doctor)}</p>
-                            </div>
-                            <span className="text-xs tabular-nums text-muted-foreground">{fechaHora(e.fecha)}</span>
-                            <ArrowRight className="size-4 text-muted-foreground" />
-                          </button>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </div>
-              ))}
-              {vista === "todas" && porDia.some((g) => g.dia !== hoyIso) && (
-                <button type="button" onClick={() => setVerArchivo(!verArchivo)} className="inline-flex items-center gap-2 rounded-xl bg-secondary px-3.5 py-2 text-xs font-semibold text-muted-foreground transition hover:text-foreground">
-                  <ClipboardList className="size-3.5" /> {verArchivo ? "Ocultar días anteriores" : `Ver archivadas de días anteriores (${porDia.filter((g) => g.dia !== hoyIso).reduce((n, g) => n + g.items.length, 0)})`}
-                </button>
-              )}
-            </div>
-          )}
-        </Seccion>
-      )}
-      {evolVer && (
-        <Modal titulo={`Evolución · ${evolVer.paciente}`} onCerrar={() => setEvolVer(null)}>
-          <div className="space-y-3 text-sm">
-            <p className="text-xs text-muted-foreground">{fechaHora(evolVer.fecha)} · {evolVer.doctor}{evolVer.servicio ? ` · ${evolVer.servicio}` : ""}</p>
-            <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-900 ring-1 ring-amber-200">No se encontró la ficha de este paciente en el padrón: se muestra la evolución guardada.</p>
-            {([["Motivo de consulta", evolVer.motivo], ["Evolución", evolVer.nota], ["Signos y síntomas", evolVer.sintomas], ["Examen físico y semiológico", evolVer.semiologia], ["Diagnóstico" + (evolVer.tipoDx ? ` (${evolVer.tipoDx.toLowerCase()})` : ""), dxDe(evolVer).map((d) => `${d.codigo ? `${d.codigo} ` : ""}${d.descripcion}`).join(" · ")], ["Conducta", evolVer.plan]] as [string, string | undefined][]).filter(([, v]) => v).map(([k, v]) => (
-              <div key={k}><p className="text-[11px] font-bold uppercase tracking-[0.12em] text-muted-foreground">{k}</p><p className="whitespace-pre-line">{v}</p></div>
-            ))}
-            {Object.keys(evolVer.signos ?? {}).length > 0 && <GrillaSignos s={evolVer.signos} compacta />}
-          </div>
-        </Modal>
-      )}
-
-      <div id="ficha-hc" className="scroll-mt-24 space-y-4">
-        {/* Buscador de paciente (la historia ocupa todo el ancho) */}
-        <div className="relative max-w-xl">
-          <Search className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={sel ? `Cambiar de paciente: buscar por nombre o cédula` : "Buscar paciente por nombre o cédula"} className={inp + " bg-white pl-10 pr-9"} />
-          {q && <button type="button" onClick={() => setQ("")} aria-label="Limpiar búsqueda" className="absolute right-2 top-1/2 grid size-7 -translate-y-1/2 place-items-center rounded-lg text-muted-foreground hover:bg-slate-100"><X className="size-4" /></button>}
-          {norm(q).trim().length >= 2 && (
-            <ul className="absolute inset-x-0 top-full z-30 mt-1.5 max-h-80 overflow-y-auto rounded-2xl border border-border bg-card p-1.5 shadow-xl">
-              {visibles.slice(0, 12).map((p) => {
-                const u = ultimaDe(p);
-                return (
-                  <li key={p.id}>
-                    <button type="button" onClick={() => { setSelId(p.id); setNueva(false); setQ(""); }} className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left hover:bg-[#EEF2FB] dark:hover:bg-white/5">
-                      <Avatar nombre={p.nombre} size="size-9 !rounded-xl" />
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-sm font-semibold">{nombrePropio(p.nombre)}</span>
-                        <span className="block truncate text-xs text-muted-foreground">{p.dni ? `C.C. ${p.dni}` : "Sin cédula"} · {u ? `última consulta ${fechaDe(u.fecha)}` : "sin consultas"}</span>
-                      </span>
-                      {p.ficha?.alergias && <AlertTriangle className="size-3.5 shrink-0 text-red-500" />}
-                    </button>
-                  </li>
-                );
-              })}
-              {visibles.length === 0 && <li className="px-3 py-4 text-center text-sm text-muted-foreground">No se encontró ese paciente.</li>}
-            </ul>
-          )}
         </div>
 
-        {!sel ? (
-          <section className="pn-card pn-up p-6">
-            <Vacio icon={FileText} titulo="Elija un paciente" texto={listos.length ? `Tiene ${listos.length} ${listos.length === 1 ? "paciente listo" : "pacientes listos"} para consulta en la lista de arriba. También puede buscar a cualquier paciente por nombre o cédula.` : "Toque un paciente de la lista de arriba o búsquelo por nombre o cédula para abrir su historia clínica."} />
-          </section>
+        {visibles.length === 0 ? (
+          <Vacio icon={Syringe} texto={filas.length ? "Ningún paciente coincide con el filtro." : "Todavía no hay pacientes triageados. Aparecen aquí apenas enfermería guarda el triage."} />
         ) : (
+          <div className="overflow-x-auto rounded-2xl border border-border/70 dark:border-white/10">
+            <table className="w-full min-w-[860px] text-sm">
+              <thead>
+                <tr className="bg-secondary/60 text-left text-[10.5px] font-bold uppercase tracking-[0.12em] text-muted-foreground dark:bg-white/[0.03]">
+                  <th className="px-4 py-2.5">Triage</th>
+                  <th className="px-4 py-2.5">Paciente</th>
+                  <th className="px-4 py-2.5">Nacimiento</th>
+                  <th className="px-4 py-2.5">Edad</th>
+                  <th className="px-4 py-2.5">Documento</th>
+                  <th className="px-4 py-2.5">Estado</th>
+                  <th className="px-4 py-2.5" />
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border/60">
+                {vm.items.map(({ t, p, cita, ev }) => {
+                  const nac = nacDe(p);
+                  const dni = p?.dni ?? cita?.dni;
+                  return (
+                    <tr key={t.id} onClick={() => (p ? abrirHC(p.id) : toast.error("Este paciente no tiene ficha: cárguelo en Pacientes."))} className={`cursor-pointer transition hover:bg-[rgba(var(--acc),.04)] ${t.evolucionId ? "opacity-80" : ""}`}>
+                      <td className="whitespace-nowrap px-4 py-3">
+                        <span className="block font-semibold tabular-nums">{horaDeIso(t.fecha)}</span>
+                        <span className="block text-[11px] text-muted-foreground">{diaLocal(t.fecha) === hoyIso ? "Hoy" : fechaCorta(diaLocal(t.fecha))} · {nombreCorto(t.enfermera)}</span>
+                      </td>
+                      <td className="px-4 py-3">
+                        <span className="flex items-center gap-2.5">
+                          <Avatar nombre={t.paciente} size="size-8 !rounded-lg" />
+                          <span className="min-w-0"><span className="block truncate font-semibold">{nombrePropio(p?.nombre ?? t.paciente)}</span><span className="block truncate text-[11px] text-muted-foreground">{(t.motivo || cita?.motivo || "Consulta").split(" · ")[0]}{cita ? ` · ${nombreCorto(cita.doctor)}` : " · sin cita"}</span></span>
+                        </span>
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 tabular-nums text-muted-foreground">{fechaNacTxt(nac)}</td>
+                      <td className="whitespace-nowrap px-4 py-3 text-xs"><EdadViva nac={nac} /></td>
+                      <td className="whitespace-nowrap px-4 py-3 tabular-nums">{dni ? `C.C. ${dni}` : <span className="text-muted-foreground">—</span>}</td>
+                      <td className="whitespace-nowrap px-4 py-3">
+                        {t.evolucionId ? (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 ring-1 ring-emerald-200 dark:bg-emerald-500/10 dark:text-emerald-300 dark:ring-emerald-500/25"><Check className="size-3" /> Atendido{ev ? ` ${horaDeIso(ev.fecha)}` : ""} · {nombreCorto(t.atendidoPor ?? ev?.doctor ?? "")}</span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-800 ring-1 ring-amber-200 dark:bg-amber-500/10 dark:text-amber-200 dark:ring-amber-500/25"><Clock className="size-3" /> Esperando médico</span>
+                        )}
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 text-right">
+                        {p && !t.evolucionId && !soloLectura && diaLocal(t.fecha) === hoyIso ? (
+                          <Button size="sm" className="rounded-xl" onClick={(e) => { e.stopPropagation(); abrirHC(p.id, true); }}><NotebookPen className="size-3.5" /> Atender</Button>
+                        ) : (
+                          <ChevronRight className="ml-auto size-4 text-muted-foreground" />
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {vm.boton}
+      </Seccion>
+
+      {sel && (
+        <VentanaHC titulo={`Historia clínica · ${nombrePropio(sel.nombre)}`} onCerrar={cerrarHC}>
           <FichaHC
             key={sel.id}
             soloLectura={soloLectura}
@@ -391,14 +419,11 @@ export function HistoriaTab({ user, log, turnos, inicial, soloLectura = false, n
               toast.success("Evolución guardada en la historia clínica");
               setNueva(false);
             }}
-            onBorrar={(id) => {
-              setEvols((prev) => prev.filter((e) => e.id !== id));
-              log("Evolución eliminada", sel.nombre);
-            }}
+            onBorrar={() => undefined}
             user={user}
           />
-        )}
-      </div>
+        </VentanaHC>
+      )}
     </div>
   );
 }
@@ -423,9 +448,9 @@ h2{font-size:12px;text-transform:uppercase;letter-spacing:.12em;color:#475569;ma
 <h1>HEGO · Centro de especialidades médicas · Historia Clínica</h1><p class="m">${p.nombre}${p.dni ? ` · C.C. ${p.dni}` : ""} · ${new Date(e.fecha).toLocaleString("es-CO")} · ${e.doctor}</p>
 <h2>Motivo de consulta</h2><p>${esc(e.motivo || "—")}</p>${e.tiempoEvolucion ? `<p class="m">Tiempo de evolución: ${esc(e.tiempoEvolucion)}</p>` : ""}${vit ? `<h2>Signos vitales</h2><p>${vit}</p>` : ""}
 ${e.signosPor ? `<p class="m">Signos vitales tomados por ${e.signosPor.nombre} · ${new Date(e.signosPor.fecha).toLocaleString("es-CO")}</p>` : ""}
-<h2>Evolución del cuadro clínico</h2><p>${esc(e.nota || "—")}</p>${e.sintomas ? `<h2>Signos y síntomas</h2><p>${esc(e.sintomas)}</p>` : ""}${e.semiologia ? `<h2>Semiología médica</h2><p>${esc(e.semiologia)}</p>` : ""}
+<h2>Evolución del cuadro clínico</h2><p>${esc(e.nota || "—")}</p>${e.sintomas ? `<h2>Signos y síntomas</h2><p>${esc(e.sintomas)}</p>` : ""}${e.estadoGeneral ? `<h2>Estado general</h2><p>${esc(e.estadoGeneral)}</p>` : ""}${e.semiologia ? `<h2>Examen físico por sistemas</h2><p>${esc(e.semiologia)}</p>` : ""}${e.hallazgos ? `<h2>Hallazgos clínicos</h2><p>${esc(e.hallazgos)}</p>` : ""}
 <h2>Diagnósticos${e.tipoDx ? ` · ${e.tipoDx.toLowerCase()}` : ""}</h2>${dxDe(e).map((d, i) => `<p class="dx">${d.codigo ? `<b>${d.codigo}</b> ` : ""}${d.descripcion}${i === 0 ? " (principal)" : ""}</p>`).join("") || "<p>—</p>"}
-<h2>Conducta médica</h2><p>${esc(e.plan || "—")}</p><script>setTimeout(()=>window.print(),300)</script></body></html>`;
+<h2>Conducta médica</h2><p>${esc(e.plan || "—")}</p>${e.tratamiento ? `<h2>Tratamiento indicado</h2><p>${esc(e.tratamiento)}</p>` : ""}${e.seguimiento ? `<h2>Indicaciones y seguimiento</h2><p>${esc(e.seguimiento)}</p>` : ""}${(e.aclaraciones ?? []).map((a) => `<h2>Aclaración · ${new Date(a.fecha).toLocaleString("es-CO")} · ${esc(a.por)}</h2><p>${esc(a.texto)}</p>`).join("")}<script>setTimeout(()=>window.print(),300)</script></body></html>`;
 }
 
 /* ---------- Alergias y antecedentes: lo verificado por la clínica y lo declarado por el paciente en su portal ---------- */
@@ -512,6 +537,166 @@ function AlergiasAntecedentesHC({ p, user, log, soloLectura }: { p: PacienteHC; 
         </div>
       </div>
       {(alPortal.length > 0 || antPortal.length > 0) && <p className="mt-3 text-[11px] text-muted-foreground">Lo declarado por el paciente no se borra ni se sobrescribe: al «Confirmar», el dato pasa a lo verificado por la clínica.</p>}
+    </section>
+  );
+}
+
+/* ---------- Antecedentes, alergias y cirugías (estructurado, se guarda en el registro del paciente) ---------- */
+function AntecedentesHCForm({ p, user, log, soloLectura }: { p: PacienteHC; user: SessionUser; log: LogFn; soloLectura: boolean }) {
+  const [padron, setPadron] = useDato<PacienteClinica[]>(KEY_PADRON, []);
+  const reg = padron.find((x) => x.id === p.id || (!!p.dni && x.dni === p.dni));
+  const guardado: AntecedentesHC = reg?.hc ?? {};
+  const [editando, setEditando] = useState(false);
+  const [f, setF] = useState<AntecedentesHC>(guardado);
+  const vacioCx = { tipo: "", fecha: "", motivo: "", institucion: "", observaciones: "" };
+  const [cx, setCx] = useState(vacioCx);
+  const empezar = () => { setF(JSON.parse(JSON.stringify(guardado)) as AntecedentesHC); setCx(vacioCx); setEditando(true); };
+  const set = (k: keyof AntecedentesHC) => (e: { target: { value: string } }) => setF((x) => ({ ...x, [k]: e.target.value }));
+  const agregarCx = () => {
+    if (!cx.tipo.trim()) { toast.error("Indique el tipo de cirugía"); return; }
+    setF((x) => ({ ...x, operado: "si", cirugias: [...(x.cirugias ?? []), { id: nuevoId(), tipo: cx.tipo.trim(), ...(cx.fecha ? { fecha: cx.fecha } : {}), ...(cx.motivo.trim() ? { motivo: cx.motivo.trim() } : {}), ...(cx.institucion.trim() ? { institucion: cx.institucion.trim() } : {}), ...(cx.observaciones.trim() ? { observaciones: cx.observaciones.trim() } : {}) }] }));
+    setCx(vacioCx);
+  };
+  const guardar = () => {
+    if (f.operado === "si" && !(f.cirugias ?? []).length && !cx.tipo.trim()) { toast.error("Registre al menos una cirugía o marque «No fue operado»"); return; }
+    const ahora = new Date().toISOString();
+    const pendienteCx = cx.tipo.trim() ? [{ id: nuevoId(), tipo: cx.tipo.trim(), ...(cx.fecha ? { fecha: cx.fecha } : {}), ...(cx.motivo.trim() ? { motivo: cx.motivo.trim() } : {}), ...(cx.institucion.trim() ? { institucion: cx.institucion.trim() } : {}), ...(cx.observaciones.trim() ? { observaciones: cx.observaciones.trim() } : {}) }] : [];
+    const cirugias = f.operado === "si" ? ([...(f.cirugias ?? []), ...pendienteCx] as CirugiaHC[]).map((c) => (c.registradoEl ? c : { ...c, registradoPor: user.nombre, registradoEl: ahora })) : (guardado.cirugias ?? []);
+    const limpio = (v?: string) => (v?.trim() ? v.trim() : undefined);
+    const hc: AntecedentesHC = JSON.parse(JSON.stringify({
+      personales: limpio(f.personales), familiares: limpio(f.familiares), patologicos: limpio(f.patologicos), internaciones: limpio(f.internaciones),
+      alergiasEstado: f.alergiasEstado,
+      ...(f.alergiasEstado === "refiere" ? { alergiaMedicamentos: limpio(f.alergiaMedicamentos), alergiaAlimentos: limpio(f.alergiaAlimentos), alergiaOtras: limpio(f.alergiaOtras), reacciones: limpio(f.reacciones) } : {}),
+      operado: f.operado, cirugias,
+      actualizadoPor: user.nombre, actualizadoEl: ahora,
+    })) as AntecedentesHC;
+    // Las alergias registradas también quedan en la alerta roja de la historia (sin duplicar)
+    const previas = listaAlergias(reg?.alergias ?? p.fichaClinica?.alergias);
+    const nuevas = f.alergiasEstado === "refiere" ? [f.alergiaMedicamentos, f.alergiaAlimentos, f.alergiaOtras].flatMap((x) => listaAlergias(x)) : [];
+    const alergias = [...previas, ...nuevas.filter((x) => !previas.some((y) => norm(y) === norm(x)))].join(", ") || undefined;
+    if (reg) setPadron((l) => l.map((x) => (x.id === reg.id ? (JSON.parse(JSON.stringify({ ...x, hc, alergias })) as PacienteClinica) : x)));
+    else setPadron((l) => [...l, JSON.parse(JSON.stringify({ id: nuevoId(), nombre: p.nombre, dni: p.dni ?? "", telefono: p.telefono, email: p.email, nacimiento: p.ficha?.nacimiento, obraSocial: p.ficha?.obraSocial, afiliado: p.ficha?.afiliado, alergias, antecedentes: p.fichaClinica?.antecedentes ?? [], hc, creado: ahora })) as PacienteClinica]);
+    log("Antecedentes de la historia clínica actualizados", p.nombre);
+    toast.success("Antecedentes guardados en la historia clínica.");
+    setEditando(false);
+  };
+
+  const dato = (l: string, v?: string) => (
+    <div key={l} className="min-w-0">
+      <p className="text-[10.5px] font-bold uppercase tracking-[0.12em] text-muted-foreground">{l}</p>
+      <p className={`mt-0.5 whitespace-pre-line text-sm ${v ? "" : "text-muted-foreground"}`}>{v || "Sin registrar"}</p>
+    </div>
+  );
+  const area = (l: string, k: keyof AntecedentesHC, ph: string) => (
+    <label key={k} className="block">
+      <span className="mb-1 block text-xs font-medium text-muted-foreground">{l}</span>
+      <textarea rows={2} value={(f[k] as string | undefined) ?? ""} onChange={set(k)} placeholder={ph} className={inp + " h-auto min-h-[64px] resize-y py-2 text-sm"} />
+    </label>
+  );
+  const opcion = <T extends string>(valor: T | undefined, opciones: [T, string][], onElegir: (v: T) => void) => (
+    <div className="inline-flex flex-wrap gap-1 rounded-xl bg-secondary p-1 dark:bg-white/5" role="radiogroup">
+      {opciones.map(([v, l]) => (
+        <button key={v} type="button" role="radio" aria-checked={valor === v} onClick={() => onElegir(v)} className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${valor === v ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}>{l}</button>
+      ))}
+    </div>
+  );
+  const g = editando ? f : guardado;
+  const estadoAl: Record<string, string> = { refiere: "Refiere alergias", no_refiere: "No refiere alergias", desconoce: "No se conocen alergias" };
+
+  return (
+    <section className="pn-card pn-up p-5">
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <ClipboardList className="size-4 text-[rgb(var(--acc))]" />
+        <p className="text-base font-semibold">Antecedentes, alergias y cirugías</p>
+        {guardado.actualizadoPor && <span className="text-[11px] text-muted-foreground">· actualizado por {nombreCorto(guardado.actualizadoPor)} · {fechaHora(guardado.actualizadoEl ?? "")}</span>}
+        {!soloLectura && !editando && <Button type="button" size="sm" variant="outline" className="ml-auto rounded-xl" onClick={empezar}><NotebookPen className="size-3.5" /> {guardado.actualizadoEl ? "Actualizar" : "Completar"}</Button>}
+      </div>
+
+      {/* Antecedentes */}
+      <p className="mb-2 text-[11px] font-bold uppercase tracking-[0.14em] text-[rgb(var(--acc))]">Antecedentes</p>
+      <div className="grid gap-3 sm:grid-cols-2">
+        {editando ? (<>
+          {area("Personales", "personales", "Hábitos, tabaquismo, alcohol, actividad física…")}
+          {area("Familiares", "familiares", "Ej.: padre con HTA, madre con diabetes…")}
+          {area("Patológicos", "patologicos", "Enfermedades previas o crónicas…")}
+          {area("Internaciones", "internaciones", "Motivo, año e institución…")}
+        </>) : (<>
+          {dato("Personales", g.personales)}
+          {dato("Familiares", g.familiares)}
+          {dato("Patológicos", g.patologicos)}
+          {dato("Internaciones", g.internaciones)}
+        </>)}
+      </div>
+
+      {/* Alergias */}
+      <div className="mt-5 border-t border-border/60 pt-4">
+        <div className="mb-2 flex flex-wrap items-center gap-3">
+          <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-red-600 dark:text-red-300">Alergias</p>
+          {editando ? opcion(f.alergiasEstado, [["refiere", "Refiere"], ["no_refiere", "No refiere"], ["desconoce", "No se conocen"]], (v) => setF((x) => ({ ...x, alergiasEstado: v })))
+            : <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ring-1 ${g.alergiasEstado === "refiere" ? "bg-red-50 text-red-700 ring-red-200" : g.alergiasEstado ? "bg-emerald-50 text-emerald-700 ring-emerald-200" : "bg-secondary text-muted-foreground ring-border"}`}>{g.alergiasEstado ? estadoAl[g.alergiasEstado] : "Sin registrar"}</span>}
+        </div>
+        {g.alergiasEstado === "refiere" && (
+          <div className="grid gap-3 sm:grid-cols-2">
+            {editando ? (<>
+              {area("Medicamentos", "alergiaMedicamentos", "Ej.: penicilina, dipirona")}
+              {area("Alimentos", "alergiaAlimentos", "Ej.: maní, mariscos")}
+              {area("Otras alergias", "alergiaOtras", "Ej.: látex, yodo, picaduras")}
+              {area("Reacciones conocidas", "reacciones", "Ej.: urticaria, edema, anafilaxia")}
+            </>) : (<>
+              {dato("Medicamentos", g.alergiaMedicamentos)}
+              {dato("Alimentos", g.alergiaAlimentos)}
+              {dato("Otras alergias", g.alergiaOtras)}
+              {dato("Reacciones conocidas", g.reacciones)}
+            </>)}
+          </div>
+        )}
+      </div>
+
+      {/* Antecedentes quirúrgicos */}
+      <div className="mt-5 border-t border-border/60 pt-4">
+        <div className="mb-2 flex flex-wrap items-center gap-3">
+          <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.14em] text-[rgb(var(--acc))]"><Scissors className="size-3.5" /> Antecedentes quirúrgicos</p>
+          {editando ? opcion(f.operado, [["si", "Fue operado"], ["no", "No fue operado"]], (v) => setF((x) => ({ ...x, operado: v })))
+            : <span className="rounded-full bg-secondary px-2.5 py-0.5 text-[11px] font-semibold text-muted-foreground ring-1 ring-border">{g.operado === "si" ? "Fue operado" : g.operado === "no" ? "No fue operado" : "Sin registrar"}</span>}
+        </div>
+        {g.operado === "no" && <p className="text-sm text-muted-foreground">Se deja constancia de que el paciente refiere no haber sido operado.</p>}
+        {g.operado === "si" && (
+          <>
+            <ul className="space-y-2">
+              {(g.cirugias ?? []).map((c) => (
+                <li key={c.id} className="flex flex-wrap items-start gap-3 rounded-xl border border-border/70 bg-card px-3.5 py-2.5 dark:border-white/10">
+                  <Scissors className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                  <div className="min-w-0 flex-1 text-sm">
+                    <p className="font-semibold">{c.tipo}{c.fecha ? <span className="font-normal text-muted-foreground"> · {fechaNacTxt(c.fecha)}</span> : null}</p>
+                    <p className="text-xs text-muted-foreground">{[c.motivo && `Motivo: ${c.motivo}`, c.institucion && `Institución: ${c.institucion}`, c.observaciones].filter(Boolean).join(" · ") || "Sin más datos"}</p>
+                    {c.registradoPor && <p className="mt-0.5 text-[11px] text-muted-foreground">Registrado por {nombreCorto(c.registradoPor)} · {fechaHora(c.registradoEl ?? "")}</p>}
+                  </div>
+                  {editando && !c.registradoEl && <button type="button" aria-label="Quitar" onClick={() => setF((x) => ({ ...x, cirugias: (x.cirugias ?? []).filter((y) => y.id !== c.id) }))} className="rounded-lg p-1 text-muted-foreground hover:text-red-600"><X className="size-4" /></button>}
+                </li>
+              ))}
+              {!(g.cirugias ?? []).length && !editando && <li className="text-sm text-muted-foreground">Sin cirugías detalladas.</li>}
+            </ul>
+            {editando && (
+              <div className="mt-3 grid gap-2 rounded-2xl bg-secondary/40 p-3 ring-1 ring-border/60 sm:grid-cols-2 lg:grid-cols-5 dark:bg-white/[0.03]">
+                <input value={cx.tipo} onChange={(e) => setCx({ ...cx, tipo: e.target.value })} placeholder="Tipo de cirugía *" className={inp + " h-9 text-sm"} />
+                <input type="date" value={cx.fecha} onChange={(e) => setCx({ ...cx, fecha: e.target.value })} className={inp + " h-9 text-sm"} aria-label="Fecha de la cirugía" />
+                <input value={cx.motivo} onChange={(e) => setCx({ ...cx, motivo: e.target.value })} placeholder="Motivo" className={inp + " h-9 text-sm"} />
+                <input value={cx.institucion} onChange={(e) => setCx({ ...cx, institucion: e.target.value })} placeholder="Institución" className={inp + " h-9 text-sm"} />
+                <input value={cx.observaciones} onChange={(e) => setCx({ ...cx, observaciones: e.target.value })} placeholder="Observaciones" className={inp + " h-9 text-sm"} />
+                <div className="sm:col-span-2 lg:col-span-5"><Button type="button" size="sm" variant="outline" className="rounded-lg" onClick={agregarCx}><Plus className="size-3.5" /> Agregar cirugía</Button></div>
+              </div>
+            )}
+          </>
+        )}
+      </div>
+
+      {editando && (
+        <div className="mt-5 flex flex-wrap items-center justify-end gap-2 border-t border-border/60 pt-4">
+          <p className="mr-auto text-xs text-muted-foreground">Queda registrado a nombre de {user.nombre}, con fecha y hora.</p>
+          <Button type="button" variant="outline" className="rounded-xl" onClick={() => setEditando(false)}>Cancelar</Button>
+          <Button type="button" className="rounded-xl" onClick={guardar}><Check className="size-4" /> Guardar antecedentes</Button>
+        </div>
+      )}
     </section>
   );
 }
@@ -656,7 +841,20 @@ export function FichaHC({
   const glus = notasEnfP.filter((n) => n.tipo === "Glucometría").map((n) => ({ n, v: n.valor ?? Number(/(\d+(?:[.,]\d+)?)\s*mg\/dL/i.exec(n.texto)?.[1]?.replace(",", ".") ?? NaN), m: n.momento ?? (/\(([^)]+)\)/.exec(n.texto)?.[1] ?? "") })).filter((x) => x.v > 0).sort((a, b) => b.n.fecha.localeCompare(a.n.fecha));
   const glu = glus[0];
   const nivelGlu = (v: number, m: string) => { const ay = /ayun/i.test(m); return v < 70 ? { t: "Baja", tono: "rojo" } : v >= (ay ? 126 : 200) ? { t: "Alta", tono: "rojo" } : v >= (ay ? 100 : 140) ? { t: "Elevada", tono: "ambar" } : { t: "En rango", tono: "verde" }; };
-  const edad = edadDe(p.ficha?.nacimiento);
+  const [padronHC] = useDato<PacienteClinica[]>(KEY_PADRON, []);
+  const regHC = padronHC.find((x) => x.id === p.id || (!!p.dni && x.dni === p.dni));
+  const nacHC = regHC?.nacimiento ?? p.ficha?.nacimiento;
+  const [, setEvolsTodas] = useDato<Evolucion[]>(KEY_EVOLUCIONES, []);
+  const [aclarando, setAclarando] = useState<{ id: string; texto: string } | null>(null);
+  const puedeAclarar = (e: Evolucion) => !soloLectura && (e.doctor === user.nombre || user.rol === "medico");
+  const guardarAclaracion = () => {
+    if (!aclarando || !aclarando.texto.trim()) return;
+    const a = { id: nuevoId(), fecha: new Date().toISOString(), por: user.nombre, texto: aclarando.texto.trim() };
+    setEvolsTodas((l) => l.map((x) => (x.id === aclarando.id ? { ...x, aclaraciones: [...(x.aclaraciones ?? []), a] } : x)));
+    log("Aclaración agregada a una evolución", p.nombre);
+    toast.success("Aclaración agregada. La evolución original no se modifica.");
+    setAclarando(null);
+  };
   const ordenadas = [...evols].sort((a, b) => b.fecha.localeCompare(a.fecha));
   const [triagesTodos] = useDato<Triage[]>(KEY_TRIAGE, []);
   const triages = triagesTodos.filter((t) => t.pacienteId === p.id || t.pacienteId === p.portalId).sort((a, b) => b.fecha.localeCompare(a.fecha));
@@ -716,7 +914,7 @@ export function FichaHC({
               <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-white/60">Historia Clínica</p>
               <h2 className="text-2xl font-semibold">{p.nombre}</h2>
               <p className="mt-0.5 text-sm text-white/70">
-                {[p.dni ? `C.C. ${p.dni}` : null, edad !== null ? `${edad} años` : null, p.ficha?.obraSocial ?? null, p.ficha?.grupo ? `Grupo ${p.ficha.grupo}` : null].filter(Boolean).join(" · ") || "Sin datos de ficha cargados"}
+                {[p.ficha?.obraSocial ?? null, p.ficha?.grupo ? `Grupo ${p.ficha.grupo}` : null].filter(Boolean).join(" · ")}
               </p>
             </div>
           </div>
@@ -735,7 +933,23 @@ export function FichaHC({
           )}
           </div>
         </div>
-        <div className="relative mt-5 flex flex-wrap gap-2">
+        {/* Datos de identificación (vienen del registro del paciente y del triage) */}
+        <dl className="relative mt-5 grid grid-cols-2 gap-x-6 gap-y-3 rounded-2xl bg-white/[0.07] px-4 py-3 text-sm ring-1 ring-white/15 sm:grid-cols-3 lg:grid-cols-6">
+          {([
+            ["Documento", p.dni ? `${regHC?.tipoDoc ?? "C.C."} ${p.dni}` : "—"],
+            ["Nacimiento", fechaNacTxt(nacHC)],
+            ["Edad", <EdadViva key="e" nac={nacHC} claro />],
+            ["Sexo", regHC?.sexo ? SEXO_TXT[regHC.sexo] ?? regHC.sexo : "No registrado"],
+            ["Atención", pendiente ? `${fechaHora(pendiente.fecha)}` : fechaHora(new Date().toISOString())],
+            ["Triage", pendiente ? nombreCorto(pendiente.enfermera) : triages[0] ? `${fechaDe(triages[0].fecha)} · ${nombreCorto(triages[0].enfermera)}` : "Sin triage"],
+          ] as [string, ReactNode][]).map(([k, v]) => (
+            <div key={k} className="min-w-0">
+              <dt className="text-[10px] font-semibold uppercase tracking-[0.14em] text-white/55">{k}</dt>
+              <dd className="mt-0.5 truncate text-[13px] font-medium text-white">{v}</dd>
+            </div>
+          ))}
+        </dl>
+        <div className="relative mt-3 flex flex-wrap gap-2">
           {alergiasTodas(p).length ? (
             <span className="inline-flex items-center gap-1.5 rounded-full bg-red-500/90 px-3 py-1 text-xs font-semibold"><AlertTriangle className="size-3.5" /> Alergias: {alergiasTodas(p).join(", ")}</span>
           ) : (
@@ -761,8 +975,19 @@ export function FichaHC({
       {seccionHC === "estudios" && <EstudiosHC p={p} user={user} log={log} soloLectura={soloLectura} />}
       {seccionHC === "derivaciones" && <DerivacionesHC p={p} user={user} log={log} soloLectura={soloLectura || (user.rol !== "medico" && !AREAS_MEDICAS.includes(user.area ?? ""))} />}
 
+      {aclarando && (
+        <Modal titulo="Agregar aclaración a la evolución" onCerrar={() => setAclarando(null)}>
+          <p className="mb-3 text-sm text-muted-foreground">La evolución firmada no se modifica ni se borra. La aclaración queda debajo, con su nombre, fecha y hora.</p>
+          <textarea autoFocus rows={5} value={aclarando.texto} onChange={(e) => setAclarando({ ...aclarando, texto: e.target.value })} placeholder="Ej.: Corrijo la dosis indicada: debe decir…" className={inp + " h-auto min-h-[120px] resize-y py-3"} />
+          <div className="mt-4 flex justify-end gap-2">
+            <Button type="button" variant="outline" className="rounded-xl" onClick={() => setAclarando(null)}>Cancelar</Button>
+            <Button type="button" className="rounded-xl" disabled={!aclarando.texto.trim()} onClick={guardarAclaracion}><Check className="size-4" /> Guardar aclaración</Button>
+          </div>
+        </Modal>
+      )}
       {seccionHC === "historia" && (<>
       <AlergiasAntecedentesHC p={p} user={user} log={log} soloLectura={soloLectura} />
+      <AntecedentesHCForm p={p} user={user} log={log} soloLectura={soloLectura} />
       {/* Últimos signos vitales (los registra enfermería) */}
       <div className="pn-up flex flex-wrap items-end gap-3">
         <div className="flex-1">
@@ -981,8 +1206,9 @@ export function FichaHC({
                         <span className="text-xs text-muted-foreground">{horaDeIso(e.fecha)} · {e.doctor}</span>
                         <div className="ml-auto flex items-center gap-1">
                           <button onClick={() => imprimirHtml(htmlEvolucion(p, e))} className="rounded-lg px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-card hover:text-foreground">Imprimir</button>
-                          {e.doctor === user.nombre && (
-                            <button onClick={async () => { if (await preguntar({ titulo: "¿Eliminar esta evolución?", texto: "Se quita de la historia clínica del paciente." })) onBorrar(e.id); }} className="rounded-lg p-1 text-muted-foreground opacity-0 transition hover:text-red-600 group-hover:opacity-100" aria-label="Eliminar evolución"><Trash2 className="size-3.5" /></button>
+                          <span className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] font-semibold text-indigo-700 dark:text-indigo-300" title="Firmada: no se puede modificar ni eliminar"><Lock className="size-3" /> Firmada</span>
+                          {puedeAclarar(e) && (
+                            <button onClick={() => setAclarando({ id: e.id, texto: "" })} className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-card hover:text-foreground"><MessageSquarePlus className="size-3.5" /> Aclaración</button>
                           )}
                         </div>
                       </header>
@@ -1017,10 +1243,22 @@ export function FichaHC({
                             <p className="whitespace-pre-line text-sm leading-relaxed">{e.sintomas}</p>
                           </div>
                         )}
+                        {e.estadoGeneral && (
+                          <div>
+                            <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-muted-foreground">Estado general</p>
+                            <p className="text-sm">{e.estadoGeneral}</p>
+                          </div>
+                        )}
                         {e.semiologia && (
                           <div>
-                            <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-muted-foreground">Semiología médica</p>
+                            <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-muted-foreground">Examen físico por sistemas</p>
                             <p className="whitespace-pre-line text-sm leading-relaxed">{e.semiologia}</p>
+                          </div>
+                        )}
+                        {e.hallazgos && (
+                          <div>
+                            <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-muted-foreground">Hallazgos clínicos y evaluación semiológica</p>
+                            <p className="whitespace-pre-line text-sm leading-relaxed">{e.hallazgos}</p>
                           </div>
                         )}
                         {dx.length > 0 && (
@@ -1046,6 +1284,29 @@ export function FichaHC({
                           <div className="rounded-xl bg-[rgba(var(--acc),.06)] px-3.5 py-3">
                             <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-[rgb(var(--acc))]">Conducta médica</p>
                             <p className="mt-0.5 whitespace-pre-line text-sm leading-relaxed">{e.plan}</p>
+                          </div>
+                        )}
+                        {e.tratamiento && (
+                          <div>
+                            <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-muted-foreground">Tratamiento indicado</p>
+                            <p className="whitespace-pre-line text-sm leading-relaxed">{e.tratamiento}</p>
+                          </div>
+                        )}
+                        {e.seguimiento && (
+                          <div>
+                            <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-muted-foreground">Indicaciones y seguimiento</p>
+                            <p className="whitespace-pre-line text-sm leading-relaxed">{e.seguimiento}</p>
+                          </div>
+                        )}
+                        {(e.aclaraciones?.length ?? 0) > 0 && (
+                          <div className="space-y-1.5 border-t border-dashed border-indigo-200 pt-3 dark:border-indigo-500/25">
+                            <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-muted-foreground">Aclaraciones posteriores</p>
+                            {e.aclaraciones!.map((a) => (
+                              <div key={a.id} className="rounded-xl bg-amber-50/70 px-3 py-2 text-sm ring-1 ring-amber-200/70 dark:bg-amber-500/5 dark:ring-amber-500/20">
+                                <p className="text-[11px] font-semibold text-amber-800 dark:text-amber-200">{fechaHora(a.fecha)} · {a.por}</p>
+                                <p className="whitespace-pre-line">{a.texto}</p>
+                              </div>
+                            ))}
                           </div>
                         )}
                       </div>
@@ -1673,6 +1934,10 @@ function FormEvolucion({ p, user, onGuardar, onCancelar, tallaPrevia, triage }: 
     semiologia: "",
     conducta: "",
     tiempo: "",
+    estadoGeneral: "",
+    hallazgos: "",
+    tratamiento: "",
+    seguimiento: "",
     s: txt(ts?.sistolica),
     d: txt(ts?.diastolica),
     fc: txt(ts?.pulso),
@@ -1750,6 +2015,10 @@ function FormEvolucion({ p, user, onGuardar, onCancelar, tallaPrevia, triage }: 
         semiologia: f.semiologia.trim() || undefined,
         tiempoEvolucion: f.tiempo.trim() || undefined,
         plan: f.conducta.trim() || undefined,
+        estadoGeneral: f.estadoGeneral.trim() || undefined,
+        hallazgos: f.hallazgos.trim() || undefined,
+        tratamiento: f.tratamiento.trim() || undefined,
+        seguimiento: f.seguimiento.trim() || undefined,
         diagnosticos: dx.map((x) => `${x.codigo} ${x.descripcion}`),
         cie10: dx,
         tipoDx,
@@ -1838,7 +2107,15 @@ function FormEvolucion({ p, user, onGuardar, onCancelar, tallaPrevia, triage }: 
           <SugerenciasTexto value={f.sintomas} onChange={setTxt("sintomas")} listas={[SINTOMAS, aprendido.sintomas]} />
         </PasoHC>
 
-        <PasoHC n={5} t="Examen físico y exploración semiológica" sub="Por aparatos y sistemas">
+        <PasoHC n={5} t="Exploración física y semiología" sub="Estado general, examen por sistemas, hallazgos y evaluación semiológica">
+          <div className="mb-3">
+            <span className="mb-1.5 block text-xs font-semibold text-muted-foreground">Estado general</span>
+            <div className="flex flex-wrap items-center gap-2">
+              <input value={f.estadoGeneral} onChange={set("estadoGeneral")} placeholder="Ej.: Bueno, lúcido, orientado, hidratado" className={inp + " h-9 min-w-[16rem] flex-1 text-sm"} />
+              {["Bueno", "Regular", "Malo", "Lúcido y orientado", "Hidratado y afebril"].map((x) => <button key={x} type="button" onClick={() => setF((y) => ({ ...y, estadoGeneral: y.estadoGeneral.trim() ? `${y.estadoGeneral.trim()}, ${x.toLowerCase()}` : x }))} className="rounded-full bg-secondary px-2.5 py-1 text-[11px] text-muted-foreground hover:text-foreground dark:bg-white/5">+ {x}</button>)}
+            </div>
+          </div>
+          <span className="mb-1.5 block text-xs font-semibold text-muted-foreground">Examen físico por sistemas</span>
           <textarea
             rows={9}
             value={f.semiologia}
@@ -1847,6 +2124,8 @@ function FormEvolucion({ p, user, onGuardar, onCancelar, tallaPrevia, triage }: 
             className={inp + " h-auto min-h-[220px] resize-y py-3 leading-relaxed"}
           />
           <SugerenciasTexto value={f.semiologia} onChange={setTxt("semiologia")} listas={[EXAMEN_FISICO, aprendido.semiologia]} />
+          <span className="mb-1.5 mt-3 block text-xs font-semibold text-muted-foreground">Hallazgos clínicos y evaluación semiológica</span>
+          <textarea rows={4} value={f.hallazgos} onChange={set("hallazgos")} placeholder="Hallazgos positivos relevantes e interpretación semiológica…" className={inp + " h-auto min-h-[100px] resize-y py-3 leading-relaxed"} />
         </PasoHC>
 
         <PasoHC n={6} t="Diagnóstico" sub="Codificado con la CIE-10">
@@ -1867,6 +2146,16 @@ function FormEvolucion({ p, user, onGuardar, onCancelar, tallaPrevia, triage }: 
             className={inp + " h-auto min-h-[200px] resize-y py-3 leading-relaxed"}
           />
           <SugerenciasTexto value={f.conducta} onChange={setTxt("conducta")} listas={[CONDUCTA, MEDICAMENTOS_CAT.map((m) => m.nombre), aprendido.plan]} />
+          <div className="mt-3 grid gap-3 lg:grid-cols-2">
+            <label className="block">
+              <span className="mb-1.5 block text-xs font-semibold text-muted-foreground">Tratamiento indicado</span>
+              <textarea rows={4} value={f.tratamiento} onChange={set("tratamiento")} placeholder="Medicación, dosis, vía, duración, medidas no farmacológicas…" className={inp + " h-auto min-h-[100px] resize-y py-3 leading-relaxed"} />
+            </label>
+            <label className="block">
+              <span className="mb-1.5 block text-xs font-semibold text-muted-foreground">Indicaciones y seguimiento</span>
+              <textarea rows={4} value={f.seguimiento} onChange={set("seguimiento")} placeholder="Signos de alarma, próximo control, interconsultas…" className={inp + " h-auto min-h-[100px] resize-y py-3 leading-relaxed"} />
+            </label>
+          </div>
         </PasoHC>
 
         <PasoHC n={8} t="Estudios a solicitar" sub="Laboratorio, imágenes, cardiológicos y otros. Genera las órdenes al guardar">

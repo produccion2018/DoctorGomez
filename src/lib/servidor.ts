@@ -1077,6 +1077,23 @@ export const aplicarCambios = createServerFn({ method: "POST" })
           await (await acceso()).auditar(q.nombre, "MDPA: eliminó un monitoreo incompleto", `${String(previo["paciente"] ?? "")} · desde ${String(previo["inicio"] ?? "")}`);
         }
       }
+      // Historia clínica: las evoluciones firmadas no se borran ni se reescriben; solo se les agregan aclaraciones
+      if (data.coleccion === "gb_evoluciones") {
+        if (data.borrar.length) {
+          await (await acceso()).auditar(q.nombre, "Intento de borrar una evolución firmada (bloqueado)", `${data.borrar.length} evolución(es)`);
+          return { ok: false, error: "Las evoluciones firmadas no se pueden eliminar. Agregue una aclaración." };
+        }
+        type Acl = { id: string } & Record<string, unknown>;
+        for (const f of filas) {
+          const previo = await c.uno("gb_evoluciones", f.id);
+          if (!previo) continue;
+          const antes = (previo["aclaraciones"] as Acl[] | undefined) ?? [];
+          const nuevas = ((f["aclaraciones"] as Acl[] | undefined) ?? []).filter((a) => !antes.some((x) => x.id === a.id));
+          for (const k of Object.keys(f)) delete f[k];
+          Object.assign(f, previo, nuevas.length || antes.length ? { aclaraciones: [...antes, ...nuevas] } : {});
+          if (nuevas.length) await (await acceso()).auditar(q.nombre, "Aclaración en evolución firmada", `${String(previo["paciente"] ?? "")} · ${String(previo["doctor"] ?? "")}`);
+        }
+      }
       // Médicos invitados: solo cambian o borran lo que cargaron ellos (nunca lo de otra especialidad)
       const AUTOR: Record<string, string> = { gb_derivaciones: "doctor", gb_evoluciones: "doctor", gb_recetas: "doctor", gb_laboratorio: "doctor", gb_estudios: "cargadoPor", gb_estudios_dx: "cargadoPor" };
       const campoAutor = AUTOR[data.coleccion];
