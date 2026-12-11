@@ -4,7 +4,7 @@ import { Electro, InstalarApp } from "@/components/site/PublicLayout";
 import fondoRinonesPanel from "@/assets/fondo-rinones.jpg";
 import fondoCorazonPanel from "@/assets/fondo-corazon.jpg";
 import type { LucideIcon } from "lucide-react";
-import { Landmark, Globe, Activity, PenLine, Zap, X, Menu, Bot, CalendarDays, Check, ChevronDown, ClipboardList, Clock, Droplets, ExternalLink, FileText, FlaskConical, HeartPulse, KeyRound, LayoutDashboard, LogIn, LogOut, Plus, Receipt, Search, ShieldCheck, Syringe, TrendingUp, Users, CheckCircle2, MessagesSquare, Wallet, MapPin, UserCog } from "lucide-react";
+import { Landmark, Globe, Activity, PenLine, Zap, X, Menu, Bot, CalendarDays, Check, ChevronDown, ClipboardList, Clock, Droplets, ExternalLink, FileText, FlaskConical, HeartPulse, KeyRound, LayoutDashboard, LogIn, LogOut, Plus, Receipt, Search, ShieldCheck, Syringe, TrendingUp, Users, CheckCircle2, MessagesSquare, Wallet, MapPin, UserCog , ConciergeBell } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { ThemeToggle } from "@/components/theme-provider";
@@ -22,7 +22,7 @@ import { FacturacionTab, FinanzasTab } from "@/components/panel/finanzas";
 import { HistoriaTab, NIVELES_TRIAGE } from "@/components/panel/historia";
 import { CampanaPanel, Resumen } from "@/components/panel/inicio";
 import { AnaliticaTab, AsistenteTab, AsistenteVoz, AutomatizacionesTab } from "@/components/panel/inteligencia";
-import { PacientesTab } from "@/components/panel/pacientes";
+import { PacientesTab, RecepcionTab } from "@/components/panel/pacientes";
 import { LaboratorioTab, RecetasTab } from "@/components/panel/recetas-laboratorio";
 import { Activar2FA, AuditoriaTab, MiSeguridad, MinisterioTab, PermisosTab, SitioTab } from "@/components/panel/sistema";
 
@@ -46,6 +46,7 @@ export const Route = createFileRoute("/panel")({
 
 /** Qué pestaña del panel abre cada módulo de permisos. */
 const MODULO_TAB: Partial<Record<string, Tab>> = {
+  Recepción: "recepcion",
   "Enfermería – Triage": "triage",
   Turnos: "turnos",
   // El padrón y la agenda de pacientes viven ahora dentro de Historia Clínica
@@ -114,6 +115,7 @@ const GRUPOS_NAV: { grupo: string; items: ItemNav[] }[] = [
     grupo: "Consultorio",
     items: [
       { id: "resumen", label: "Inicio", icon: LayoutDashboard, tono: "text-sky-300" },
+      { id: "recepcion", label: "Recepción", icon: ConciergeBell, tono: "text-cyan-300" },
       { id: "turnos", label: "Agenda y citas", icon: CalendarDays, tono: "text-sky-300" },
       { id: "triage", label: "Enfermería – Triage", icon: Syringe, tono: "text-emerald-300" },
       { id: "historia", label: "Historia Clínica", icon: FileText, tono: "text-rose-300" },
@@ -174,6 +176,7 @@ const GRUPOS_NAV: { grupo: string; items: ItemNav[] }[] = [
 ];
 
 const TITULOS: Record<Tab, [string, string]> = {
+  recepcion: ["Recepción", "Ingreso administrativo: buscar o registrar al paciente, verificar su EPS, registrar la llegada y derivarlo a Enfermería."],
   resumen: ["Resumen general", "Vista rápida de la actividad de la clínica."],
   turnos: ["Citas", "La agenda de cada doctor: quién tomó cada horario y qué queda libre."],
   triage: ["Controles", "Toma de signos vitales y clasificación de pacientes antes de la consulta médica."],
@@ -755,6 +758,7 @@ function Panel() {
           <section className="pn-card p-6"><Vacio icon={KeyRound} titulo="Sin módulos habilitados" texto={`Pídale a un médico que le habilite módulos en Permisos → ${areaUsuario}.`} /></section>
         )}
         {(!esEnf || TABS_ENF.length > 0) && tabVisible === "resumen" && <Resumen turnos={turnosSede} movs={movs} audit={audit} irA={setTab} abrirTurnos={(f) => { setFocoTurnos(f); irTab("turnos"); }} />}
+        {tabVisible === "recepcion" && <RecepcionTab user={user} log={log} turnos={turnos} setTurnos={setTurnos} soloLectura={soloLectura("recepcion")} />}
         {tabVisible === "turnos" && soloLectura("turnos") && <TurnosLectura turnos={turnosSede} />}
         {tabVisible === "turnos" && !soloLectura("turnos") && <TurnosTab key={focoTurnos ?? "t"} turnos={turnosSede} setTurnos={setTurnos} log={log} user={user} foco={focoTurnos} irHorarios={permitido("horarios") ? irHorarios : undefined} />}
         {tabVisible === "triage" && <TriageTab user={user} log={log} turnos={turnosSede} esMedico={!esEnf || esAreaMedica(user.area)} soloLectura={soloLectura("triage")} abrirHistoria={(id) => abrirPaciente("historia", id)} />}
@@ -801,6 +805,7 @@ function Panel() {
 
 /* ---------- Fondo premium de cada módulo ---------- */
 const FONDOS: Record<Tab, { a: string; b: string; c: string }> = {
+  recepcion: { a: "8,145,178", b: "37,99,235", c: "14,165,233" },
   resumen: { a: "56,132,246", b: "99,102,241", c: "14,165,233" },
   turnos: { a: "14,165,233", b: "20,184,166", c: "59,130,246" },
   triage: { a: "5,150,105", b: "14,165,233", c: "16,185,129" },

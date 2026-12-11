@@ -6,7 +6,7 @@ import { Sparkles, Loader2, Upload, Phone, Activity, AlertTriangle, PenLine, Sca
 import { toast } from "sonner";
 import { confirmar as preguntar } from "@/components/confirmar";
 import { Button } from "@/components/ui/button";
-import { ADMINS, profesionalesAgenda, hora12, useDato, leerDato, nuevoCodigo, nuevoId, KEY_AGENDA, KEY_PACIENTES, KEY_AUT, TIPOS_AUT, ETAPAS_ORDEN, type EtapaOrden, TIPOS_ESTUDIO, KEY_ESTUDIOS, invitarPortalPorCorreo, KEY_DOCUMENTOS, type DocumentoPaciente, ahoraClinica, yaPaso, GRACIA_CITA_MIN, KEY_PAPELERA, type ItemPapelera, nombrePropio, limpiarDoc, KEY_CONTROLES, clasificarPresion, ANTECEDENTES, KEY_PADRON, KEY_RECETAS, KEY_FIRMAS, KEY_LAB, KEY_FACTURAS, siglaComp, TIPOS_DOC, type PacienteClinica, type Receta, type PedidoLab, type Factura, KEY_MEDICACION, KEY_EVOLUCIONES, KEY_TRIAGE, KEY_NOTAS_ENF, type NotaEnfermeria, type Triage, type Evolucion, type Medicamento, type Estudio, type Control, type ValoresEstudio, isoDe, KEY_COBROS, pagadoDe, saldoDe, type Cobro, type Agendas, type Autorizacion, type EstadoAcceso, type EstadoAut, type PacientePortal, type SessionUser, TIPOS_USUARIO_RIPS, faltanParaRips } from "@/lib/auth-local";
+import { ADMINS, profesionalesAgenda, hora12, useDato, leerDato, nuevoCodigo, nuevoId, KEY_AGENDA, KEY_PACIENTES, KEY_AUT, TIPOS_AUT, ETAPAS_ORDEN, type EtapaOrden, TIPOS_ESTUDIO, KEY_ESTUDIOS, invitarPortalPorCorreo, KEY_DOCUMENTOS, type DocumentoPaciente, ahoraClinica, yaPaso, GRACIA_CITA_MIN, KEY_PAPELERA, type ItemPapelera, nombrePropio, limpiarDoc, KEY_CONTROLES, clasificarPresion, ANTECEDENTES, KEY_PADRON, KEY_RECETAS, KEY_FIRMAS, KEY_LAB, KEY_FACTURAS, siglaComp, TIPOS_DOC, type PacienteClinica, type Receta, type PedidoLab, type Factura, KEY_MEDICACION, KEY_EVOLUCIONES, KEY_TRIAGE, KEY_NOTAS_ENF, type NotaEnfermeria, type Triage, type Evolucion, type Medicamento, type Estudio, type Control, type ValoresEstudio, isoDe, KEY_COBROS, pagadoDe, saldoDe, type Cobro, type Agendas, type Autorizacion, type EstadoAcceso, type EstadoAut, type PacientePortal, type SessionUser, TIPOS_USUARIO_RIPS, faltanParaRips, KEY_INGRESOS, PORTALES_AFILIACION, type Ingreso, type VerificacionAfiliacion } from "@/lib/auth-local";
 import { AREAS_MEDICAS } from "@/lib/permisos";
 import { Avatar, COLOR_NOTA, Campo, ChipsSignos, DET_TODAS, ESTADO_FACT, ESTADO_LAB, Estadito, Kpi, LogFn, Modal, NOMBRES_ESPECIALIDADES, PacienteHC, SecCarpeta, Seccion, Tab, Turno, Vacio, aMinutos, calcularImc, diaLocal, datosMedico, dinero, dxDe, edadDe, esAreaMedica, esNefro, especialidadDe, estadoPanel, fechaCorta, fechaDe, fechaHora, flagDe, horaDeIso, hoy, htmlReceta, imprimirHtml, iniciales, inp, limpiarTextoNota, nombreCorto, nombresPedidoLab, norm, num, responder, usePacientesClinica, useVerMas, waDe } from "./comun";
 import { EstudiosHC, MonitoreoMdpaPanel } from "./estudios";
@@ -2209,5 +2209,442 @@ function ImportarPacientes({ user, log, existentes, onCerrar, onImportar }: { us
       </div>
     </div>,
     document.body,
+  );
+}
+
+/* ═══════════════════════ RECEPCIÓN: ingreso administrativo del paciente ═══════════════════════
+ * Primer punto de ingreso: buscar por documento, registrar o actualizar al paciente (en el padrón, que es
+ * el registro institucional único), verificar a mano la afiliación en los portales oficiales, registrar la
+ * llegada y derivarlo a Enfermería. No muestra ni edita información clínica.
+ */
+const EPS_FRECUENTES = ["Nueva EPS", "EPS Sura", "Sanitas", "Salud Total", "Compensar", "Famisanar", "Coosalud", "Mutual Ser", "Asmet Salud", "Emssanar", "Cajacopi", "Savia Salud", "Aliansalud", "SOS", "Capresoca", "Capital Salud", "Comfenalco Valle", "Dusakawi", "Pijaos Salud", "Anas Wayuu", "Mallamas", "Fuerzas Militares", "Policía Nacional", "Magisterio"];
+type FichaIngreso = Omit<PacienteClinica, "id" | "creado" | "antecedentes"> & { id?: string };
+type EstadoRec = "En recepción" | "Datos pendientes" | "Afiliación verificada" | "Afiliación pendiente" | "Esperando triage" | "Particular" | "Derivado a atención";
+const COLOR_REC: Record<EstadoRec, string> = {
+  "En recepción": "bg-sky-50 text-sky-800 ring-sky-200 dark:bg-sky-500/10 dark:text-sky-200 dark:ring-sky-500/25",
+  "Datos pendientes": "bg-amber-50 text-amber-800 ring-amber-200 dark:bg-amber-500/10 dark:text-amber-200 dark:ring-amber-500/25",
+  "Afiliación verificada": "bg-emerald-50 text-emerald-700 ring-emerald-200 dark:bg-emerald-500/10 dark:text-emerald-300 dark:ring-emerald-500/25",
+  "Afiliación pendiente": "bg-orange-50 text-orange-700 ring-orange-200 dark:bg-orange-500/10 dark:text-orange-300 dark:ring-orange-500/25",
+  "Esperando triage": "bg-violet-50 text-violet-700 ring-violet-200 dark:bg-violet-500/10 dark:text-violet-300 dark:ring-violet-500/25",
+  Particular: "bg-slate-100 text-slate-700 ring-slate-200 dark:bg-white/10 dark:text-slate-200 dark:ring-white/10",
+  "Derivado a atención": "bg-[#1E3A8A] text-white ring-[#1E3A8A]",
+};
+const edadAnios = (nac?: string) => edadDe(nac);
+/** Lo que le falta al registro para estar completo (no impide atender al paciente). */
+function faltantesRec(p: Partial<PacienteClinica>): string[] {
+  const f: string[] = [];
+  if (!p.dni) f.push("documento");
+  if (!p.nombres?.trim() && !p.nombre?.trim()) f.push("nombres");
+  if (!p.apellidos?.trim() && !p.nombre?.trim()) f.push("apellidos");
+  if (!p.nacimiento) f.push("fecha de nacimiento");
+  if (!p.sexo) f.push("sexo");
+  if (!p.telefono) f.push("celular");
+  if (!p.particular && !p.obraSocial) f.push("EPS o particular");
+  const e = edadAnios(p.nacimiento);
+  if (e !== null && e < 18 && !p.responsableLegal?.trim()) f.push("responsable legal (menor de edad)");
+  return f;
+}
+const separarNombre = (n: string) => { const w = n.trim().split(/\s+/); const corte = w.length >= 4 ? 2 : 1; return { nombres: w.slice(0, corte).join(" "), apellidos: w.slice(corte).join(" ") }; };
+
+export function RecepcionTab({ user, log, turnos, setTurnos, soloLectura = false }: { user: SessionUser; log: LogFn; turnos: Turno[]; setTurnos?: Dispatch<SetStateAction<Turno[]>>; soloLectura?: boolean }) {
+  const [padron, setPadron] = useDato<PacienteClinica[]>(KEY_PADRON, []);
+  const [ingresos, setIngresos] = useDato<Ingreso[]>(KEY_INGRESOS, []);
+  const [triages] = useDato<Triage[]>(KEY_TRIAGE, []);
+  const pacientes = usePacientesClinica(turnos);
+  const [ahora, setAhora] = useState(ahoraClinica);
+  useEffect(() => { const id = window.setInterval(() => setAhora(ahoraClinica()), 30000); return () => window.clearInterval(id); }, []);
+  const hoyR = ahora.fecha;
+
+  // Buscador por documento
+  const [tipoBus, setTipoBus] = useState("CC");
+  const [docBus, setDocBus] = useState("");
+  const [buscado, setBuscado] = useState<string | null>(null);
+  // Ficha de ingreso abierta
+  const [ficha, setFicha] = useState<FichaIngreso | null>(null);
+  const [verif, setVerif] = useState({ fuente: PORTALES_AFILIACION[0]!.nombre, resultado: "Vigente" as VerificacionAfiliacion["resultado"], eps: "", observaciones: "" });
+  // Listado
+  const [fFecha, setFFecha] = useState(hoyR);
+  const [fEstado, setFEstado] = useState<"Todos" | EstadoRec>("Todos");
+  const [fDoc, setFDoc] = useState("");
+
+  const dig = (d?: string) => limpiarDoc(d ?? "");
+  const regPorDoc = (doc: string, tipo?: string, excepto?: string) => padron.find((x) => dig(x.dni) === dig(doc) && (!tipo || !x.tipoDoc || x.tipoDoc === tipo) && x.id !== excepto);
+  const citaHoyDe = (pid?: string, doc?: string, nombre?: string) => turnos.find((t) => t.fecha === hoyR && t.estado !== "Cancelado" && t.estado !== "Atendido" && ((pid && t.pacienteId === pid) || (!!doc && dig(t.dni) === dig(doc)) || (!!nombre && norm(t.paciente) === norm(nombre))));
+  const ingresoHoyDe = (pid: string) => ingresos.find((i) => i.pacienteId === pid && i.dia === hoyR && !i.salida);
+  const triageTras = (i: Ingreso) => triages.find((t) => (t.pacienteId === i.pacienteId || norm(t.paciente) === norm(i.paciente)) && t.fecha >= i.fecha);
+
+  /** Estado principal del ingreso y sus etiquetas administrativas. */
+  const estadosDe = (i: Ingreso): { principal: EstadoRec; extra: EstadoRec[] } => {
+    const r = padron.find((x) => x.id === i.pacienteId);
+    const extra: EstadoRec[] = [];
+    if (r) {
+      if (faltantesRec(r).length) extra.push("Datos pendientes");
+      if (r.particular) extra.push("Particular");
+      else extra.push(r.estadoAfiliacion === "Vigente" ? "Afiliación verificada" : "Afiliación pendiente");
+    }
+    const principal: EstadoRec = triageTras(i) ? "Derivado a atención" : i.derivadoEnf ? "Esperando triage" : "En recepción";
+    return { principal, extra };
+  };
+
+  /* ----- Buscar ----- */
+  const buscar = (e?: FormEvent) => {
+    e?.preventDefault();
+    const d = dig(docBus);
+    if (d.length < 4) { toast.error("Escriba el número de documento completo"); return; }
+    setBuscado(d);
+    log("Recepción: búsqueda por documento", `${tipoBus} ${d}`);
+  };
+  const encontrado = buscado ? regPorDoc(buscado) : undefined;
+  const otroOrigen = buscado && !encontrado ? pacientes.find((p) => dig(p.dni) === buscado) : undefined;
+  const citaBuscado = buscado ? citaHoyDe(encontrado?.id ?? otroOrigen?.id, buscado, encontrado?.nombre ?? otroOrigen?.nombre) : undefined;
+
+  /* ----- Abrir la ficha ----- */
+  const abrirFicha = (r?: PacienteClinica, base?: Record<string, unknown>) => {
+    if (r) {
+      const sep = !r.nombres && !r.apellidos ? separarNombre(r.nombre) : { nombres: r.nombres ?? "", apellidos: r.apellidos ?? "" };
+      setFicha({ ...(JSON.parse(JSON.stringify(r)) as PacienteClinica), ...sep, pais: r.pais ?? "Colombia" });
+      log("Recepción: abrió la ficha de ingreso", r.nombre);
+    } else setFicha(JSON.parse(JSON.stringify({ nombre: "", dni: "", tipoDoc: "CC", pais: "Colombia", ...base })) as FichaIngreso);
+    setVerif({ fuente: PORTALES_AFILIACION[0]!.nombre, resultado: "Vigente", eps: "", observaciones: "" });
+  };
+  const abrirDesdeOtro = (p: PacienteHC) => {
+    const sep = separarNombre(p.nombre);
+    abrirFicha(undefined, { ...sep, nombre: p.nombre, dni: p.dni ?? buscado ?? "", tipoDoc: tipoBus, telefono: p.telefono, email: p.email, nacimiento: p.ficha?.nacimiento, obraSocial: p.ficha?.obraSocial, afiliado: p.ficha?.afiliado });
+  };
+
+  /* ----- Guardar en el padrón (registro único) ----- */
+  const guardarFicha = (silencioso = false): PacienteClinica | null => {
+    if (!ficha) return null;
+    if (soloLectura) { toast.error("Su permiso en Recepción es solo de lectura"); return null; }
+    const dni = dig(ficha.dni);
+    if (!ficha.tipoDoc || dni.length < 4) { toast.error("Tipo y número de documento son obligatorios"); return null; }
+    if (!ficha.nombres?.trim() || !ficha.apellidos?.trim()) { toast.error("Nombres y apellidos son obligatorios"); return null; }
+    const dup = regPorDoc(dni, ficha.tipoDoc, ficha.id);
+    if (dup) { toast.error(`Ya existe un paciente con ${ficha.tipoDoc} ${dni}: ${dup.nombre}. Se abre su ficha para no duplicarlo.`); abrirFicha(dup); return null; }
+    const ahoraIso = new Date().toISOString();
+    const nombre = nombrePropio(`${ficha.nombres} ${ficha.apellidos}`).trim();
+    const previo = ficha.id ? padron.find((x) => x.id === ficha.id) : undefined;
+    const reg = JSON.parse(JSON.stringify({
+      ...(previo ?? { antecedentes: [], creado: ahoraIso }),
+      ...ficha,
+      id: ficha.id ?? nuevoId(),
+      nombre, nombres: nombrePropio(ficha.nombres ?? "").trim(), apellidos: nombrePropio(ficha.apellidos ?? "").trim(), dni,
+      obraSocial: ficha.particular ? undefined : ficha.obraSocial?.trim() || undefined,
+      actualizadoPor: user.nombre, actualizadoEl: ahoraIso,
+    })) as PacienteClinica;
+    if (previo) setPadron((l) => l.map((x) => (x.id === reg.id ? reg : x)));
+    else setPadron((l) => [...l, reg]);
+    log(previo ? "Recepción: actualizó datos del paciente" : "Recepción: registró paciente nuevo", `${reg.tipoDoc ?? ""} ${reg.dni} · ${reg.nombre}`);
+    setFicha({ ...ficha, id: reg.id, nombre });
+    if (!silencioso) toast.success(previo ? "Datos actualizados." : "Paciente registrado.");
+    return reg;
+  };
+
+  /* ----- Verificación manual de afiliación ----- */
+  const registrarVerificacion = () => {
+    if (!ficha) return;
+    const v: VerificacionAfiliacion = JSON.parse(JSON.stringify({ id: nuevoId(), fecha: new Date().toISOString(), usuario: user.nombre, fuente: verif.fuente, resultado: verif.resultado, eps: verif.eps.trim() || undefined, observaciones: verif.observaciones.trim() || undefined })) as VerificacionAfiliacion;
+    setFicha({ ...ficha, verificaciones: [v, ...(ficha.verificaciones ?? [])], estadoAfiliacion: v.resultado, ...(v.eps && !ficha.obraSocial ? { obraSocial: v.eps } : {}) });
+    setVerif({ ...verif, eps: "", observaciones: "" });
+    log("Recepción: registró verificación de afiliación", `${ficha.nombres ?? ""} ${ficha.apellidos ?? ""} · ${v.fuente} · ${v.resultado}`);
+    toast.success("Verificación registrada. Guarde la ficha para que quede en el registro del paciente.");
+  };
+
+  /* ----- Llegada, derivación y salida ----- */
+  const registrarLlegada = (regPrevio?: PacienteClinica): Ingreso | undefined => {
+    const reg = regPrevio ?? guardarFicha(true);
+    if (!reg) return undefined;
+    const ya = ingresoHoyDe(reg.id);
+    if (ya) { toast.message("Ese paciente ya tiene la llegada registrada hoy."); return ya; }
+    const cita = citaHoyDe(reg.id, reg.dni, reg.nombre);
+    const hora = ahoraClinica().hora;
+    const ing: Ingreso = JSON.parse(JSON.stringify({ id: nuevoId(), pacienteId: reg.id, paciente: reg.nombre, tipoDoc: reg.tipoDoc, dni: reg.dni, fecha: new Date().toISOString(), dia: hoyR, turnoId: cita?.id, doctor: cita?.doctor, motivo: cita?.motivo, registradoPor: user.nombre, acompanante: reg.acompanante })) as Ingreso;
+    setIngresos((l) => [ing, ...l]);
+    // Con cita: la llegada también queda marcada en la agenda (paciente presente)
+    if (cita && setTurnos && !cita.llegada) setTurnos((l) => l.map((t) => (t.id === cita.id ? (JSON.parse(JSON.stringify({ ...t, llegada: hora, estado: t.estado === "Vencida" ? "Confirmado" : t.estado === "Pendiente" ? "Confirmado" : t.estado, ausente: false, pacienteId: t.pacienteId ?? reg.id })) as Turno) : t)));
+    log("Recepción: llegada registrada", `${reg.nombre}${cita ? ` · cita ${hora12(cita.hora)} con ${cita.doctor}` : " · sin turno"}`);
+    toast.success(`Llegada de ${reg.nombre} registrada${cita ? " (con turno)" : " (sin turno)"}.`);
+    return ing;
+  };
+  const derivar = (i: Ingreso) => {
+    if (soloLectura) return;
+    setIngresos((l) => l.map((x) => (x.id === i.id ? { ...x, derivadoEnf: new Date().toISOString(), derivadoPor: user.nombre } : x)));
+    log("Recepción: derivó a Enfermería", i.paciente);
+    toast.success(`${i.paciente} derivado a Enfermería. Ya aparece en la lista de Triage.`);
+  };
+  const salida = async (i: Ingreso) => {
+    if (soloLectura) return;
+    if (!(await preguntar({ titulo: `¿Registrar la salida de ${i.paciente}?`, texto: "Queda la hora de salida en el registro de ingresos." }))) return;
+    setIngresos((l) => l.map((x) => (x.id === i.id ? { ...x, salida: new Date().toISOString(), salidaPor: user.nombre } : x)));
+    log("Recepción: salida registrada", i.paciente);
+  };
+  const derivarDesdeFicha = () => {
+    const reg = guardarFicha(true);
+    if (!reg) return;
+    const ing = ingresoHoyDe(reg.id) ?? registrarLlegada(reg);
+    if (!ing) return;
+    if (ing.derivadoEnf) { toast.message("Ya fue derivado a Enfermería."); return; }
+    derivar(ing);
+    setFicha(null);
+  };
+
+  /* ----- Listado ----- */
+  const lista = ingresos
+    .filter((i) => i.dia === fFecha)
+    .filter((i) => !fDoc.trim() || dig(i.dni).includes(dig(fDoc)) || norm(i.paciente).includes(norm(fDoc)))
+    .filter((i) => { if (fEstado === "Todos") return true; const e = estadosDe(i); return e.principal === fEstado || e.extra.includes(fEstado); })
+    .sort((a, b) => b.fecha.localeCompare(a.fecha));
+  const vm = useVerMas(lista, 12);
+  const citasPorLlegar = turnos.filter((t) => t.fecha === hoyR && (t.estado === "Pendiente" || t.estado === "Confirmado") && !t.llegada && !ingresos.some((i) => i.turnoId === t.id)).sort((a, b) => a.hora.localeCompare(b.hora));
+  const resumenHoy = (() => { const h = ingresos.filter((i) => i.dia === hoyR); return { llegaron: h.length, espera: h.filter((i) => estadosDe(i).principal === "Esperando triage").length, atencion: h.filter((i) => estadosDe(i).principal === "Derivado a atención").length, recepcion: h.filter((i) => estadosDe(i).principal === "En recepción").length }; })();
+
+  const set = (k: keyof FichaIngreso) => (e: { target: { value: string } }) => ficha && setFicha({ ...ficha, [k]: e.target.value });
+  const fEdad = ficha ? edadAnios(ficha.nacimiento) : null;
+  const faltan = ficha ? faltantesRec({ ...ficha, nombre: "" }) : [];
+  const ingFicha = ficha?.id ? ingresoHoyDe(ficha.id) : undefined;
+  const sec = (t: string, sub?: string) => <div className="mb-3 mt-1 flex items-baseline gap-2 border-b border-border/60 pb-2"><p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[rgb(var(--acc))]">{t}</p>{sub && <p className="text-[11px] text-muted-foreground">{sub}</p>}</div>;
+
+  return (
+    <div className="space-y-5">
+      {/* Buscador por documento */}
+      <section className="pn-card pn-up p-5">
+        <div className="flex flex-wrap items-end gap-3">
+          <div className="min-w-0 flex-1">
+            <p className="text-base font-semibold">Recibir paciente</p>
+            <p className="text-xs text-muted-foreground">Busque por documento: si ya está registrado se recuperan sus datos; si no, regístrelo.</p>
+          </div>
+          {!soloLectura && <Button type="button" className="rounded-xl" onClick={() => abrirFicha(undefined, { tipoDoc: tipoBus, dni: dig(docBus) })}><UserPlus className="size-4" /> Registrar nuevo paciente</Button>}
+        </div>
+        <form onSubmit={buscar} className="mt-4 flex flex-wrap gap-2">
+          <select value={tipoBus} onChange={(e) => setTipoBus(e.target.value)} className={inp + " h-11 sm:!w-64"} aria-label="Tipo de documento">
+            {[...TIPOS_DOC, ["OTRO", "Otro documento válido"]].map(([k, l]) => <option key={k} value={k}>{k} · {l}</option>)}
+          </select>
+          <input value={docBus} onChange={(e) => { setDocBus(e.target.value); setBuscado(null); }} inputMode="numeric" placeholder="Número de documento" className={inp + " h-11 min-w-[12rem] flex-1 text-base tracking-wide"} />
+          <Button type="submit" className="h-11 rounded-xl px-5"><Search className="size-4" /> Buscar</Button>
+        </form>
+        {buscado && (
+          <div className="mt-4 rounded-2xl bg-secondary/50 p-4 ring-1 ring-border/60 dark:bg-white/[0.03]">
+            {encontrado ? (
+              <div className="flex flex-wrap items-center gap-3">
+                <Avatar nombre={encontrado.nombre} size="size-11 !rounded-xl" />
+                <div className="min-w-0 flex-1">
+                  <p className="font-semibold">{encontrado.nombre}</p>
+                  <p className="text-xs text-muted-foreground">{encontrado.tipoDoc ?? "CC"} {encontrado.dni}{encontrado.nacimiento ? ` · ${edadAnios(encontrado.nacimiento)} años` : ""} · {encontrado.particular ? "Particular" : encontrado.obraSocial || "Sin EPS registrada"}</p>
+                  {citaBuscado ? <p className="mt-1 text-xs font-semibold text-emerald-700 dark:text-emerald-300">Tiene cita hoy a las {hora12(citaBuscado.hora)} con {nombreCorto(citaBuscado.doctor)}</p> : <p className="mt-1 text-xs text-muted-foreground">No tiene cita hoy: se registra como paciente sin turno.</p>}
+                  {faltantesRec(encontrado).length > 0 && <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">Faltan datos: {faltantesRec(encontrado).join(", ")}</p>}
+                </div>
+                <Button type="button" className="rounded-xl" onClick={() => abrirFicha(encontrado)}><ClipboardList className="size-4" /> Abrir ficha de ingreso</Button>
+              </div>
+            ) : otroOrigen ? (
+              <div className="flex flex-wrap items-center gap-3">
+                <p className="min-w-0 flex-1 text-sm"><b>{otroOrigen.nombre}</b> figura por {otroOrigen.origen === "portal" ? "el portal del paciente" : "una cita"}, pero todavía no tiene registro en la clínica. Complete su ficha (se usa el mismo paciente, sin duplicarlo).</p>
+                {!soloLectura && <Button type="button" className="rounded-xl" onClick={() => abrirDesdeOtro(otroOrigen)}><UserPlus className="size-4" /> Completar registro</Button>}
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center gap-3">
+                <p className="min-w-0 flex-1 text-sm">No hay ningún paciente con <b>{tipoBus} {buscado}</b>.</p>
+                {!soloLectura && <Button type="button" className="rounded-xl" onClick={() => abrirFicha(undefined, { tipoDoc: tipoBus, dni: buscado })}><UserPlus className="size-4" /> Registrar nuevo paciente</Button>}
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+
+      {/* Resumen del día */}
+      <div className="grid grid-cols-2 gap-2.5 md:grid-cols-4">
+        {([["Llegaron hoy", resumenHoy.llegaron, "bg-[#1E3A8A]"], ["En recepción", resumenHoy.recepcion, "bg-sky-500"], ["Esperando triage", resumenHoy.espera, "bg-violet-500"], ["Derivados a atención", resumenHoy.atencion, "bg-emerald-500"]] as const).map(([l, v, c]) => (
+          <div key={l} className="pn-card flex items-center gap-3 px-4 py-3">
+            <span className={`h-8 w-1 rounded-full ${c}`} />
+            <div><p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">{l}</p><p className="font-display text-xl font-semibold tabular-nums">{v}</p></div>
+          </div>
+        ))}
+      </div>
+
+      {/* Citas de hoy que todavía no llegaron */}
+      {citasPorLlegar.length > 0 && (
+        <Seccion icon={CalendarDays} titulo="Citas de hoy por llegar" sub={`${citasPorLlegar.length} pacientes con turno · toque «Recibir» cuando lleguen`}>
+          <ul className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+            {citasPorLlegar.slice(0, 12).map((t) => {
+              const r = padron.find((x) => (t.pacienteId && x.id === t.pacienteId) || (!!t.dni && dig(x.dni) === dig(t.dni)));
+              const p = r ? undefined : pacientes.find((x) => turnoDePaciente(t, x));
+              return (
+                <li key={t.id} className="flex items-center gap-3 rounded-2xl bg-card px-3.5 py-2.5 ring-1 ring-border/70 dark:ring-white/10">
+                  <span className="w-16 shrink-0 text-sm font-semibold tabular-nums">{hora12(t.hora)}</span>
+                  <span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold">{nombrePropio(t.paciente)}</span><span className="block truncate text-[11px] text-muted-foreground">{nombreCorto(t.doctor)}{t.dni ? ` · ${t.dni}` : ""}</span></span>
+                  {!soloLectura && <Button size="sm" variant="outline" className="rounded-xl" onClick={() => (r ? abrirFicha(r) : p ? abrirDesdeOtro(p) : abrirFicha(undefined, { ...separarNombre(t.paciente), nombre: t.paciente, dni: t.dni ?? "", tipoDoc: "CC", telefono: t.telefono, email: t.email }))}><UserCheck className="size-3.5" /> Recibir</Button>}
+                </li>
+              );
+            })}
+          </ul>
+        </Seccion>
+      )}
+
+      {/* Pacientes que van llegando */}
+      <Seccion
+        icon={Users}
+        titulo="Pacientes que llegaron"
+        sub={`${lista.length} ${lista.length === 1 ? "ingreso" : "ingresos"} · ${fFecha === hoyR ? "hoy" : fechaCorta(fFecha)}`}
+        acciones={
+          <div className="flex flex-wrap items-center gap-2">
+            <input type="date" value={fFecha} onChange={(e) => e.target.value && setFFecha(e.target.value)} className={inp + " h-10 !w-auto text-sm"} aria-label="Fecha" />
+            <select value={fEstado} onChange={(e) => setFEstado(e.target.value as typeof fEstado)} className={inp + " h-10 !w-auto text-sm"} aria-label="Estado">
+              {(["Todos", ...Object.keys(COLOR_REC)] as const).map((x) => <option key={x} value={x}>{x === "Todos" ? "Todos los estados" : x}</option>)}
+            </select>
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+              <input value={fDoc} onChange={(e) => setFDoc(e.target.value)} placeholder="Documento o nombre" className={inp + " h-10 !w-48 pl-9 text-sm"} />
+            </div>
+          </div>
+        }
+      >
+        {lista.length === 0 ? (
+          <Vacio icon={UserCheck} texto={fFecha === hoyR ? "Todavía no se registró ninguna llegada hoy. Busque al paciente por documento para recibirlo." : "No hay ingresos con esos filtros."} />
+        ) : (
+          <>
+            <ul className="divide-y divide-border/60 overflow-hidden rounded-2xl ring-1 ring-border/70 dark:divide-white/5 dark:ring-white/10">
+              {vm.items.map((i) => {
+                const e = estadosDe(i);
+                const r = padron.find((x) => x.id === i.pacienteId);
+                return (
+                  <li key={i.id} className="flex flex-wrap items-center gap-3 bg-card px-4 py-3">
+                    <span className="w-20 shrink-0"><span className="block font-semibold tabular-nums">{horaDeIso(i.fecha)}</span><span className="block text-[11px] text-muted-foreground">{i.salida ? `Salió ${horaDeIso(i.salida)}` : "Llegada"}</span></span>
+                    <span className="min-w-[12rem] flex-1">
+                      <span className="block truncate font-semibold">{i.paciente}</span>
+                      <span className="block truncate text-[11px] text-muted-foreground">{i.tipoDoc ?? "CC"} {i.dni} · {i.turnoId ? `Con turno${i.doctor ? ` · ${nombreCorto(i.doctor)}` : ""}` : "Sin turno"} · recibió {nombreCorto(i.registradoPor)}</span>
+                    </span>
+                    <span className="flex flex-wrap gap-1">
+                      <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold ring-1 ${COLOR_REC[e.principal]}`}>{e.principal}</span>
+                      {e.extra.map((x) => <span key={x} className={`rounded-full px-2 py-0.5 text-[10.5px] font-semibold ring-1 ${COLOR_REC[x]}`}>{x}</span>)}
+                    </span>
+                    <span className="flex flex-wrap gap-1.5">
+                      {r && <Button size="sm" variant="outline" className="rounded-xl" onClick={() => abrirFicha(r)}><ClipboardList className="size-3.5" /> Ficha</Button>}
+                      {!soloLectura && !i.salida && !i.derivadoEnf && i.dia === hoyR && <Button size="sm" className="rounded-xl" onClick={() => derivar(i)}><Syringe className="size-3.5" /> Derivar a Enfermería</Button>}
+                      {!soloLectura && !i.salida && <Button size="sm" variant="ghost" className="rounded-xl" onClick={() => void salida(i)}><LogIn className="size-3.5 rotate-180" /> Salida</Button>}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+            {vm.boton}
+          </>
+        )}
+      </Seccion>
+
+      {/* Ficha de ingreso */}
+      {ficha && (
+        <Modal titulo={ficha.id ? "Ficha de ingreso" : "Registrar nuevo paciente"} ancho="max-w-5xl" onCerrar={() => setFicha(null)}>
+          <fieldset disabled={soloLectura} className="min-w-0 space-y-6 border-0 p-0">
+            {faltan.length > 0 && <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-900 ring-1 ring-amber-200 dark:bg-amber-500/10 dark:text-amber-200 dark:ring-amber-500/25"><b>Datos pendientes:</b> {faltan.join(", ")}. Puede registrar la llegada igual y completarlos después.</p>}
+
+            <div>
+              {sec("A · Datos personales e identificación")}
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <Campo label="Tipo de documento *">
+                  <select value={ficha.tipoDoc ?? "CC"} onChange={set("tipoDoc")} className={inp}>{[...TIPOS_DOC, ["OTRO", "Otro documento válido"]].map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+                </Campo>
+                <Campo label="Número de documento *"><input value={ficha.dni} onChange={set("dni")} inputMode="numeric" className={inp} /></Campo>
+                <Campo label="Nombres *"><input value={ficha.nombres ?? ""} onChange={(e) => setFicha({ ...ficha, nombres: nombrePropio(e.target.value) })} className={inp} /></Campo>
+                <Campo label="Apellidos *"><input value={ficha.apellidos ?? ""} onChange={(e) => setFicha({ ...ficha, apellidos: nombrePropio(e.target.value) })} className={inp} /></Campo>
+                <Campo label="Fecha de nacimiento"><input type="date" value={ficha.nacimiento ?? ""} onChange={set("nacimiento")} className={inp} /></Campo>
+                <Campo label="Edad"><div className={inp + " flex items-center bg-secondary/50"}>{fEdad !== null ? `${fEdad} años${fEdad < 18 ? " · menor de edad" : ""}` : "—"}</div></Campo>
+                <Campo label="Sexo">
+                  <select value={ficha.sexo ?? ""} onChange={set("sexo")} className={inp}><option value="">Seleccione</option><option value="F">Femenino</option><option value="M">Masculino</option><option value="X">Indeterminado / intersexual</option></select>
+                </Campo>
+                <Campo label="Teléfono celular"><input value={ficha.telefono ?? ""} onChange={set("telefono")} inputMode="tel" className={inp} /></Campo>
+                <Campo label="Correo electrónico"><input type="email" value={ficha.email ?? ""} onChange={set("email")} className={inp} /></Campo>
+                <div className="sm:col-span-2 lg:col-span-3"><Campo label="Dirección de residencia"><input value={ficha.domicilio ?? ""} onChange={set("domicilio")} className={inp} /></Campo></div>
+                <Campo label="Ciudad"><input value={ficha.ciudad ?? ""} onChange={set("ciudad")} className={inp} /></Campo>
+                <Campo label="Departamento"><input value={ficha.departamento ?? ""} onChange={set("departamento")} className={inp} /></Campo>
+                <Campo label="País"><input value={ficha.pais ?? ""} onChange={set("pais")} className={inp} /></Campo>
+              </div>
+            </div>
+
+            <div>
+              {sec("B · Contacto de emergencia")}
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                <Campo label="Nombre completo"><input value={ficha.emergencia?.nombre ?? ""} onChange={(e) => setFicha({ ...ficha, emergencia: { ...ficha.emergencia, nombre: nombrePropio(e.target.value) } })} className={inp} /></Campo>
+                <Campo label="Parentesco"><input value={ficha.emergencia?.parentesco ?? ""} onChange={(e) => setFicha({ ...ficha, emergencia: { ...ficha.emergencia, parentesco: e.target.value } })} list="parentescos" className={inp} /></Campo>
+                <Campo label="Teléfono"><input value={ficha.emergencia?.telefono ?? ""} onChange={(e) => setFicha({ ...ficha, emergencia: { ...ficha.emergencia, telefono: e.target.value } })} inputMode="tel" className={inp} /></Campo>
+                <Campo label="Acompañante (si corresponde)"><input value={ficha.acompanante ?? ""} onChange={(e) => setFicha({ ...ficha, acompanante: nombrePropio(e.target.value) })} className={inp} /></Campo>
+                <div className="sm:col-span-2"><Campo label={`Responsable legal${fEdad !== null && fEdad < 18 ? " * (menor de edad)" : " (menores o personas que lo requieran)"}`}><input value={ficha.responsableLegal ?? ""} onChange={(e) => setFicha({ ...ficha, responsableLegal: nombrePropio(e.target.value) })} className={inp} /></Campo></div>
+                <datalist id="parentescos">{["Madre", "Padre", "Hijo(a)", "Esposo(a)", "Compañero(a) permanente", "Hermano(a)", "Abuelo(a)", "Tío(a)", "Amigo(a)", "Otro"].map((x) => <option key={x} value={x} />)}</datalist>
+              </div>
+            </div>
+
+            <div>
+              {sec("C · Información de aseguramiento")}
+              <label className="mb-3 inline-flex cursor-pointer items-center gap-2 rounded-xl bg-secondary/60 px-3 py-2 text-sm font-semibold ring-1 ring-border/60">
+                <input type="checkbox" checked={!!ficha.particular} onChange={(e) => setFicha({ ...ficha, particular: e.target.checked })} className="size-4 accent-[#1E3A8A]" /> Paciente particular (sin cobertura de EPS)
+              </label>
+              {!ficha.particular && (
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  <Campo label="EPS"><input value={ficha.obraSocial ?? ""} onChange={set("obraSocial")} list="eps-lista" autoComplete="off" className={inp} /></Campo>
+                  <Campo label="Régimen">
+                    <select value={ficha.regimen ?? ""} onChange={set("regimen")} className={inp}><option value="">Seleccione</option>{["Contributivo", "Subsidiado", "Especial", "Excepción"].map((x) => <option key={x}>{x}</option>)}</select>
+                  </Campo>
+                  <Campo label="Tipo de afiliado">
+                    <select value={ficha.tipoAfiliado ?? ""} onChange={set("tipoAfiliado")} className={inp}><option value="">No aplica</option><option>Cotizante</option><option>Beneficiario</option></select>
+                  </Campo>
+                  <Campo label="Estado de afiliación">
+                    <select value={ficha.estadoAfiliacion ?? "Pendiente de verificación"} onChange={set("estadoAfiliacion")} className={inp}>{["Vigente", "No vigente", "Pendiente de verificación"].map((x) => <option key={x}>{x}</option>)}</select>
+                  </Campo>
+                  <datalist id="eps-lista">{Array.from(new Set([...padron.map((x) => x.obraSocial).filter((x): x is string => !!x && x !== "Particular"), ...EPS_FRECUENTES])).map((x) => <option key={x} value={x} />)}</datalist>
+                </div>
+              )}
+              <div className="mt-3"><Campo label="Observaciones administrativas"><textarea rows={2} value={ficha.obsAdministrativas ?? ""} onChange={set("obsAdministrativas")} className={inp + " h-auto resize-y py-2.5"} /></Campo></div>
+            </div>
+
+            {!ficha.particular && (
+              <div>
+                {sec("Verificación de afiliación en salud", "La consulta se hace en los portales oficiales; HEGO no consulta ni inventa resultados")}
+                <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                  {PORTALES_AFILIACION.map((x) => (
+                    <a key={x.url} href={x.url} target="_blank" rel="noreferrer" onClick={() => log("Recepción: abrió portal de afiliación", x.nombre)} className="group rounded-2xl bg-card p-3 ring-1 ring-border/70 transition hover:ring-[rgba(var(--acc),.4)] dark:ring-white/10">
+                      <p className="flex items-center gap-1.5 text-sm font-semibold">{x.nombre} <ArrowRight className="size-3.5 transition-transform group-hover:translate-x-0.5" /></p>
+                      <p className="mt-0.5 text-[11px] text-muted-foreground">{x.detalle}</p>
+                    </a>
+                  ))}
+                </div>
+                {!soloLectura && (
+                  <div className="mt-3 grid gap-2 rounded-2xl bg-secondary/40 p-3 ring-1 ring-border/60 sm:grid-cols-2 lg:grid-cols-[1.3fr_1fr_1fr_1.4fr_auto] dark:bg-white/[0.03]">
+                    <select value={verif.fuente} onChange={(e) => setVerif({ ...verif, fuente: e.target.value })} className={inp + " h-10 text-sm"} aria-label="Fuente consultada">{[...PORTALES_AFILIACION.map((x) => x.nombre), "Llamada a la EPS", "Documento físico del paciente", "Otra fuente"].map((x) => <option key={x}>{x}</option>)}</select>
+                    <select value={verif.resultado} onChange={(e) => setVerif({ ...verif, resultado: e.target.value as VerificacionAfiliacion["resultado"] })} className={inp + " h-10 text-sm"} aria-label="Resultado">{["Vigente", "No vigente", "Pendiente de verificación"].map((x) => <option key={x}>{x}</option>)}</select>
+                    <input value={verif.eps} onChange={(e) => setVerif({ ...verif, eps: e.target.value })} list="eps-lista" autoComplete="off" placeholder="EPS que figura" className={inp + " h-10 text-sm"} />
+                    <input value={verif.observaciones} onChange={(e) => setVerif({ ...verif, observaciones: e.target.value })} placeholder="Observación (opcional)" className={inp + " h-10 text-sm"} />
+                    <Button type="button" variant="outline" className="h-10 rounded-xl" onClick={registrarVerificacion}><Check className="size-4" /> Registrar</Button>
+                  </div>
+                )}
+                {(ficha.verificaciones?.length ?? 0) > 0 && (
+                  <ul className="mt-3 space-y-1.5">
+                    {ficha.verificaciones!.slice(0, 5).map((v) => (
+                      <li key={v.id} className="flex flex-wrap items-center gap-2 rounded-xl bg-card px-3 py-2 text-xs ring-1 ring-border/60">
+                        <span className={`rounded-full px-2 py-0.5 font-semibold ring-1 ${v.resultado === "Vigente" ? COLOR_REC["Afiliación verificada"] : v.resultado === "No vigente" ? "bg-red-50 text-red-700 ring-red-200" : COLOR_REC["Afiliación pendiente"]}`}>{v.resultado}</span>
+                        <span className="font-medium">{v.fuente}</span>{v.eps && <span>· {v.eps}</span>}{v.observaciones && <span className="text-muted-foreground">· {v.observaciones}</span>}
+                        <span className="ml-auto text-muted-foreground">{fechaHora(v.fecha)} · {nombreCorto(v.usuario)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <p className="mt-2 text-[11px] text-muted-foreground">Si la afiliación no se puede confirmar, el paciente se atiende igual: queda como «Afiliación pendiente».</p>
+              </div>
+            )}
+
+            <label className="flex items-start gap-2 rounded-xl bg-secondary/40 px-3 py-2.5 text-xs ring-1 ring-border/60">
+              <input type="checkbox" checked={!!ficha.habeasData} onChange={(e) => { const { habeasData: _h, ...resto } = ficha; setFicha(e.target.checked ? { ...resto, habeasData: { fecha: new Date().toISOString(), por: user.nombre } } : resto); }} className="mt-0.5 size-4 accent-[#1E3A8A]" />
+              <span>El paciente (o su responsable) autoriza el tratamiento de sus datos personales conforme a la Ley 1581 de 2012 y la custodia de su historia clínica según la Resolución 1995 de 1999.{ficha.habeasData ? <span className="text-muted-foreground"> · Registrado por {nombreCorto(ficha.habeasData.por)} el {fechaHora(ficha.habeasData.fecha)}</span> : null}</span>
+            </label>
+          </fieldset>
+
+          {!soloLectura && (
+            <div className="mt-5 flex flex-wrap items-center justify-end gap-2 border-t border-border/60 pt-4">
+              {ingFicha && <p className="mr-auto text-xs text-muted-foreground">Llegada registrada a las {horaDeIso(ingFicha.fecha)}{ingFicha.derivadoEnf ? " · derivado a Enfermería" : ""}</p>}
+              <Button type="button" variant="outline" className="rounded-xl" onClick={() => guardarFicha()}><Check className="size-4" /> Guardar datos</Button>
+              {!ingFicha && <Button type="button" variant="outline" className="rounded-xl" onClick={() => registrarLlegada()}><UserCheck className="size-4" /> Registrar llegada</Button>}
+              {!ingFicha?.derivadoEnf && <Button type="button" className="rounded-xl" onClick={derivarDesdeFicha}><Syringe className="size-4" /> {ingFicha ? "Derivar a Enfermería" : "Registrar llegada y derivar"}</Button>}
+            </div>
+          )}
+        </Modal>
+      )}
+    </div>
   );
 }

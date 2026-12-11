@@ -6,7 +6,7 @@ import { medicamentoPorNombre, type Medicamento as MedCatalogo } from "@/data/me
 import { toast } from "sonner";
 import { confirmar as preguntar } from "@/components/confirmar";
 import { Button } from "@/components/ui/button";
-import { ADMINS, hora12, useDato, nuevoId, profesionalesAgenda, agendaDe, ahoraClinica, nombrePropio, clasificarPresion, KEY_TRIAGE, KEY_NOTAS_ENF, type NotaEnfermeria, type Triage, isoDe, type SessionUser } from "@/lib/auth-local";
+import { ADMINS, hora12, useDato, nuevoId, profesionalesAgenda, agendaDe, ahoraClinica, nombrePropio, clasificarPresion, KEY_TRIAGE, KEY_NOTAS_ENF, KEY_INGRESOS, type Ingreso, type NotaEnfermeria, type Triage, isoDe, type SessionUser } from "@/lib/auth-local";
 import { ACCIONES_ENF, AccionEnf, Avatar, BuscadorMedicamento, COLOR_NOTA, ESTADO_CLASE, Estado, EstadoNota, GrillaSignos, Kpi, LogFn, PacienteHC, Seccion, SelectorPaciente, useAgendasSede, TONO_HC, TextoPredictivo, Turno, Vacio, calcularImc, diaLocal, edadDe, esProcedimiento, familiaMuestra, fechaHora, fueraDeRango, horaDeIso, inp, limpiarTextoNota, nombreCorto, norm, num, puede, uid, usePacientesClinica, useVerMas } from "./comun";
 import { ExamenesSangre } from "./recetas-laboratorio";
 import { PersonalEquipo } from "./sistema";
@@ -121,6 +121,9 @@ export function VentanaSignos({ user, log, turnos, soloLectura, onCerrar, inicia
   const hoyIso = isoDe(new Date());
   const deHoy = triages.filter((t) => diaLocal(t.fecha) === hoyIso);
   const turnosHoy = turnos.filter((t) => t.fecha === hoyIso && t.estado !== "Cancelado").sort((a, b) => a.hora.localeCompare(b.hora));
+  // Derivados por Recepción hoy que todavía no tienen triage
+  const [ingresosV] = useDato<Ingreso[]>(KEY_INGRESOS, []);
+  const enviadosRec = ingresosV.filter((i) => i.dia === hoyIso && i.derivadoEnf && !i.salida && !triages.some((t) => t.pacienteId === i.pacienteId && t.fecha >= i.derivadoEnf!)).sort((a, b) => a.derivadoEnf!.localeCompare(b.derivadoEnf!));
   const esDe = (p: PacienteHC, id: string) => id === p.id || id === p.portalId;
   const pacDeTurno = (t: Turno) => pacientes.find((p) => (t.pacienteId && esDe(p, t.pacienteId)) || norm(p.nombre) === norm(t.paciente));
   const triageHoyDe = (p?: PacienteHC) => (p ? deHoy.find((x) => esDe(p, x.pacienteId)) : undefined);
@@ -190,6 +193,28 @@ export function VentanaSignos({ user, log, turnos, soloLectura, onCerrar, inicia
         <div className="grid min-h-0 flex-1 overflow-y-auto lg:grid-cols-[320px_minmax(0,1fr)] lg:overflow-hidden">
           {/* Pacientes de hoy */}
           <aside className="dark flex min-h-0 flex-col border-b border-white/10 bg-gradient-to-b from-[#0b1d4a] via-[#0a1838] to-[#081229] p-4 text-foreground lg:border-b-0 lg:border-r">
+            {enviadosRec.length > 0 && (
+              <div className="mb-3 border-b border-white/10 pb-3">
+                <p className="flex items-center justify-between px-1 text-[11px] font-bold uppercase tracking-[0.16em] text-sky-300">Enviados por recepción <span className="rounded-full bg-sky-400/20 px-2 py-0.5 text-[11px] tracking-normal text-sky-100">{enviadosRec.length}</span></p>
+                <ul className="mt-2 space-y-1.5">
+                  {enviadosRec.map((i) => {
+                    const on = pacId === i.pacienteId;
+                    return (
+                      <li key={i.id}>
+                        <button onClick={() => elegir(i.pacienteId)} className={`flex w-full items-center gap-3 rounded-2xl px-2.5 py-2.5 text-left transition-all ${on ? "bg-white/12 shadow-lg ring-1 ring-sky-400/60" : "hover:bg-white/[0.06]"}`}>
+                          <HoraMini hora={new Date(i.derivadoEnf!).toTimeString().slice(0, 5)} activo={on} />
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-sm font-semibold text-white">{nombreCorto(i.paciente)}</span>
+                            <span className="block truncate text-[11px] text-white/55">{i.turnoId ? `Con turno${i.doctor ? ` · ${nombreCorto(i.doctor)}` : ""}` : "Sin turno"} · {i.tipoDoc ?? "CC"} {i.dni}</span>
+                          </span>
+                          <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800 ring-1 ring-amber-200">Pendiente</span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            )}
             <p className="flex items-center justify-between px-1 text-[11px] font-bold uppercase tracking-[0.16em] text-white/60">Citas de hoy <span className="rounded-full bg-white/15 px-2 py-0.5 text-[11px] tracking-normal text-white">{turnosHoy.length}</span></p>
             <ul className="pn-noscroll mt-2 max-h-64 space-y-1.5 overflow-y-auto lg:max-h-none lg:flex-1">
               {turnosHoy.map((t) => {
@@ -330,6 +355,7 @@ export function VentanaSignos({ user, log, turnos, soloLectura, onCerrar, inicia
 
 export function TriageTab({ user, log, turnos, esMedico, abrirHistoria, soloLectura = false }: { user: SessionUser; log: LogFn; turnos: Turno[]; esMedico: boolean; abrirHistoria: (pacienteId: string) => void; soloLectura?: boolean }) {
   const [triages] = useDato<Triage[]>(KEY_TRIAGE, []);
+  const [ingresosT] = useDato<Ingreso[]>(KEY_INGRESOS, []);
   const [ventana, setVentana] = useState(false);
   const [pacSignos, setPacSignos] = useState("");
   const pacientes = usePacientesClinica(turnos);
@@ -344,6 +370,27 @@ export function TriageTab({ user, log, turnos, esMedico, abrirHistoria, soloLect
 
   return (
     <div className="space-y-6">
+      {(() => {
+        const enviados = ingresosT.filter((i) => i.dia === hoyIso && i.derivadoEnf && !i.salida && !triages.some((t) => t.pacienteId === i.pacienteId && t.fecha >= i.derivadoEnf!)).sort((a, b) => a.derivadoEnf!.localeCompare(b.derivadoEnf!));
+        if (!enviados.length) return null;
+        return (
+          <Seccion icon={Users} titulo="Enviados por Recepción" sub={`${enviados.length} ${enviados.length === 1 ? "paciente espera" : "pacientes esperan"} el triage, en orden de llegada`}>
+            <ul className="space-y-2">
+              {enviados.map((i, n) => (
+                <li key={i.id} className="flex flex-wrap items-center gap-3 rounded-2xl border border-border bg-card p-3 dark:border-white/10">
+                  <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-[#1E3A8A] text-sm font-bold text-white">{n + 1}</span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate font-semibold">{i.paciente}</span>
+                    <span className="block truncate text-xs text-muted-foreground">{i.tipoDoc ?? "CC"} {i.dni} · llegó {horaDeIso(i.fecha)} · {i.turnoId ? `con turno${i.doctor ? ` (${nombreCorto(i.doctor)})` : ""}` : "sin turno"} · recibió {nombreCorto(i.registradoPor)}</span>
+                  </span>
+                  {!soloLectura && <Button size="sm" className="rounded-xl" onClick={() => { setPacSignos(i.pacienteId); setVentana(true); }}><Syringe className="size-3.5" /> Tomar signos vitales</Button>}
+                </li>
+              ))}
+            </ul>
+          </Seccion>
+        );
+      })()}
+
       <AccionesEnfermeria user={user} log={log} turnos={turnos} pacientes={pacientes} citasHoy={turnosHoy.length} sinSignos={sinSignos} soloLectura={soloLectura} abrirSignos={(id) => { setPacSignos(id ?? ""); setVentana(true); }} abrirHistoria={abrirHistoria} />
 
       <div className="hidden">
@@ -359,6 +406,7 @@ export function TriageTab({ user, log, turnos, esMedico, abrirHistoria, soloLect
       </div>
 
       {ventana && <VentanaSignos user={user} log={log} turnos={turnos} soloLectura={soloLectura} inicial={pacSignos} onCerrar={() => setVentana(false)} />}
+
 
       <ProcedimientosHoy user={user} log={log} turnos={turnosHoy} pacientes={pacientes} soloLectura={soloLectura} />
 

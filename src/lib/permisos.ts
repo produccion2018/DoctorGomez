@@ -3,6 +3,7 @@ export type Nivel = "ninguno" | "ver" | "editar";
 export type Permisos = Record<string, Record<string, Nivel>>;
 
 export const MODULOS = [
+  "Recepción",
   "Enfermería – Triage",
   "Turnos",
   "Pacientes",
@@ -33,16 +34,16 @@ export const mk = (p: Partial<Record<string, Nivel>>): Record<string, Nivel> =>
   Object.fromEntries(MODULOS.map((m) => [m, p[m] ?? "ninguno"])) as Record<string, Nivel>;
 
 export const SEED_PERMISOS: Permisos = {
-  "Recepción": mk({ Turnos: "editar", Pacientes: "ver", "Asistente IA": "ver", Horarios: "ver", "Portal del paciente": "editar" }),
-  "Secretaría médica": mk({ Turnos: "editar", Pacientes: "editar", "Historias clínicas": "ver", Estudios: "ver", "Asistente IA": "ver", Horarios: "editar", "Portal del paciente": "editar" }),
-  "Atención al paciente": mk({ Turnos: "editar", Pacientes: "ver", "Asistente IA": "ver", "Portal del paciente": "editar" }),
+  "Recepción": mk({ "Recepción": "editar", Turnos: "editar", Pacientes: "ver", "Asistente IA": "ver", Horarios: "ver", "Portal del paciente": "editar" }),
+  "Secretaría médica": mk({ "Recepción": "editar", Turnos: "editar", Pacientes: "editar", "Historias clínicas": "ver", Estudios: "ver", "Asistente IA": "ver", Horarios: "editar", "Portal del paciente": "editar" }),
+  "Atención al paciente": mk({ "Recepción": "editar", Turnos: "editar", Pacientes: "ver", "Asistente IA": "ver", "Portal del paciente": "editar" }),
   "Enfermería": mk({ "Enfermería – Triage": "editar", Turnos: "ver", Pacientes: "ver", "Historias clínicas": "ver", Estudios: "ver", Laboratorio: "ver" }),
   "Cardiología": mk({ Turnos: "ver", Pacientes: "ver", "Historias clínicas": "ver", Estudios: "editar", "Asistente IA": "ver" }),
   "Nefrología": mk({ Turnos: "ver", Pacientes: "ver", "Historias clínicas": "ver", Estudios: "editar", "Asistente IA": "ver" }),
   "Estudios y laboratorio": mk({ Turnos: "ver", Pacientes: "ver", Estudios: "editar", "Asistente IA": "ver" }),
   "Diagnóstico por imágenes": mk({ Turnos: "ver", Pacientes: "ver", Estudios: "editar", "Asistente IA": "ver" }),
   "Farmacia e insumos": mk({ Finanzas: "ver", Reportes: "ver" }),
-  "Administración": mk({ Turnos: "editar", Pacientes: "ver", Finanzas: "ver", Reportes: "ver", "Asistente IA": "ver" }),
+  "Administración": mk({ "Recepción": "editar", Turnos: "editar", Pacientes: "ver", Finanzas: "ver", Reportes: "ver", "Asistente IA": "ver" }),
   "Facturación": mk({ Turnos: "ver", Finanzas: "editar", Facturación: "editar", Reportes: "ver", "Asistente IA": "ver" }),
   "Recursos Humanos": mk({ "Recursos Humanos": "editar", Reportes: "ver" }),
   "Sistemas": mk({ Auditoría: "ver", Reportes: "ver" }),
@@ -59,8 +60,10 @@ export const nivelDe = (p: Permisos, area: string, modulo: string): Nivel =>
 
 /** Qué módulo de permisos protege cada colección del servidor. */
 export const MODULO_COLECCION: Record<string, { ver: string[]; editar: string[] }> = {
-  gb_turnos: { ver: ["Turnos", "Enfermería – Triage", "Portal del paciente"], editar: ["Turnos", "Enfermería – Triage"] },
-  gb_padron: { ver: ["Pacientes", "Turnos", "Enfermería – Triage", "Historias clínicas"], editar: ["Pacientes", "Turnos"] },
+  gb_turnos: { ver: ["Turnos", "Enfermería – Triage", "Portal del paciente", "Recepción"], editar: ["Turnos", "Enfermería – Triage", "Recepción"] },
+  gb_padron: { ver: ["Pacientes", "Turnos", "Enfermería – Triage", "Historias clínicas", "Recepción"], editar: ["Pacientes", "Turnos", "Recepción"] },
+  /** Ingresos de Recepción (llegadas a la clínica): los ve enfermería para el triage; los carga solo Recepción. */
+  gb_ingresos: { ver: ["Recepción", "Enfermería – Triage", "Turnos", "Historias clínicas"], editar: ["Recepción"] },
   gb_pacientes: { ver: ["Pacientes", "Portal del paciente"], editar: ["Pacientes", "Portal del paciente"] },
   gb_triage: { ver: ["Enfermería – Triage", "Historias clínicas"], editar: ["Enfermería – Triage"] },
   gb_notas_enf: { ver: ["Enfermería – Triage", "Historias clínicas"], editar: ["Enfermería – Triage"] },

@@ -531,7 +531,7 @@ const COLECCIONES = [
   "gb_controles", "gb_medicacion", "gb_autorizaciones",
   "gb_facturas", "gb_cobros", "gb_equipo", "gb_cierres", "gb_movs",
   "gb_audit", "gb_mensajes", "gb_documentos", "gb_mdpa", "gb_estudios_dx",
-  "gb_empleados", "gb_nomina", "gb_nomina_param", "gb_derivaciones",
+  "gb_empleados", "gb_nomina", "gb_nomina_param", "gb_derivaciones", "gb_ingresos",
 ];
 type ConId = { id: string };
 const hayQuien = () => !!sesionActual() || !!localStorage.getItem("gb_sesion_paciente");
@@ -1262,8 +1262,43 @@ export type PacienteClinica = {
   tipoUsuario?: string; // tabla RIPSTipoUsuarioVersion2 (01 a 13)
   /** Antecedentes y alergias estructurados de la historia clínica. */
   hc?: AntecedentesHC;
+  /** Datos que completa Recepción (registro institucional único del paciente). */
+  nombres?: string; apellidos?: string;
+  ciudad?: string; departamento?: string; pais?: string;
+  emergencia?: { nombre?: string; parentesco?: string; telefono?: string };
+  acompanante?: string; responsableLegal?: string;
+  particular?: boolean;
+  regimen?: "Contributivo" | "Subsidiado" | "Especial" | "Excepción";
+  tipoAfiliado?: "Cotizante" | "Beneficiario";
+  estadoAfiliacion?: "Vigente" | "No vigente" | "Pendiente de verificación";
+  /** Consultas de afiliación hechas a mano por la secretaria en los portales oficiales (nunca automáticas). */
+  verificaciones?: VerificacionAfiliacion[];
+  obsAdministrativas?: string;
+  /** Autorización de tratamiento de datos personales (Ley 1581 de 2012). */
+  habeasData?: { fecha: string; por: string };
+  actualizadoPor?: string; actualizadoEl?: string;
   creado: string;
 };
+export type VerificacionAfiliacion = { id: string; fecha: string; usuario: string; fuente: string; resultado: "Vigente" | "No vigente" | "Pendiente de verificación"; eps?: string; observaciones?: string };
+/** Portales oficiales para verificar la afiliación (la consulta la hace la secretaria; no se guardan contraseñas). */
+export const PORTALES_AFILIACION: { nombre: string; url: string; detalle: string }[] = [
+  { nombre: "ADRES – Consulta de afiliados BDUA", url: "https://www.adres.gov.co/consulte-su-eps", detalle: "EPS, régimen y estado de afiliación" },
+  { nombre: "Ministerio de Salud – Mi Seguridad Social", url: "https://miseguridadsocial.gov.co/", detalle: "Afiliaciones a seguridad social" },
+  { nombre: "Superintendencia Nacional de Salud", url: "https://www.supersalud.gov.co/", detalle: "Vigilancia y estado de las EPS" },
+  { nombre: "ADRES – Portal institucional", url: "https://www.adres.gov.co/", detalle: "Información general del sistema" },
+];
+/** Ingreso del paciente a la clínica (Recepción): una visita, con o sin cita. */
+export type Ingreso = {
+  id: string; pacienteId: string; paciente: string; tipoDoc?: string; dni: string;
+  fecha: string; // ISO de la llegada
+  dia: string; // AAAA-MM-DD
+  turnoId?: string; doctor?: string; motivo?: string;
+  registradoPor: string;
+  derivadoEnf?: string; derivadoPor?: string;
+  salida?: string; salidaPor?: string;
+  acompanante?: string; observaciones?: string;
+};
+export const KEY_INGRESOS = "gb_ingresos";
 export type CirugiaHC = { id: string; tipo: string; fecha?: string; motivo?: string; institucion?: string; observaciones?: string; registradoPor?: string; registradoEl?: string };
 export type AntecedentesHC = {
   personales?: string; familiares?: string; patologicos?: string; internaciones?: string;
