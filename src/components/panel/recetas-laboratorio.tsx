@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type PointerEvent as RPointerEvent } from "react";
 import { Electro } from "@/components/site/PublicLayout";
-import { QrCode, Landmark, Activity, AlertTriangle, PenLine, X, ArrowRight, Ban, CalendarCheck, Check, ClipboardList, Clock, Droplets, FileText, FlaskConical, HeartPulse, Pencil, Pill, Plus, Search, Send, Trash2, TrendingDown, TrendingUp, Users } from "lucide-react";
+import { QrCode, Landmark, Activity, AlertTriangle, PenLine, X, ArrowRight, Ban, CalendarCheck, Check, ClipboardList, Clock, Droplets, FileText, FlaskConical, HeartPulse, Pencil, Pill, Plus, Search, Send, Trash2, TrendingDown, TrendingUp, Users, ChevronDown } from "lucide-react";
 import { buscarExamenes, examenPorNombre, normExamen, type TipoMuestra } from "@/data/examenes";
 import { MEDICAMENTOS as MEDICAMENTOS_CAT } from "@/data/medicamentos";
 import { toast } from "sonner";
@@ -279,7 +279,19 @@ export function RecetasTab({ user, log, turnos, inicial }: { user: SessionUser; 
     imprimirHtml(htmlReceta(r, firma));
   };
 
-  const lista = recetas.filter((r) => !q || norm(`${r.paciente} ${r.numero} ${r.items.map((i) => i.droga).join(" ")}`).includes(norm(q)));
+  // Recetas emitidas: ordenadas, separadas por vista y sin lista infinita
+  const [vistaRx, setVistaRx] = useState<"recientes" | "pacientes" | "anuladas">("recientes");
+  const [pacAbierto, setPacAbierto] = useState<string | null>(null);
+  const hace7 = Date.now() - 7 * 86400000;
+  const buscadas = [...recetas]
+    .filter((r) => !q || norm(`${r.paciente} ${r.numero} ${r.codigo} ${r.items.map((i) => i.droga).join(" ")}`).includes(norm(q)))
+    .sort((a, b) => b.fecha.localeCompare(a.fecha));
+  const vigentes = buscadas.filter((r) => !r.anulada);
+  const anuladas = buscadas.filter((r) => r.anulada);
+  const lista = vistaRx === "anuladas" ? anuladas : q ? vigentes : vigentes.filter((r) => new Date(r.fecha).getTime() >= hace7);
+  const vmRx = useVerMas(lista, 5);
+  const porPaciente = Array.from(vigentes.reduce((m, r) => m.set(r.pacienteId || r.paciente, [...(m.get(r.pacienteId || r.paciente) ?? []), r]), new Map<string, Receta[]>()).entries());
+  const vmPac = useVerMas(porPaciente, 6);
   const hoy = recetas.filter((r) => isoDe(new Date(r.fecha)) === isoDe(new Date())).length;
   const telDe = (r: Receta) => pacientes.find((p) => p.id === r.pacienteId)?.telefono;
 
@@ -464,21 +476,44 @@ export function RecetasTab({ user, log, turnos, inicial }: { user: SessionUser; 
       <Seccion
         icon={ClipboardList}
         titulo="Recetas emitidas"
-        sub={`${lista.length} recetas`}
+        sub={`${vigentes.length} vigentes · ${anuladas.length} anuladas${q ? " · resultado de su búsqueda" : ""}`}
         acciones={
           <div className="relative w-64 max-w-full">
             <Search className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Paciente, N° o droga" className={inp + " h-10 pl-10"} />
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Paciente, N°, código o droga" className={inp + " h-10 pl-10"} />
           </div>
         }
       >
-        {lista.length === 0 ? (
-          <Vacio icon={Pill} texto="Las recetas que emita aparecen aquí para reimprimir, enviar o anular." />
-        ) : (
-          <ul className="divide-y divide-border/60">
-            {lista.map((r) => {
-              const tel = telDe(r);
-              return (
+        <div className="mb-4 inline-flex flex-wrap gap-1 rounded-2xl bg-secondary/80 p-1 ring-1 ring-border/60">
+          {([["recientes", q ? "Resultados" : "Últimos 7 días", q ? vigentes.length : vigentes.filter((r) => new Date(r.fecha).getTime() >= hace7).length], ["pacientes", "Por paciente", porPaciente.length], ["anuladas", "Anuladas", anuladas.length]] as const).map(([id, l, n]) => (
+            <button key={id} type="button" onClick={() => setVistaRx(id)} className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition-all ${vistaRx === id ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}>
+              {l} <span className={`rounded-full px-1.5 text-[11px] tabular-nums ${vistaRx === id ? "bg-secondary" : ""}`}>{n}</span>
+            </button>
+          ))}
+        </div>
+
+        {vistaRx === "pacientes" ? (
+          porPaciente.length === 0 ? (
+            <Vacio icon={Pill} texto="Todavía no hay recetas vigentes." />
+          ) : (
+            <>
+              <ul className="space-y-2">
+                {vmPac.items.map(([k, rs]) => {
+                  const abierto = pacAbierto === k;
+                  return (
+                    <li key={k} className="overflow-hidden rounded-2xl ring-1 ring-border/70 dark:ring-white/10">
+                      <button type="button" onClick={() => setPacAbierto(abierto ? null : k)} className="flex w-full items-center gap-3 bg-card px-4 py-3 text-left transition hover:bg-[rgba(var(--acc),.04)]">
+                        <Avatar nombre={rs[0]!.paciente} size="size-9 !rounded-xl" />
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate font-semibold">{rs[0]!.paciente}</span>
+                          <span className="block truncate text-[11px] text-muted-foreground">Última: {fechaHora(rs[0]!.fecha)} · {rs[0]!.items.map((i) => i.droga).join(", ")}</span>
+                        </span>
+                        <span className="rounded-full bg-secondary px-2 py-0.5 text-[11px] font-semibold tabular-nums">{rs.length} {rs.length === 1 ? "receta" : "recetas"}</span>
+                        <ChevronDown className={`size-4 text-muted-foreground transition-transform ${abierto ? "rotate-180" : ""}`} />
+                      </button>
+                      {abierto && <ul className="divide-y divide-border/60 border-t border-border/60 px-4">{rs.map((r) => {
+                        const tel = telDe(r);
+                        return (
                 <li key={r.id} className={`flex flex-col gap-3 py-3.5 lg:flex-row lg:items-center ${r.anulada ? "opacity-55" : ""}`}>
                   <div className="flex min-w-0 flex-1 items-center gap-3">
                     <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-violet-500 to-indigo-700 font-display text-sm italic text-white">Rp</span>
@@ -520,9 +555,69 @@ export function RecetasTab({ user, log, turnos, inicial }: { user: SessionUser; 
                     )}
                   </div>
                 </li>
-              );
-            })}
-          </ul>
+                        );
+                      })}</ul>}
+                    </li>
+                  );
+                })}
+              </ul>
+              {vmPac.boton}
+            </>
+          )
+        ) : lista.length === 0 ? (
+          <Vacio icon={Pill} texto={vistaRx === "anuladas" ? "No hay recetas anuladas." : q ? "No se encontró ninguna receta." : "No hay recetas de los últimos 7 días. Use «Por paciente» o el buscador para ver las anteriores."} />
+        ) : (
+          <>
+            <ul className="divide-y divide-border/60">
+              {vmRx.items.map((r) => {
+                const tel = telDe(r);
+                return (
+                <li key={r.id} className={`flex flex-col gap-3 py-3.5 lg:flex-row lg:items-center ${r.anulada ? "opacity-55" : ""}`}>
+                  <div className="flex min-w-0 flex-1 items-center gap-3">
+                    <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-violet-500 to-indigo-700 font-display text-sm italic text-white">Rp</span>
+                    <div className="min-w-0">
+                      <p className="flex flex-wrap items-center gap-2 font-semibold">
+                        {r.paciente}
+                        <span className="text-xs font-normal text-muted-foreground">N° {String(r.numero).padStart(6, "0")}</span>
+                        {r.anulada && <span className="rounded-full bg-red-100 px-2 py-0.5 text-[11px] font-semibold text-red-700 ring-1 ring-red-200">Anulada</span>}
+                      </p>
+                      <p className="truncate text-xs text-muted-foreground">{r.items.map((i) => `${i.droga} ${i.presentacion}`).join(" · ")}</p>
+                      <p className="text-[11px] text-muted-foreground">{fechaHora(r.fecha)} · {nombreCorto(r.doctor)} · Código {r.codigo}</p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    <button onClick={() => imprimirHtml(htmlReceta(r, firmas[r.doctorId], "receta"))} className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium text-muted-foreground hover:bg-secondary hover:text-foreground"><FileText className="size-3.5" /> Receta</button>
+                    <button onClick={() => imprimirHtml(htmlReceta(r, firmas[r.doctorId], "indicaciones"))} className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium text-muted-foreground hover:bg-secondary hover:text-foreground"><ClipboardList className="size-3.5" /> Indicaciones</button>
+                    {tel && !r.anulada && (
+                      <a
+                        href={waDe(tel, `Hola ${r.paciente.split(" ")[0]}, le enviamos su receta N° ${r.numero} del Centro HEGO:\n${r.items.map((i) => `• ${i.droga} ${i.presentacion} — ${i.posologia}`).join("\n")}\nCódigo de verificación: ${r.codigo}`)}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium text-emerald-700 hover:bg-emerald-50"
+                      >
+                        <Send className="size-3.5" /> WhatsApp
+                      </a>
+                    )}
+                    {!r.anulada && r.doctorId === user.id && (
+                      <button
+                        onClick={() => {
+                          const motivo = window.prompt("Motivo de la anulación");
+                          if (!motivo) return;
+                          setRecetas((prev) => prev.map((x) => (x.id === r.id ? { ...x, anulada: { motivo, fecha: new Date().toISOString() } } : x)));
+                          log("Receta anulada", `N° ${r.numero} · ${motivo}`);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium text-muted-foreground hover:bg-red-50 hover:text-red-600"
+                      >
+                        <Ban className="size-3.5" /> Anular
+                      </button>
+                    )}
+                  </div>
+                </li>
+                );
+              })}
+            </ul>
+            {vmRx.boton}
+          </>
         )}
       </Seccion>
     </div>
