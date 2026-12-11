@@ -725,17 +725,6 @@ export function TurnosTab({ turnos, setTurnos, log, user, foco = null, irHorario
       <div id="agenda-hoy" className="scroll-mt-24" />
       <AgendaDia turnos={turnos} setTurnos={setTurnos} log={log} irHorarios={irHorarios} onCargaManual={() => { setManual(true); window.setTimeout(() => document.getElementById("carga-manual")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50); }} />
 
-      {!manual && (
-        <button onClick={() => setManual(true)} className="pn-card flex w-full items-center gap-4 p-5 text-left transition-transform hover:-translate-y-0.5">
-          <span className="pn-acc-tile flex size-11 items-center justify-center rounded-2xl text-white"><Plus className="size-5" /></span>
-          <span className="flex-1">
-            <span className="block font-semibold">Cargar una cita manualmente</span>
-            <span className="text-sm text-muted-foreground">Para pacientes que llaman por teléfono o se acercan a la clínica.</span>
-          </span>
-          <ChevronDown className="size-5 text-muted-foreground" />
-        </button>
-      )}
-
       {manual && (
       <section id="carga-manual" className="pn-card pn-up scroll-mt-6 overflow-hidden">
         <form onSubmit={agregar} className="grid lg:grid-cols-[minmax(0,1fr)_320px]">
