@@ -13,7 +13,7 @@ import { DOCTORS, ESPECIALIDADES, fotoDoctor, iconoEspecialidad } from "@/data/c
 import logoClinica from "@/assets/logo.png";
 import { SEED_PERMISOS, nivelPersona, type Permisos } from "@/lib/permisos";
 import { HorariosTab, TurnosLectura, TurnosTab } from "@/components/panel/agenda";
-import { Avatar, CANALES, COLOR_NOTA, Campo, Estado, FocoTurnos, KEY_MENSAJES, LogFn, Mensaje, Modal, Mov, Seccion, SedeCtx, SedeVista, Tab, Tono, Turno, Vacio, VistaFact, VistaFin, abrirIA, cruceCita, diaLocal, esAreaMedica, fechaCorta, fechaLarga, fotoDe, iniciales, inp, leerVistos, nombreCorto, nombrePanelDe, norm, puede, puedeVerCanal, uid, useAgendasSede, usePacientesClinica } from "@/components/panel/comun";
+import { activarEscrituraAsistida, Avatar, CANALES, COLOR_NOTA, Campo, Estado, FocoTurnos, KEY_MENSAJES, LogFn, Mensaje, Modal, Mov, Seccion, SedeCtx, SedeVista, Tab, Tono, Turno, Vacio, VistaFact, VistaFin, abrirIA, cruceCita, diaLocal, esAreaMedica, fechaCorta, fechaLarga, fotoDe, iniciales, inp, leerVistos, nombreCorto, nombrePanelDe, norm, puede, puedeVerCanal, uid, useAgendasSede, usePacientesClinica } from "@/components/panel/comun";
 import { ComunicacionTab } from "@/components/panel/comunicacion";
 import { RRHHTab } from "@/components/panel/rrhh";
 import { TriageTab } from "@/components/panel/enfermeria";
@@ -200,6 +200,8 @@ const TITULOS: Record<Tab, [string, string]> = {
 /* ---------- Panel principal ---------- */
 function Panel() {
   const navigate = useNavigate();
+  // Todos los campos de texto: predictivo, mayúscula inicial y corrector ortográfico
+  useEffect(() => activarEscrituraAsistida(), []);
   const [user, setUser] = useState<SessionUser | null>(null);
   const [obliga2fa, setObliga2fa] = useState(() => falta2fa());
   const [seguridad, setSeguridad] = useState(false);

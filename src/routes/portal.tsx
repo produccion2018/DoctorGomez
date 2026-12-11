@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { activarEscrituraAsistida } from "@/components/panel/comun";
 import type { LucideIcon } from "lucide-react";
 import {
   Activity,
@@ -234,6 +235,8 @@ function preparacionPara(texto: string) {
 
 function Portal() {
   const [montado, setMontado] = useState(false);
+  // Todos los campos de texto: predictivo, mayúscula inicial y corrector ortográfico
+  useEffect(() => activarEscrituraAsistida(), []);
   const [sesion, setSesion] = useState<string | null>(null);
   const [vista, setVista] = useState<string | null>(null);
   const [pacientes] = useDato<PacientePortal[]>(KEY_PACIENTES, []);

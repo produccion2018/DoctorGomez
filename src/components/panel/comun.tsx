@@ -1257,3 +1257,108 @@ export const MIPRES_URL = "https://mipres.sispro.gov.co/MIPRESNOPBS";
 /* ---------- Asistente de IA por voz (médicos y Dirección) ---------- */
 /** Abre el asistente desde cualquier parte del panel, opcionalmente con un texto sugerido. */
 export const abrirIA = (texto?: string) => window.dispatchEvent(new CustomEvent("gb-abrir-ia", { detail: texto ?? "" }));
+
+/* ═══════════════════════ ESCRITURA ASISTIDA (todos los campos de texto) ═══════════════════════
+ * Se activa una sola vez en el panel y en el portal y vale para todos los campos, actuales y futuros:
+ *  · Corrector ortográfico del navegador en español y autocorrección del teclado (celulares).
+ *  · La primera letra siempre en mayúscula (y la de cada oración en textos largos); el resto respeta
+ *    exactamente las mayúsculas y minúsculas que escribe la persona.
+ *  · Texto predictivo: cada campo recuerda lo que ya se escribió en él (en este equipo) y los campos
+ *    clínicos sugieren además el vocabulario médico de la clínica.
+ * Un campo puede quedar afuera con data-libre="1".
+ */
+const NO_ASISTIR = /correo|e-?mail|usuario|contrase|clave|c[oó]digo|url|link|enlace|token|@|xxxx/i;
+const NO_GUARDAR = /nombre|apellido|c[eé]dula|documento|tel[eé]fono|celular|whatsapp|direcci|domicilio|buscar|filtrar|afiliado|registro/i;
+const CLINICOS = /motivo|s[ií]ntoma|indicaci|observaci|diagn|tratamiento|advertencia|antecedente|alergia|hallazgo|conducta|evoluci|examen|estado general|nota|recomendaci|seguimiento|reacci/i;
+const KEY_PREDICTIVO = "hego_predictivo";
+let vocabularioClinico: string[] | null = null;
+
+function campoAsistible(el: EventTarget | null): el is HTMLInputElement | HTMLTextAreaElement {
+  if (el instanceof HTMLTextAreaElement) return !el.readOnly && el.dataset["libre"] !== "1";
+  if (!(el instanceof HTMLInputElement)) return false;
+  if (!["text", "search", ""].includes(el.type) || el.readOnly || el.dataset["libre"] === "1") return false;
+  if (["numeric", "decimal", "email", "tel", "url"].includes(el.inputMode)) return false;
+  const pista = `${el.placeholder} ${el.name} ${el.getAttribute("aria-label") ?? ""} ${el.autocomplete}`;
+  return !NO_ASISTIR.test(pista);
+}
+const claveCampo = (el: HTMLInputElement | HTMLTextAreaElement) => (el.placeholder || el.getAttribute("aria-label") || el.name || "").trim().toLowerCase().slice(0, 80);
+function leerHistorial(): Record<string, string[]> {
+  try { return JSON.parse(localStorage.getItem(KEY_PREDICTIVO) ?? "{}") as Record<string, string[]>; } catch { return {}; }
+}
+
+export function activarEscrituraAsistida(): () => void {
+  if (typeof document === "undefined") return () => undefined;
+  // Vocabulario médico para los campos clínicos (se carga una vez, en segundo plano)
+  if (!vocabularioClinico) {
+    void import("@/data/sugerencias").then((m) => {
+      vocabularioClinico = Array.from(new Set([...m.MOTIVOS_CONSULTA, ...m.SINTOMAS, ...m.EXAMEN_FISICO, ...m.CONDUCTA].map((x) => String(x)))).slice(0, 400);
+    }).catch(() => { vocabularioClinico = []; });
+  }
+  const lista = document.createElement("datalist");
+  lista.id = "hego-predictivo";
+  document.body.appendChild(lista);
+
+  const preparar = (el: HTMLInputElement | HTMLTextAreaElement) => {
+    el.spellcheck = true;
+    el.setAttribute("lang", "es");
+    el.setAttribute("autocapitalize", "sentences");
+    el.setAttribute("autocorrect", "on");
+    // Predictivo: solo en campos de una línea que no tengan ya sus propias sugerencias
+    if (el instanceof HTMLInputElement && !el.getAttribute("list") && el.autocomplete !== "off") {
+      const k = claveCampo(el);
+      const propios = k && !NO_GUARDAR.test(k) ? (leerHistorial()[k] ?? []) : [];
+      const clin = CLINICOS.test(k) ? (vocabularioClinico ?? []) : [];
+      const opciones = Array.from(new Set([...propios, ...clin])).slice(0, 300);
+      if (opciones.length) {
+        lista.replaceChildren(...opciones.map((v) => { const o = document.createElement("option"); o.value = v; return o; }));
+        el.setAttribute("list", lista.id);
+        el.dataset["predictivo"] = "1";
+      }
+    }
+  };
+  const alEnfocar = (e: FocusEvent) => { if (campoAsistible(e.target)) preparar(e.target); };
+
+  // Mayúscula inicial (y de cada oración en textos largos) sin tocar lo demás que escribe la persona
+  const alEscribir = (e: Event) => {
+    const el = e.target;
+    if (!campoAsistible(el) || (e as InputEvent).isComposing) return;
+    const tipo = (e as InputEvent).inputType ?? "";
+    if (tipo && !tipo.startsWith("insert")) return; // al borrar o deshacer no se corrige nada
+    const v = el.value;
+    const pos = el.selectionStart ?? v.length;
+    const i = pos - 1;
+    const ch = v[i];
+    if (!ch || ch === ch.toUpperCase() || ch.toLowerCase() === ch.toUpperCase()) return;
+    const antes = v.slice(0, i).replace(/[\s•·\-–*"«(¿¡]+$/u, "");
+    const inicioOracion = antes === "" || (el instanceof HTMLTextAreaElement && /[.!?]\s*$|\n\s*$/.test(v.slice(0, i)) && !/\b(dr|dra|sr|sra|aprox|mg|ml|cc|vs|etc)\.\s*$/i.test(v.slice(0, i)));
+    if (!inicioOracion) return;
+    const nuevo = v.slice(0, i) + ch.toUpperCase() + v.slice(i + 1);
+    const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(proto, "value")?.set?.call(el, nuevo);
+    try { el.setSelectionRange(pos, pos); } catch { /* algunos tipos no lo permiten */ }
+  };
+
+  // Aprende lo que se escribe en cada campo (solo en este equipo, sin datos personales)
+  const alConfirmar = (e: Event) => {
+    const el = e.target;
+    if (!(el instanceof HTMLInputElement) || !campoAsistible(el) || el.dataset["predictivo"] === "0") return;
+    const k = claveCampo(el);
+    const v = el.value.trim();
+    if (!k || NO_GUARDAR.test(k) || v.length < 3 || v.length > 120 || /^[\d\s.,:/-]+$/.test(v)) return;
+    const h = leerHistorial();
+    h[k] = [v, ...(h[k] ?? []).filter((x) => x.toLowerCase() !== v.toLowerCase())].slice(0, 40);
+    const claves = Object.keys(h);
+    if (claves.length > 150) delete h[claves[0]!];
+    try { localStorage.setItem(KEY_PREDICTIVO, JSON.stringify(h)); } catch { /* sin espacio */ }
+  };
+
+  document.addEventListener("focusin", alEnfocar, true);
+  document.addEventListener("input", alEscribir, true);
+  document.addEventListener("change", alConfirmar, true);
+  return () => {
+    document.removeEventListener("focusin", alEnfocar, true);
+    document.removeEventListener("input", alEscribir, true);
+    document.removeEventListener("change", alConfirmar, true);
+    lista.remove();
+  };
+}
