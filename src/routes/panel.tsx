@@ -713,9 +713,6 @@ function Panel() {
               {!esEnf && <Button onClick={() => abrirIA()} variant="outline" className="rounded-xl !border-white/25 !bg-white/10 text-deep-foreground hover:!bg-white/20 hover:text-deep-foreground">
                 <Bot className="size-4" /> Preguntar a la IA
               </Button>}
-              {!esEnf && <Button onClick={() => setNuevaCita(true)} className="rounded-xl !bg-white text-[var(--deep)] hover:!bg-white/90">
-                <Plus className="size-4" /> Nueva cita
-              </Button>}
             </div>
           </div>
         </div>
