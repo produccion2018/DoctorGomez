@@ -341,57 +341,69 @@ export function HistoriaTab({ user, log, turnos, inicial, soloLectura = false, n
         {visibles.length === 0 ? (
           <Vacio icon={Syringe} texto={filas.length ? "Ningún paciente coincide con el filtro." : "Todavía no hay pacientes triageados. Aparecen aquí apenas enfermería guarda el triage."} />
         ) : (
-          <div className="overflow-x-auto rounded-2xl border border-border/70 dark:border-white/10">
-            <table className="w-full min-w-[860px] text-sm">
-              <thead>
-                <tr className="bg-secondary/60 text-left text-[10.5px] font-bold uppercase tracking-[0.12em] text-muted-foreground dark:bg-white/[0.03]">
-                  <th className="px-4 py-2.5">Triage</th>
-                  <th className="px-4 py-2.5">Paciente</th>
-                  <th className="px-4 py-2.5">Nacimiento</th>
-                  <th className="px-4 py-2.5">Edad</th>
-                  <th className="px-4 py-2.5">Documento</th>
-                  <th className="px-4 py-2.5">Estado</th>
-                  <th className="px-4 py-2.5" />
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border/60">
-                {vm.items.map(({ t, p, cita, ev }) => {
-                  const nac = nacDe(p);
-                  const dni = p?.dni ?? cita?.dni;
-                  return (
-                    <tr key={t.id} onClick={() => (p ? abrirHC(p.id) : toast.error("Este paciente no tiene ficha: cárguelo en Pacientes."))} className={`cursor-pointer transition hover:bg-[rgba(var(--acc),.04)] ${t.evolucionId ? "opacity-80" : ""}`}>
-                      <td className="whitespace-nowrap px-4 py-3">
-                        <span className="block font-semibold tabular-nums">{horaDeIso(t.fecha)}</span>
-                        <span className="block text-[11px] text-muted-foreground">{diaLocal(t.fecha) === hoyIso ? "Hoy" : fechaCorta(diaLocal(t.fecha))} · {nombreCorto(t.enfermera)}</span>
-                      </td>
-                      <td className="px-4 py-3">
-                        <span className="flex items-center gap-2.5">
-                          <Avatar nombre={t.paciente} size="size-8 !rounded-lg" />
-                          <span className="min-w-0"><span className="block truncate font-semibold">{nombrePropio(p?.nombre ?? t.paciente)}</span><span className="block truncate text-[11px] text-muted-foreground">{(t.motivo || cita?.motivo || "Consulta").split(" · ")[0]}{cita ? ` · ${nombreCorto(cita.doctor)}` : " · sin cita"}</span></span>
+          <div className="overflow-hidden rounded-2xl ring-1 ring-border/70 dark:ring-white/10">
+            {/* Encabezado (solo en pantallas grandes: sin barra de desplazamiento) */}
+            <div className="hidden grid-cols-[108px_minmax(0,1.7fr)_minmax(0,.9fr)_minmax(0,1.25fr)_minmax(0,1fr)_minmax(0,1.15fr)] gap-4 bg-gradient-to-r from-secondary/80 to-secondary/30 px-5 py-2.5 text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground lg:grid dark:from-white/[0.04] dark:to-transparent">
+              <span>Triage</span><span>Paciente</span><span>Nacimiento</span><span>Edad</span><span>Documento</span><span className="text-right">Estado</span>
+            </div>
+            <ul className="divide-y divide-border/60 dark:divide-white/5">
+              {vm.items.map(({ t, p, cita, ev }) => {
+                const nac = nacDe(p);
+                const dni = p?.dni ?? cita?.dni;
+                const espera = !t.evolucionId;
+                return (
+                  <li key={t.id}>
+                    <div role="button" tabIndex={0}
+                      onClick={() => (p ? abrirHC(p.id) : toast.error("Este paciente no tiene ficha: cárguelo en Pacientes."))}
+                      onKeyDown={(e) => { if ((e.key === "Enter" || e.key === " ") && p) { e.preventDefault(); abrirHC(p.id); } }}
+                      className="group relative grid cursor-pointer grid-cols-2 items-center gap-x-4 gap-y-3 bg-card px-5 py-3.5 text-sm transition-colors duration-200 hover:bg-[rgba(var(--acc),.035)] sm:grid-cols-3 lg:grid-cols-[108px_minmax(0,1.7fr)_minmax(0,.9fr)_minmax(0,1.25fr)_minmax(0,1fr)_minmax(0,1.15fr)]">
+                      <span className={`absolute inset-y-2 left-0 w-[3px] rounded-r-full transition-all duration-200 group-hover:inset-y-1 ${espera ? "bg-amber-400" : "bg-emerald-500/70"}`} />
+                      {/* Triage */}
+                      <div className="col-span-2 flex items-center gap-2.5 sm:col-span-3 lg:col-span-1 lg:block">
+                        <span className="font-display text-[15px] font-semibold leading-tight tabular-nums">{horaDeIso(t.fecha)}</span>
+                        <span className="block truncate text-[11px] text-muted-foreground">{diaLocal(t.fecha) === hoyIso ? "Hoy" : fechaCorta(diaLocal(t.fecha))} · {nombreCorto(t.enfermera)}</span>
+                      </div>
+                      {/* Paciente */}
+                      <div className="col-span-2 flex min-w-0 items-center gap-3 sm:col-span-3 lg:col-span-1">
+                        <Avatar nombre={t.paciente} size="size-9 !rounded-xl shadow-sm" />
+                        <span className="min-w-0">
+                          <span className="block truncate font-semibold tracking-tight">{nombrePropio(p?.nombre ?? t.paciente)}</span>
+                          <span className="block truncate text-[11px] text-muted-foreground">{(t.motivo || cita?.motivo || "Consulta").split(" · ")[0]}{cita ? ` · ${nombreCorto(cita.doctor)}` : " · sin cita"}</span>
                         </span>
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-3 tabular-nums text-muted-foreground">{fechaNacTxt(nac)}</td>
-                      <td className="whitespace-nowrap px-4 py-3 text-xs"><EdadViva nac={nac} /></td>
-                      <td className="whitespace-nowrap px-4 py-3 tabular-nums">{dni ? `C.C. ${dni}` : <span className="text-muted-foreground">—</span>}</td>
-                      <td className="whitespace-nowrap px-4 py-3">
-                        {t.evolucionId ? (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 ring-1 ring-emerald-200 dark:bg-emerald-500/10 dark:text-emerald-300 dark:ring-emerald-500/25"><Check className="size-3" /> Atendido{ev ? ` ${horaDeIso(ev.fecha)}` : ""} · {nombreCorto(t.atendidoPor ?? ev?.doctor ?? "")}</span>
+                      </div>
+                      {/* Nacimiento */}
+                      <div className="min-w-0">
+                        <span className="block text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground lg:hidden">Nacimiento</span>
+                        <span className={`block truncate tabular-nums ${nac ? "" : "text-muted-foreground"}`}>{fechaNacTxt(nac)}</span>
+                      </div>
+                      {/* Edad */}
+                      <div className="min-w-0 text-[13px]">
+                        <span className="block text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground lg:hidden">Edad</span>
+                        <EdadViva nac={nac} />
+                      </div>
+                      {/* Documento */}
+                      <div className="min-w-0">
+                        <span className="block text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground lg:hidden">Documento</span>
+                        <span className={`block truncate tabular-nums ${dni ? "font-medium" : "text-muted-foreground"}`}>{dni ? `C.C. ${dni}` : "—"}</span>
+                      </div>
+                      {/* Estado + acción */}
+                      <div className="col-span-2 flex items-center justify-end gap-2 sm:col-span-3 lg:col-span-1">
+                        {espera ? (
+                          <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-800 ring-1 ring-amber-200/80 dark:bg-amber-500/10 dark:text-amber-200 dark:ring-amber-500/25"><span className="size-1.5 animate-pulse rounded-full bg-amber-500" /> Esperando</span>
                         ) : (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-800 ring-1 ring-amber-200 dark:bg-amber-500/10 dark:text-amber-200 dark:ring-amber-500/25"><Clock className="size-3" /> Esperando médico</span>
+                          <span className="inline-flex min-w-0 items-center gap-1 truncate rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 ring-1 ring-emerald-200/80 dark:bg-emerald-500/10 dark:text-emerald-300 dark:ring-emerald-500/25"><Check className="size-3 shrink-0" /> <span className="truncate">Atendido{ev ? ` ${horaDeIso(ev.fecha)}` : ""} · {nombreCorto(t.atendidoPor ?? ev?.doctor ?? "")}</span></span>
                         )}
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-3 text-right">
-                        {p && !t.evolucionId && !soloLectura && diaLocal(t.fecha) === hoyIso ? (
-                          <Button size="sm" className="rounded-xl" onClick={(e) => { e.stopPropagation(); abrirHC(p.id, true); }}><NotebookPen className="size-3.5" /> Atender</Button>
+                        {p && espera && !soloLectura && diaLocal(t.fecha) === hoyIso ? (
+                          <button type="button" onClick={(e) => { e.stopPropagation(); abrirHC(p.id, true); }} className="pn-acc-tile inline-flex h-8 shrink-0 items-center gap-1.5 rounded-xl px-3 text-xs font-semibold text-white shadow-[0_6px_16px_-8px_rgba(var(--acc),.8)] transition hover:brightness-110"><NotebookPen className="size-3.5" /> Atender</button>
                         ) : (
-                          <ChevronRight className="ml-auto size-4 text-muted-foreground" />
+                          <ChevronRight className="size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
                         )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                      </div>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
           </div>
         )}
         {vm.boton}
