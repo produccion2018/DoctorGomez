@@ -332,36 +332,36 @@ function AgendaDia({ turnos, setTurnos, log, onCargaManual, irHorarios }: { turn
   return (
     <section className="pn-card pn-up overflow-hidden">
       {/* Encabezado con navegación de días */}
-      <div className="relative overflow-hidden border-b border-border/60 p-5 pb-5 sm:p-6">
+      <div className="relative overflow-hidden border-b border-border/50 p-4 sm:p-5">
         <div className="pointer-events-none absolute -right-24 -top-24 size-72 rounded-full bg-[rgba(var(--acc),.08)] blur-3xl" />
-        <div className="pn-sec-top relative -mx-5 -mt-5 flex flex-wrap items-center justify-between gap-4 overflow-hidden px-5 py-5 text-white sm:-mx-6 sm:-mt-6 sm:px-6">
+        <div className="pn-sec-top relative -mx-4 -mt-4 flex flex-wrap items-center justify-between gap-3 overflow-hidden px-4 py-3.5 text-white sm:-mx-5 sm:-mt-5 sm:px-5">
           <div className="pn-cross pointer-events-none absolute inset-0 opacity-70" />
-          <div className="relative flex items-center gap-3.5">
-            <span className="relative flex size-12 ring-2 ring-white/30 pn-acc-tile flex-col items-center justify-center rounded-2xl text-white shadow-lg">
-              <span className="text-[11px] font-bold uppercase leading-none tracking-wider text-white/80">{new Date(dia + "T12:00:00").toLocaleDateString("es-CO", { month: "short" }).replace(".", "")}</span>
-              <span className="font-display text-xl font-semibold leading-none">{new Date(dia + "T12:00:00").getDate()}</span>
+          <div className="relative flex items-center gap-3">
+            <span className="relative flex size-10 ring-1 ring-white/25 pn-acc-tile flex-col items-center justify-center rounded-xl text-white shadow-[0_6px_16px_-6px_rgba(var(--acc),.6)]">
+              <span className="text-[9px] font-bold uppercase leading-none tracking-[0.14em] text-white/75">{new Date(dia + "T12:00:00").toLocaleDateString("es-CO", { month: "short" }).replace(".", "")}</span>
+              <span className="mt-0.5 font-display text-base font-semibold leading-none">{new Date(dia + "T12:00:00").getDate()}</span>
             </span>
             <div>
-              <h3 className="flex items-center gap-2 font-display text-xl font-semibold tracking-tight">Agenda del día {esHoy && <span className="inline-flex items-center gap-1 rounded-full bg-emerald-400/20 px-2 py-0.5 font-sans text-[11px] font-bold uppercase tracking-wider text-emerald-200 ring-1 ring-emerald-300/40"><span className="size-1.5 animate-pulse rounded-full bg-emerald-500" /> Hoy</span>}</h3>
-              <p className="text-sm text-white/75 first-letter:uppercase">{new Date(dia + "T12:00:00").toLocaleDateString("es-CO", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}</p>
+              <h3 className="flex items-center gap-2 font-display text-[17px] font-semibold tracking-tight">Agenda del día {esHoy && <span className="inline-flex items-center gap-1 rounded-full bg-emerald-400/20 px-1.5 py-px font-sans text-[9.5px] font-bold uppercase tracking-[0.12em] text-emerald-200 ring-1 ring-emerald-300/40"><span className="size-1.5 animate-pulse rounded-full bg-emerald-500" /> Hoy</span>}</h3>
+              <p className="text-xs text-white/70 first-letter:uppercase">{new Date(dia + "T12:00:00").toLocaleDateString("es-CO", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}</p>
             </div>
           </div>
           <div className="relative flex flex-wrap items-center gap-2">
-            <div className="flex items-center rounded-2xl bg-white/10 p-1 ring-1 ring-white/20 backdrop-blur">
-              <button onClick={() => mover(-1)} aria-label="Día anterior" className="grid size-9 place-items-center rounded-xl text-white/75 transition hover:bg-white/15 hover:text-white"><ChevronLeft className="size-4" /></button>
-              <label className="relative flex h-9 cursor-pointer items-center gap-2 rounded-xl px-3 text-sm font-semibold transition hover:bg-white/15">
-                <CalendarDays className="size-4 text-sky-300" />
+            <div className="flex items-center rounded-xl bg-white/10 p-0.5 ring-1 ring-white/15 backdrop-blur">
+              <button onClick={() => mover(-1)} aria-label="Día anterior" className="grid size-8 place-items-center rounded-lg text-white/75 transition hover:bg-white/15 hover:text-white"><ChevronLeft className="size-4" /></button>
+              <label className="relative flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-[13px] font-semibold transition hover:bg-white/15">
+                <CalendarDays className="size-3.5 text-sky-300" />
                 <span className="tabular-nums">{new Date(dia + "T12:00:00").toLocaleDateString("es-CO", { day: "numeric", month: "short", year: "numeric" }).replace(".", "")}</span>
                 <input type="date" value={dia} onChange={(e) => e.target.value && setDia(e.target.value)} className="absolute inset-0 cursor-pointer opacity-0 [&::-webkit-calendar-picker-indicator]:absolute [&::-webkit-calendar-picker-indicator]:inset-0 [&::-webkit-calendar-picker-indicator]:h-full [&::-webkit-calendar-picker-indicator]:w-full [&::-webkit-calendar-picker-indicator]:cursor-pointer" aria-label="Elegir fecha" />
               </label>
-              <button onClick={() => mover(1)} aria-label="Día siguiente" className="grid size-9 place-items-center rounded-xl text-white/75 transition hover:bg-white/15 hover:text-white"><ChevronDown className="size-4 -rotate-90" /></button>
+              <button onClick={() => mover(1)} aria-label="Día siguiente" className="grid size-8 place-items-center rounded-lg text-white/75 transition hover:bg-white/15 hover:text-white"><ChevronDown className="size-4 -rotate-90" /></button>
             </div>
-            {!esHoy && <Button variant="outline" className="h-11 rounded-2xl !border-white/30 !bg-white/10 text-white hover:!bg-white/20 hover:text-white" onClick={() => setDia(hoy())}>Ir a hoy</Button>}
-            <Button onClick={onCargaManual} className="h-11 rounded-2xl !bg-white px-5 text-[var(--deep)] shadow-lg hover:!bg-white/90"><Plus className="size-4" /> Cargar cita</Button>
+            {!esHoy && <Button variant="outline" className="h-9 rounded-xl px-3.5 text-[13px] !border-white/30 !bg-white/10 text-white hover:!bg-white/20 hover:text-white" onClick={() => setDia(hoy())}>Ir a hoy</Button>}
+            <Button onClick={onCargaManual} className="h-9 rounded-xl !bg-white px-4 text-[13px] font-semibold text-[var(--deep)] shadow-[0_4px_14px_-4px_rgba(15,23,42,.25)] ring-1 ring-black/5 hover:!bg-white/90"><Plus className="size-3.5" /> Cargar cita</Button>
           </div>
         </div>
 
-        <div className="relative mt-5 grid grid-cols-7 gap-1.5 sm:gap-2">
+        <div className="relative mt-4 grid grid-cols-7 gap-1 rounded-2xl bg-secondary/40 p-1 ring-1 ring-border/50 sm:gap-1.5 dark:bg-white/[0.03] dark:ring-white/10">
           {semana.map((d) => {
             const f = new Date(d + "T12:00:00");
             const n = turnos.filter((t) => t.fecha === d && t.estado !== "Cancelado").length;
@@ -372,17 +372,17 @@ function AgendaDia({ turnos, setTurnos, log, onCargaManual, irHorarios }: { turn
               <button
                 key={d}
                 onClick={() => { setDia(d); setAsignando(null); }}
-                className={`group relative flex flex-col items-center rounded-2xl px-1 pb-2 pt-2.5 transition-all duration-200 ${
-                  on ? "pn-acc-tile -translate-y-0.5 text-white shadow-lg" : `ring-1 ring-transparent hover:-translate-y-0.5 hover:bg-card hover:shadow-md hover:ring-border/70 dark:hover:ring-white/10 ${trabaja ? "" : "opacity-50"}`
+                className={`group relative flex flex-col items-center rounded-xl px-1 pb-1.5 pt-2 transition-all duration-200 ${
+                  on ? "pn-acc-tile text-white shadow-[0_8px_20px_-8px_rgba(var(--acc),.7)]" : `ring-1 ring-transparent hover:bg-card hover:shadow-sm hover:ring-border/70 dark:hover:ring-white/10 ${trabaja ? "" : "opacity-50"}`
                 }`}
               >
-                <span className={`text-[11px] font-bold uppercase tracking-wider ${on ? "text-white/80" : esHoyD ? "text-[rgb(var(--acc))]" : "text-muted-foreground"}`}>{f.toLocaleDateString("es-CO", { weekday: "short" }).replace(".", "")}</span>
-                <span className="font-display text-xl font-semibold leading-tight tabular-nums sm:text-2xl">{f.getDate()}</span>
-                <span className="mt-1 flex h-4 items-center">
+                <span className={`text-[9.5px] font-bold uppercase tracking-[0.14em] ${on ? "text-white/75" : esHoyD ? "text-[rgb(var(--acc))]" : "text-muted-foreground"}`}>{f.toLocaleDateString("es-CO", { weekday: "short" }).replace(".", "")}</span>
+                <span className="font-display text-lg font-semibold leading-tight tabular-nums sm:text-xl">{f.getDate()}</span>
+                <span className="mt-0.5 flex h-3.5 items-center">
                   {n ? (
-                    <span className={`rounded-full px-1.5 text-[11px] font-bold leading-4 ${on ? "bg-white/25 text-white" : "bg-[rgba(var(--acc),.14)] text-[rgb(var(--acc))]"}`}>{n} {n === 1 ? "cita" : "citas"}</span>
+                    <span className={`rounded-full px-1.5 text-[9.5px] font-bold leading-[14px] ${on ? "bg-white/25 text-white" : "bg-[rgba(var(--acc),.14)] text-[rgb(var(--acc))]"}`}>{n} {n === 1 ? "cita" : "citas"}</span>
                   ) : (
-                    <span className={`text-[11px] font-medium ${on ? "text-white/70" : "text-muted-foreground/70"}`}>{trabaja ? "Libre" : "—"}</span>
+                    <span className={`text-[9.5px] font-medium tracking-wide ${on ? "text-white/70" : "text-muted-foreground/70"}`}>{trabaja ? "Libre" : "—"}</span>
                   )}
                 </span>
                 {esHoyD && !on && <span className="absolute right-2 top-2 size-1.5 rounded-full bg-[rgb(var(--acc))]" />}
@@ -401,26 +401,26 @@ function AgendaDia({ turnos, setTurnos, log, onCargaManual, irHorarios }: { turn
             { l: "Atendidas", v: atendidos, icon: Check, tono: "from-emerald-500/15 to-emerald-500/5 text-emerald-800 dark:text-emerald-200", ic: "bg-emerald-500/15 text-emerald-600 dark:text-emerald-300" },
           ];
           return (
-            <div className="relative mt-5 grid grid-cols-2 gap-2.5 md:grid-cols-4 2xl:grid-cols-5">
+            <div className="relative mt-3 grid grid-cols-2 gap-2 md:grid-cols-4 2xl:grid-cols-5">
               {tiles.map((x) => {
                 const Icono = x.icon;
                 return (
-                  <div key={x.l} className={`flex items-center gap-3 rounded-2xl bg-gradient-to-br px-3.5 py-3 ring-1 ring-black/[0.04] dark:ring-white/10 ${x.tono}`}>
-                    <span className={`grid size-9 shrink-0 place-items-center rounded-xl ${x.ic}`}><Icono className="size-4" /></span>
+                  <div key={x.l} className={`group flex items-center gap-2.5 rounded-xl bg-gradient-to-br px-3 py-2.5 shadow-[0_1px_2px_rgba(15,23,42,.04)] ring-1 ring-black/[0.04] transition-all duration-300 hover:-translate-y-px hover:shadow-[0_6px_16px_-8px_rgba(15,23,42,.18)] dark:ring-white/10 ${x.tono}`}>
+                    <span className={`grid size-8 shrink-0 place-items-center rounded-lg ring-1 ring-inset ring-white/40 transition-transform duration-300 group-hover:scale-105 dark:ring-white/5 ${x.ic}`}><Icono className="size-3.5" /></span>
                     <div className="min-w-0">
-                      <p className="font-display text-2xl font-semibold leading-none tabular-nums">{x.v}</p>
-                      <p className="mt-1 truncate text-[11px] font-semibold uppercase tracking-wide opacity-70">{x.l}</p>
+                      <p className="font-display text-xl font-semibold leading-none tabular-nums">{x.v}</p>
+                      <p className="mt-1 truncate text-[9.5px] font-semibold uppercase tracking-[0.14em] opacity-70">{x.l}</p>
                     </div>
                   </div>
                 );
               })}
-              <div className="col-span-2 rounded-2xl bg-card px-3.5 py-3 ring-1 ring-border/70 md:col-span-4 2xl:col-span-1 dark:ring-white/10">
+              <div className="col-span-2 rounded-xl bg-card px-3 py-2.5 shadow-[0_1px_2px_rgba(15,23,42,.04)] ring-1 ring-border/60 md:col-span-4 2xl:col-span-1 dark:ring-white/10">
                 <div className="flex items-baseline justify-between">
-                  <p className="font-display text-2xl font-semibold leading-none tabular-nums">{libres} <span className="text-xs font-medium text-muted-foreground">libres</span></p>
-                  <span className="text-xs font-bold tabular-nums text-[rgb(var(--acc))]">{pct}%</span>
+                  <p className="font-display text-xl font-semibold leading-none tabular-nums">{libres} <span className="text-[11px] font-medium text-muted-foreground">libres</span></p>
+                  <span className="text-[11px] font-bold tabular-nums text-[rgb(var(--acc))]">{pct}%</span>
                 </div>
-                <div className="mt-2.5 h-2 overflow-hidden rounded-full bg-secondary dark:bg-white/10"><div className="pn-acc-tile h-full rounded-full transition-all duration-700" style={{ width: `${pct}%` }} /></div>
-                <p className="mt-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Ocupación del día</p>
+                <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-secondary dark:bg-white/10"><div className="pn-acc-tile h-full rounded-full transition-all duration-700" style={{ width: `${pct}%` }} /></div>
+                <p className="mt-1.5 text-[9.5px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">Ocupación del día</p>
               </div>
             </div>
           );
