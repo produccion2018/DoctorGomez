@@ -297,12 +297,6 @@ export function RecetasTab({ user, log, turnos, inicial }: { user: SessionUser; 
 
   return (
     <div className="space-y-6">
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <Kpi icon={Pill} label="Recetas emitidas" value={String(recetas.filter((r) => !r.anulada).length)} hint="En total" tono="violeta" />
-        <Kpi icon={CalendarCheck} label="Hoy" value={String(hoy)} hint="Recetas de hoy" delay={0.05} />
-        <Kpi icon={Users} label="Pacientes" value={String(new Set(recetas.map((r) => r.pacienteId)).size)} hint="Con receta" tono="verde" delay={0.1} />
-        <Kpi icon={PenLine} label="Su firma" value={firma ? "Registrada" : "Falta"} hint={firma ? "Se usa en cada receta" : "Regístrela para emitir"} tono={firma ? "verde" : "ambar"} delay={0.15} />
-      </div>
 
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_360px]">
         <form onSubmit={emitir} className="pn-card pn-up space-y-5 overflow-hidden p-0">
