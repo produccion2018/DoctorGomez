@@ -690,28 +690,10 @@ function apellidoNombreDe(n: string) {
   const k = w.length >= 3 ? 2 : 1;
   return `${w.slice(-k).join(" ")}, ${w.slice(0, -k).join(" ")}`;
 }
-const turnoDePaciente = (t: Turno, p: PacienteHC) => (!!t.pacienteId && (t.pacienteId === p.id || t.pacienteId === p.portalId)) || (!!p.dni && !!t.dni && limpiarDoc(t.dni) === limpiarDoc(p.dni)) || norm(t.paciente) === norm(p.nombre);
-
-/* ═══════════════════════ PACIENTES: agenda del día + padrón general ═══════════════════════ */
-export function PacientesDiaPadron(props: { user: SessionUser; log: LogFn; turnos: Turno[]; setTurnos: Dispatch<SetStateAction<Turno[]>>; abrir: (tab: Tab, pacienteId: string) => void; inicial: string | null; soloLectura?: boolean }) {
-  const [vista, setVista] = useState<"agenda" | "padron" | "mdpa">(props.inicial ? "padron" : "agenda");
-  return (
-    <div className="space-y-5">
-      <div role="tablist" className="inline-flex rounded-2xl bg-slate-200/60 p-1 dark:bg-white/5">
-        {([["agenda", "Agenda del día", CalendarDays], ["padron", "Padrón de pacientes", Users], ["mdpa", "Monitoreo de presión", HeartPulse]] as const).map(([id, l, I]) => (
-          <button key={id} type="button" role="tab" onClick={() => setVista(id)} aria-selected={vista === id}
-            className={`inline-flex h-10 items-center gap-2 rounded-xl px-4 text-sm font-semibold outline-none transition focus-visible:ring-2 focus-visible:ring-[#1E3A8A]/40 ${vista === id ? "bg-card text-[#1E3A8A] shadow-[0_1px_3px_rgba(15,23,42,.12)] dark:text-white" : "text-slate-600 hover:text-foreground dark:text-slate-300"}`}>
-            <I className="size-4" /> {l}
-          </button>
-        ))}
-      </div>
-      {vista === "mdpa" ? <MonitoreoMdpaPanel user={props.user} log={props.log} turnos={props.turnos} soloLectura={props.soloLectura ?? false} /> : vista === "agenda" ? <AgendaPacientesDia {...props} /> : <PadronTab user={props.user} log={props.log} turnos={props.turnos} abrir={props.abrir} inicial={props.inicial} soloLectura={props.soloLectura ?? false} />}
-    </div>
-  );
-}
+export const turnoDePaciente = (t: Turno, p: PacienteHC) => (!!t.pacienteId && (t.pacienteId === p.id || t.pacienteId === p.portalId)) || (!!p.dni && !!t.dni && limpiarDoc(t.dni) === limpiarDoc(p.dni)) || norm(t.paciente) === norm(p.nombre);
 
 /** Estado en vivo de un turno del día (contador y alertas según la hora real de Colombia). */
-function estadoVivo(t: Turno, ahora: { fecha: string; hora: string }) {
+export function estadoVivo(t: Turno, ahora: { fecha: string; hora: string }) {
   if (t.estado === "Cancelado") return { t: "Cancelado", c: "bg-red-50 text-red-700 ring-red-200", rojo: false };
   if (t.estado === "Atendido") return { t: t.finAtencion ? `Finalizado · ${hora12(t.finAtencion)}` : "Finalizado", c: "bg-[#D1FAE5] text-[#065F46] ring-[#A7F3D0]", rojo: false };
   if (t.estado === "Vencida") return { t: t.ausente ? "Paciente ausente" : "No se ha presentado", c: "bg-red-600 text-white ring-red-600", rojo: true };
@@ -726,142 +708,7 @@ function estadoVivo(t: Turno, ahora: { fecha: string; hora: string }) {
   return { t: "No se ha presentado", c: "bg-red-600 text-white ring-red-600", rojo: true };
 }
 
-function AgendaPacientesDia({ user, log, turnos, setTurnos, abrir, soloLectura = false }: { user: SessionUser; log: LogFn; turnos: Turno[]; setTurnos: Dispatch<SetStateAction<Turno[]>>; abrir: (tab: Tab, pacienteId: string) => void; inicial: string | null; soloLectura?: boolean }) {
-  const [agendas] = useDato<Agendas>(KEY_AGENDA, {});
-  const pacientes = usePacientesClinica(turnos);
-  const profs = profesionalesAgenda(agendas);
-  const esProf = profs.some((x) => x.id === user.id);
-  const [prof, setProf] = useState(esProf ? user.nombre : "Todos");
-  const [ahora, setAhora] = useState(ahoraClinica);
-  useEffect(() => { const id = window.setInterval(() => setAhora(ahoraClinica()), 15000); return () => window.clearInterval(id); }, []);
-  const hoy = ahora.fecha;
-  const manana = isoDe(new Date(new Date(`${hoy}T12:00:00`).getTime() + 86400000));
-  const [fecha, setFecha] = useState(hoy);
-  const delDia = turnos.filter((t) => t.fecha === fecha && (prof === "Todos" || t.doctor === prof)).sort((a, b) => a.hora.localeCompare(b.hora));
-  const avisados = useRef<Set<string>>(new Set());
-  // Aviso cuando faltan 5 minutos para una cita de hoy
-  useEffect(() => {
-    if (fecha !== hoy) return;
-    for (const t of delDia) {
-      if (t.estado !== "Pendiente" && t.estado !== "Confirmado") continue;
-      const diff = aMinutos(t.hora) - aMinutos(ahora.hora);
-      const k = `${t.id}:${diff <= 0 ? "ya" : "5"}`;
-      if (diff <= 5 && diff > 0 && !avisados.current.has(k)) { avisados.current.add(k); toast.message(`Faltan ${diff} min para la cita de ${nombrePropio(t.paciente)}`, { description: `${hora12(t.hora)} · ${nombreCorto(t.doctor)}` }); }
-      if (diff <= 0 && diff >= -1 && !avisados.current.has(k)) { avisados.current.add(k); toast.message(`Comenzó el horario de la cita de ${nombrePropio(t.paciente)}`, { description: hora12(t.hora) }); }
-    }
-  }, [ahora, delDia, fecha, hoy]);
-  const pacDe = (t: Turno) => pacientes.find((p) => turnoDePaciente(t, p));
-  const marcar = (t: Turno, patch: Partial<Turno>, accion: string) => {
-    setTurnos((l) => l.map((x) => (x.id === t.id ? (JSON.parse(JSON.stringify({ ...x, ...patch })) as Turno) : x)));
-    log(accion, `${t.paciente} · ${fechaCorta(t.fecha)} ${hora12(t.hora)} · ${t.doctor}`);
-  };
-  const horaAhora = () => ahoraClinica().hora;
-  const llego = (t: Turno) => { marcar(t, { llegada: horaAhora(), estado: "Confirmado", ausente: false }, "Paciente presente"); toast.success(`${nombrePropio(t.paciente)} quedó registrado como presente.`); };
-  const atender = (t: Turno) => { marcar(t, { enAtencion: horaAhora(), llegada: t.llegada ?? horaAhora(), estado: "Confirmado" }, "Atención iniciada"); const p = pacDe(t); if (p) abrir("historia", p.id); };
-  const finalizar = (t: Turno) => { marcar(t, { finAtencion: horaAhora(), estado: "Atendido" }, "Atención finalizada"); toast.success("Atención finalizada."); };
-  const ausente = async (t: Turno) => {
-    if (!(await preguntar({ titulo: `¿${nombrePropio(t.paciente)} no asistió?`, texto: "La cita queda registrada como inasistencia en el historial de citas." }))) return;
-    marcar(t, { estado: "Vencida", ausente: true }, "Inasistencia registrada");
-  };
-  const n = (f: (t: Turno) => boolean) => delDia.filter(f).length;
-  const resumen = [
-    { l: "Citas", v: delDia.filter((t) => t.estado !== "Cancelado").length, c: "bg-[#1E3A8A]" },
-    { l: "Presentes", v: n((t) => !!t.llegada && t.estado !== "Atendido"), c: "bg-[#3B5BC0]" },
-    { l: "Atendidos", v: n((t) => t.estado === "Atendido"), c: "bg-[#10B981]" },
-    { l: "Ausentes", v: n((t) => t.estado === "Vencida"), c: "bg-red-500" },
-  ];
-  const fechaTxt = new Date(`${fecha}T12:00:00`).toLocaleDateString("es-CO", { weekday: "long", day: "numeric", month: "long" });
-  return (
-    <section className="pn-card pn-up overflow-hidden p-0">
-      <div className="flex flex-wrap items-center gap-3 border-b border-border px-5 py-4">
-        <span className="flex size-10 items-center justify-center rounded-xl bg-[#1E3A8A] text-white"><CalendarDays className="size-[18px]" /></span>
-        <div className="min-w-0 flex-1">
-          <p className="text-base font-semibold">{fecha === hoy ? "Pacientes de hoy" : fecha === manana ? "Pacientes de mañana" : "Pacientes del día"}</p>
-          <p className="text-xs text-muted-foreground first-letter:uppercase">{fechaTxt}{fecha === hoy ? ` · ${hora12(ahora.hora)} (hora de Colombia)` : ""}</p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex h-10 items-center rounded-xl bg-slate-200/60 p-1 dark:bg-white/5">
-            <button type="button" aria-label="Día anterior" onClick={() => setFecha(isoDe(new Date(new Date(`${fecha}T12:00:00`).getTime() - 86400000)))} className="grid size-8 place-items-center rounded-lg text-muted-foreground hover:bg-card hover:text-foreground"><ChevronLeft className="size-4" /></button>
-            {([[hoy, "Hoy"], [manana, "Mañana"]] as const).map(([f, l]) => (
-              <button key={l} type="button" onClick={() => setFecha(f)} className={`h-8 rounded-lg px-3 text-xs font-semibold transition ${fecha === f ? "bg-card text-[#1E3A8A] shadow-sm dark:text-white" : "text-muted-foreground hover:text-foreground"}`}>{l}</button>
-            ))}
-            <button type="button" aria-label="Día siguiente" onClick={() => setFecha(isoDe(new Date(new Date(`${fecha}T12:00:00`).getTime() + 86400000)))} className="grid size-8 place-items-center rounded-lg text-muted-foreground hover:bg-card hover:text-foreground"><ChevronRight className="size-4" /></button>
-          </div>
-          <label className="relative inline-flex h-10 items-center">
-            <CalendarDays className="pointer-events-none absolute left-3 size-4 text-muted-foreground" />
-            <input type="date" value={fecha} onChange={(e) => e.target.value && setFecha(e.target.value)} className="h-10 rounded-xl border border-border bg-card pl-9 pr-3 text-sm font-medium" aria-label="Elegir fecha" />
-          </label>
-          <label className="relative inline-flex h-10 items-center">
-            <Stethoscope className="pointer-events-none absolute left-3 size-4 text-muted-foreground" />
-            <select value={prof} onChange={(e) => setProf(e.target.value)} className="h-10 max-w-[17rem] appearance-none truncate rounded-xl border border-border bg-card pl-9 pr-8 text-sm font-medium" aria-label="Profesional">
-              <option value="Todos">Todos los profesionales</option>
-              {profs.map((x) => <option key={x.id} value={x.nombre}>{x.nombre}</option>)}
-            </select>
-            <ChevronDown className="pointer-events-none absolute right-2.5 size-4 text-muted-foreground" />
-          </label>
-        </div>
-      </div>
-      <div className="grid grid-cols-2 gap-px bg-border sm:grid-cols-4">
-        {resumen.map((r) => (
-          <div key={r.l} className="flex items-center gap-3 bg-card px-5 py-3">
-            <span className={`h-8 w-1 rounded-full ${r.c}`} />
-            <div>
-              <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">{r.l}</p>
-              <p className="text-xl font-bold leading-tight tabular-nums">{r.v}</p>
-            </div>
-          </div>
-        ))}
-      </div>
-      <div className="border-t border-border p-3 sm:p-4">
-        {delDia.length === 0 ? (
-          <div className="flex flex-col items-center px-6 py-12 text-center">
-            <span className="flex size-12 items-center justify-center rounded-2xl bg-[#EEF2FB] text-[#1E3A8A] dark:bg-white/10 dark:text-sky-200"><CalendarDays className="size-5" /></span>
-            <p className="mt-3 text-sm font-semibold">No hay pacientes agendados {fecha === hoy ? "para hoy" : "ese día"}</p>
-            <p className="mt-1 text-xs text-muted-foreground">{prof === "Todos" ? "Ningún profesional tiene citas en esta fecha." : `${prof} no tiene citas en esta fecha.`}</p>
-          </div>
-        ) : (
-          <ul className="space-y-2">
-            {delDia.map((t) => {
-              const p = pacDe(t);
-              const ev = estadoVivo(t, ahora);
-              const ed = edadDe(p?.ficha?.nacimiento);
-              const doc = p?.dni ?? t.dni;
-              const activa = t.estado === "Pendiente" || t.estado === "Confirmado";
-              const esHoy = t.fecha === hoy;
-              return (
-                <li key={t.id} className={`flex flex-wrap items-center gap-3.5 rounded-2xl border p-3 shadow-[0_1px_2px_rgba(15,23,42,.04)] transition hover:border-[#1E3A8A]/25 ${ev.rojo ? "border-red-300 bg-red-50/60 dark:border-red-500/40 dark:bg-red-500/10" : ev.alerta ? "border-amber-300 bg-amber-50/50 dark:bg-amber-500/10" : "border-border bg-card"}`}>
-                  <span className={`flex w-16 shrink-0 flex-col items-center rounded-xl py-2.5 leading-none ring-1 ${ev.rojo ? "bg-red-600 text-white ring-red-600" : "bg-[#EEF2FB] text-[#1E3A8A] ring-[#DBE4FB] dark:bg-white/10 dark:text-sky-200 dark:ring-white/10"}`}>
-                    <span className="text-base font-bold tabular-nums">{hora12(t.hora).split(" ")[0]}</span>
-                    <span className="mt-1 text-[11px] font-semibold uppercase opacity-80">{hora12(t.hora).split(" ").slice(1).join(" ")}</span>
-                  </span>
-                  <button type="button" disabled={!p} onClick={() => p && abrir("historia", p.id)} className="min-w-[12rem] flex-1 text-left">
-                    <span className="block text-sm font-semibold hover:underline">{apellidoNombreDe(t.paciente)}</span>
-                    <span className="block text-xs text-muted-foreground">{doc ? `C.C. ${doc}` : "Sin cédula"} · {ed !== null ? `${ed} años` : "Sin edad"}</span>
-                    <span className="mt-0.5 block truncate text-xs text-muted-foreground">{(t.motivo || "Consulta").split(" · ")[0]} · {nombreCorto(t.doctor)}{t.reprogramadaDe ? ` · reprogramada (antes ${fechaCorta(t.reprogramadaDe.slice(0, 10))} ${hora12(t.reprogramadaDe.slice(11))})` : ""}</span>
-                  </button>
-                  <span className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold ring-1 ${ev.c}`}>
-                    {ev.rojo ? <AlertTriangle className="size-3.5" /> : <Clock className="size-3.5" />} {ev.t}
-                  </span>
-                  {!soloLectura && esHoy && (
-                    <div className="flex flex-wrap gap-1.5">
-                      {(activa || t.estado === "Vencida") && !t.llegada && !t.ausente && <button type="button" onClick={() => llego(t)} className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#CBD5E1] bg-card px-3 text-xs font-semibold text-[#1E3A8A] transition hover:border-[#1E3A8A]/40 hover:bg-[#EEF2FB] dark:text-sky-300"><UserCheck className="size-3.5" /> Llegó</button>}
-                      {activa && !t.enAtencion && <button type="button" onClick={() => atender(t)} className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#1E3A8A] px-3.5 text-xs font-semibold text-white shadow-sm transition hover:bg-[#172E6E]"><Stethoscope className="size-3.5" /> Atender</button>}
-                      {activa && t.enAtencion && <button type="button" onClick={() => finalizar(t)} className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#047857] px-3.5 text-xs font-semibold text-white shadow-sm transition hover:bg-[#065F46]"><CheckCircle2 className="size-3.5" /> Finalizar</button>}
-                      {(activa || t.estado === "Vencida") && !t.llegada && !t.ausente && yaPaso(t.fecha, t.hora) && <button type="button" onClick={() => void ausente(t)} className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-red-200 bg-card px-3 text-xs font-semibold text-red-700 transition hover:bg-red-50"><UserX className="size-3.5" /> No asistió</button>}
-                    </div>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        )}
-        <p className="mt-3 flex items-center gap-1.5 px-1 text-[11px] text-muted-foreground"><Clock className="size-3.5 shrink-0" /> Contador en vivo con la hora de Colombia. A los {GRACIA_CITA_MIN} min sin llegada, la cita se marca en rojo.</p>
-      </div>
-    </section>
-  );
-}
-
-function PadronTab({ user, log, turnos, abrir, inicial, soloLectura = false }: { user: SessionUser; log: LogFn; turnos: Turno[]; abrir: (tab: Tab, pacienteId: string) => void; inicial: string | null; soloLectura?: boolean }) {
+export function PadronTab({ user, log, turnos, abrir, inicial, soloLectura = false }: { user: SessionUser; log: LogFn; turnos: Turno[]; abrir: (tab: Tab, pacienteId: string) => void; inicial: string | null; soloLectura?: boolean }) {
   const [abiertoId, setAbiertoId] = useState<string | null>(inicial);
   const [detalle, setDetalle] = useState<"pacientes" | "usuarios" | null>(null);
   const [periodo, setPeriodo] = useState<PeriodoReg>("total");

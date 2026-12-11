@@ -22,7 +22,7 @@ import { FacturacionTab, FinanzasTab } from "@/components/panel/finanzas";
 import { HistoriaTab, NIVELES_TRIAGE } from "@/components/panel/historia";
 import { CampanaPanel, Resumen } from "@/components/panel/inicio";
 import { AnaliticaTab, AsistenteTab, AsistenteVoz, AutomatizacionesTab } from "@/components/panel/inteligencia";
-import { PacientesDiaPadron, PacientesTab } from "@/components/panel/pacientes";
+import { PacientesTab } from "@/components/panel/pacientes";
 import { LaboratorioTab, RecetasTab } from "@/components/panel/recetas-laboratorio";
 import { Activar2FA, AuditoriaTab, MiSeguridad, MinisterioTab, PermisosTab, SitioTab } from "@/components/panel/sistema";
 
@@ -48,7 +48,8 @@ export const Route = createFileRoute("/panel")({
 const MODULO_TAB: Partial<Record<string, Tab>> = {
   "Enfermería – Triage": "triage",
   Turnos: "turnos",
-  Pacientes: "padron",
+  // El padrón y la agenda de pacientes viven ahora dentro de Historia Clínica
+  Pacientes: "historia",
   "Historias clínicas": "historia",
   Recetas: "recetas",
   Laboratorio: "laboratorio",
@@ -98,7 +99,6 @@ const NAV: { id: Tab; label: string; icon: LucideIcon }[] = [
   { id: "turnos", label: "Citas", icon: CalendarDays },
   { id: "historia", label: "Historia", icon: FileText },
   { id: "triage", label: "Triage", icon: Syringe },
-  { id: "padron", label: "Pacientes", icon: Users },
   { id: "horarios", label: "Mis horarios", icon: Clock },
   { id: "pacientes", label: "Portal paciente", icon: Users },
   { id: "finanzas", label: "Finanzas", icon: Wallet },
@@ -116,7 +116,6 @@ const GRUPOS_NAV: { grupo: string; items: ItemNav[] }[] = [
       { id: "resumen", label: "Inicio", icon: LayoutDashboard, tono: "text-sky-300" },
       { id: "turnos", label: "Agenda y citas", icon: CalendarDays, tono: "text-sky-300" },
       { id: "triage", label: "Enfermería – Triage", icon: Syringe, tono: "text-emerald-300" },
-      { id: "padron", label: "Pacientes", icon: Users, tono: "text-sky-300" },
       { id: "historia", label: "Historia Clínica", icon: FileText, tono: "text-rose-300" },
       { id: "recetas", label: "Receta digital", icon: PenLine, tono: "text-violet-300" },
       { id: "laboratorio", label: "Laboratorio", icon: FlaskConical, tono: "text-emerald-300" },
@@ -185,7 +184,7 @@ const TITULOS: Record<Tab, [string, string]> = {
   facturacion: ["Facturación", "Comprobantes, cobros por facturar y liquidación de EPS."],
   analitica: ["Analítica y reportes", "Indicadores de la clínica, clínicos y reportes para descargar."],
   automatizaciones: ["Automatizaciones", "Recordatorios, alertas clínicas y avisos que se preparan solos."],
-  historia: ["Historia Clínica", "Historia clínica general: evoluciones, signos vitales, diagnósticos CIE-10 e indicaciones."],
+  historia: ["Historia Clínica", "Gestión central de pacientes: en espera, atendidos y ausentes, padrón y la historia clínica de cada uno."],
   ministerio: ["Ministerio de Salud", "Conexión con MIPRES y con la historia clínica interoperable (RDA)."],
   comunicacion: ["Comunicación interna", "Chat del equipo: avisos, novedades y coordinación del día."],
   horarios: ["Mis horarios", "Días, horarios y vacaciones de cada doctor: se publican en la web."],
@@ -328,10 +327,11 @@ function Panel() {
     ...Object.entries(MODULO_TAB).filter(([m]) => nivelEnf(m) !== "ninguno").map(([, t]) => t!),
     "comunicacion" as Tab,
   ];
-  const permitido = (t: Tab) => !esEnf || TABS_ENF.includes(t);
+  // «padron» (enlaces viejos) abre Historia Clínica en la sección Padrón de pacientes
+  const permitido = (t: Tab) => !esEnf || TABS_ENF.includes(t === "padron" ? "historia" : t);
   // Enfermería entra directo a su panel (Enfermería y Triage); el resto, al primer módulo de su área
   const inicioArea: Tab = areaUsuario === "Enfermería" && TABS_ENF.includes("triage") ? "triage" : (TABS_ENF[0] ?? "triage");
-  const tabVisible: Tab = permitido(tab) ? tab : inicioArea;
+  const tabVisible: Tab = permitido(tab) ? (tab === "padron" ? "historia" : tab) : inicioArea;
   const moduloDe = (t: Tab) => Object.entries(MODULO_TAB).find(([, x]) => x === t)?.[0] ?? "";
   const soloLectura = (t: Tab) => esEnf && nivelEnf(moduloDe(t)) === "ver";
   const gruposVisibles = esEnf
@@ -659,7 +659,7 @@ function Panel() {
       {/* ───────── NAVEGACIÓN INFERIOR (celular) ───────── */}
       <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-border/60 bg-background/90 px-2 pb-[max(env(safe-area-inset-bottom),0.5rem)] pt-2 backdrop-blur-xl lg:hidden">
         <div className="mx-auto grid max-w-md grid-cols-5 gap-1">
-          {([...NAV.filter((n) => (esEnf ? TABS_ENF.slice(0, 4) : ["resumen", "turnos", "padron", "historia"]).includes(n.id))] as typeof NAV).map((n) => {
+          {([...NAV.filter((n) => (esEnf ? TABS_ENF.slice(0, 4) : ["resumen", "turnos", "historia", "triage"]).includes(n.id))] as typeof NAV).map((n) => {
             const on = tabVisible === n.id;
             const b = badges[n.id];
             return (
@@ -759,8 +759,23 @@ function Panel() {
         {tabVisible === "turnos" && soloLectura("turnos") && <TurnosLectura turnos={turnosSede} />}
         {tabVisible === "turnos" && !soloLectura("turnos") && <TurnosTab key={focoTurnos ?? "t"} turnos={turnosSede} setTurnos={setTurnos} log={log} user={user} foco={focoTurnos} irHorarios={permitido("horarios") ? irHorarios : undefined} />}
         {tabVisible === "triage" && <TriageTab user={user} log={log} turnos={turnosSede} esMedico={!esEnf || esAreaMedica(user.area)} soloLectura={soloLectura("triage")} abrirHistoria={(id) => abrirPaciente("historia", id)} />}
-        {tabVisible === "padron" && <PacientesDiaPadron key={pacSel ?? "pad"} user={user} log={log} turnos={turnos} setTurnos={setTurnos} abrir={abrirPaciente} inicial={pacSel} soloLectura={soloLectura("padron")} />}
-        {tabVisible === "historia" && <HistoriaTab key={pacSel ?? "hc"} user={user} log={log} turnos={turnos} inicial={pacSel} soloLectura={soloLectura("historia") || (esEnf && !esAreaMedica(user.area))} notasEnf={esEnf && !esAreaMedica(user.area) && TABS_ENF.includes("triage") && !soloLectura("triage")} />}
+        {tabVisible === "historia" && (
+          <HistoriaTab
+            key={`${tab}-${pacSel ?? "hc"}`}
+            user={user}
+            log={log}
+            turnos={turnos}
+            setTurnos={setTurnos}
+            abrir={abrirPaciente}
+            inicial={pacSel}
+            vistaInicial={tab === "padron" ? "padron" : "pacientes"}
+            puedeHC={!esEnf || nivelEnf("Historias clínicas") !== "ninguno"}
+            verPadron={!esEnf || nivelEnf("Pacientes") !== "ninguno"}
+            soloLecturaPadron={esEnf && nivelEnf("Pacientes") === "ver"}
+            soloLectura={(esEnf && nivelEnf("Historias clínicas") === "ver") || (esEnf && !esAreaMedica(user.area))}
+            notasEnf={esEnf && !esAreaMedica(user.area) && TABS_ENF.includes("triage") && !soloLectura("triage")}
+          />
+        )}
         {tabVisible === "recetas" && <RecetasTab key={pacSel ?? "rx"} user={user} log={log} turnos={turnos} inicial={pacSel} />}
         {tabVisible === "laboratorio" && <LaboratorioTab key={pacSel ?? "lab"} user={user} log={log} turnos={turnos} inicial={pacSel} />}
         {tabVisible === "estudios" && <EstudiosTab user={user} log={log} turnos={turnos} soloLectura={soloLectura("estudios")} abrirEnHistoria={(id) => abrirPaciente("historia", id)} />}
