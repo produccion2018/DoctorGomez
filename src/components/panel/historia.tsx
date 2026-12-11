@@ -11,7 +11,7 @@ import { medicamentoPorNombre, MEDICAMENTOS as MEDICAMENTOS_CAT, type Medicament
 import { toast } from "sonner";
 import { confirmar as preguntar } from "@/components/confirmar";
 import { Button } from "@/components/ui/button";
-import { ADMINS, hora12, profesionalesAgenda, useDato, ahoraClinica, yaPaso, GRACIA_CITA_MIN, KEY_DERIVACIONES, type Derivacion, KEY_PADRON, ANTECEDENTES, type PacienteClinica, type AntecedentesHC, type CirugiaHC, nuevoId, KEY_AGENDA, KEY_ESTUDIOS, KEY_DOCUMENTOS, CATEGORIAS_DOC, subirDocumento, abrirDocumento, codigoReceta, exportarPaciente, borrarDocumento, type DocumentoPaciente, nombrePropio, KEY_CONTROLES, clasificarPresion, KEY_RECETAS, KEY_FIRMAS, KEY_LAB, type Receta, type ItemReceta, type PedidoLab, KEY_MEDICACION, KEY_EVOLUCIONES, KEY_TRIAGE, KEY_NOTAS_ENF, type NotaEnfermeria, type Triage, type NivelTriage, type Evolucion, type Medicamento, type Estudio, type Control, isoDe, type Agendas, type SessionUser } from "@/lib/auth-local";
+import { ADMINS, hora12, profesionalesAgenda, useDato, ahoraClinica, yaPaso, GRACIA_CITA_MIN, KEY_DERIVACIONES, type Derivacion, KEY_PADRON, ANTECEDENTES, type PacienteClinica, type AntecedentesHC, type CirugiaHC, nuevoId, KEY_AGENDA, KEY_ESTUDIOS, KEY_DOCUMENTOS, CATEGORIAS_DOC, subirDocumento, abrirDocumento, codigoReceta, codigoRecetaUnico, tokenVerificacion, exportarPaciente, borrarDocumento, type DocumentoPaciente, nombrePropio, KEY_CONTROLES, clasificarPresion, KEY_RECETAS, KEY_FIRMAS, KEY_LAB, type Receta, type ItemReceta, type PedidoLab, KEY_MEDICACION, KEY_EVOLUCIONES, KEY_TRIAGE, KEY_NOTAS_ENF, type NotaEnfermeria, type Triage, type NivelTriage, type Evolucion, type Medicamento, type Estudio, type Control, isoDe, type Agendas, type SessionUser } from "@/lib/auth-local";
 import { listaAlergias, ACCIONES_ENF, AccionEnf, Avatar, BuscadorMedicamento, COLOR_NOTA, Campo, ChipsSignos, Cie, EstadoNota, GrillaSignos, Kpi, LogFn, Modal, NOMBRES_ESPECIALIDADES, PacienteHC, SIN_ESPECIALIDAD, Seccion, type Tab, TONO_HC, TextoPredictivo, Turno, Vacio, calcularImc, datosMedico, diaLocal, dxDe, edadDe, especialidadDe, estadoPanel, sugerirEspecialidad, fechaCorta, fechaDe, fechaHora, fueraDeRango, horaDeIso, htmlReceta, imprimirHtml, iniciales, inp, limpiarTextoNota, nombreCorto, norm, num, puede, usePacientesClinica, useVerMas } from "./comun";
 import { VentanaRegistroEnf, VentanaSignos } from "./enfermeria";
 import { EstudiosHC, MonitoreoMdpaPanel } from "./estudios";
@@ -2122,7 +2122,12 @@ function FormEvolucion({ p, user, onGuardar, onCancelar, tallaPrevia, triage }: 
     const id = nuevoId();
     const ahora = new Date().toISOString();
     const ordenes = ORDEN_TIPOS.filter((t) => estudiosSel.some((x) => x.tipo === t)).map((t) => ({ tipo: t, estudios: estudiosSel.filter((x) => x.tipo === t).map((x) => (x.grupo ? { nombre: x.nombre, grupo: x.grupo } : { nombre: x.nombre })) }));
-    const validosRx = rxItems.filter((x) => x.droga.trim()).map((x) => ({ droga: x.droga.trim(), presentacion: x.presentacion, cantidad: x.cantidad, posologia: posologiaDe(x) || x.posologia }));
+    // Se conservan todos los datos que cargó el profesional: la receta y la hoja de indicaciones salen de aquí
+    const validosRx = rxItems.filter((x) => x.droga.trim()).map((x) => {
+      const o: ItemReceta = { droga: x.droga.trim(), presentacion: (x.forma || x.presentacion || "").trim(), cantidad: (x.cantidad ?? "").trim(), posologia: posologiaDe(x) || x.posologia };
+      (["principio", "concentracion", "forma", "dosis", "via", "frecuencia", "duracion", "indicaciones"] as const).forEach((k) => { const v = x[k]?.trim(); if (v) o[k] = v; });
+      return o;
+    });
     let recetaId: string | undefined;
     if (validosRx.length) {
       const med = datosMedico(user, firmasEv);
@@ -2131,7 +2136,7 @@ function FormEvolucion({ p, user, onGuardar, onCancelar, tallaPrevia, triage }: 
         id: nuevoId(), numero, fecha: ahora, pacienteId: p.id, paciente: p.nombre, dni: p.dni, obraSocial: p.ficha?.obraSocial, afiliado: p.ficha?.afiliado,
         doctorId: user.id, doctor: med.nombre, matricula: med.matricula, especialidad: servicio.trim() || med.especialidad,
         diagnostico: dx.map((x) => `${x.codigo ? `${x.codigo} ` : ""}${x.descripcion}`).join(" · "), items: validosRx, indicaciones: f.conducta.trim() || undefined,
-        codigo: codigoReceta(), firmada: !!firmasEv[user.id],
+        codigo: codigoRecetaUnico(recetasTodas), verificacion: tokenVerificacion(), profesion: "Médico", firmada: !!firmasEv[user.id],
       })) as Receta;
       setRecetasTodas((prev) => [r, ...prev]);
       recetaId = r.id;

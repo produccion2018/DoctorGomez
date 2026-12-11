@@ -781,64 +781,122 @@ ${l2 ? `<text x="100" y="112" text-anchor="middle" font-family="Georgia, 'Times 
 </g></svg>`;
 }
 
-export async function htmlReceta(r: Receta, firma: string | undefined) {
+/** Código de barras Code 39 (SVG) para el identificador de la receta. */
+const CODE39: Record<string, string> = {
+  "0": "101001101101", "1": "110100101011", "2": "101100101011", "3": "110110010101", "4": "101001101011", "5": "110100110101", "6": "101100110101", "7": "101001011011", "8": "110100101101", "9": "101100101101",
+  A: "110101001011", B: "101101001011", C: "110110100101", D: "101011001011", E: "110101100101", F: "101101100101", G: "101010011011", H: "110101001101", I: "101101001101", J: "101011001101",
+  K: "110101010011", L: "101101010011", M: "110110101001", N: "101011010011", O: "110101101001", P: "101101101001", Q: "101010110011", R: "110101011001", S: "101101011001", T: "101011011001",
+  U: "110010101011", V: "100110101011", W: "110011010101", X: "100101101011", Y: "110010110101", Z: "100110110101", "-": "100101011011", ".": "110010101101", " ": "100110101101", "*": "100101101101",
+};
+export function barrasCode39(texto: string, alto = 46) {
+  const t = `*${texto.toUpperCase().replace(/[^0-9A-Z. -]/g, "")}*`;
+  const bits = t.split("").map((ch) => CODE39[ch] ?? "").join("0");
+  const w = bits.length;
+  let x = 0;
+  let rects = "";
+  while (x < w) {
+    if (bits[x] === "1") { let n = 1; while (bits[x + n] === "1") n++; rects += `<rect x="${x}" y="0" width="${n}" height="${alto}"/>`; x += n; } else x++;
+  }
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${alto}" preserveAspectRatio="none" class="barras" role="img" aria-label="Código de barras ${texto}"><g fill="#0f172a">${rects}</g></svg>`;
+}
+
+/**
+ * Receta en dos hojas A4 independientes: la receta formal y las indicaciones para el paciente.
+ * `tipo` elige qué hoja abrir; desde la barra superior se puede imprimir cada una o las dos.
+ */
+export async function htmlReceta(r: Receta, firma: string | undefined, tipo: "ambas" | "receta" | "indicaciones" = "ambas") {
+  const nro = String(r.numero).padStart(6, "0");
+  // El QR solo lleva un enlace de verificación con un identificador seguro: ningún dato médico
+  const urlVerif = r.verificacion ? `${location.origin}/verificar?t=${encodeURIComponent(r.verificacion)}` : `${location.origin}/verificar?c=${encodeURIComponent(r.codigo)}`;
   let qr = "";
   try {
     const QR = (await import("qrcode")).default;
-    qr = await QR.toDataURL(`HEGO · Receta N° ${String(r.numero).padStart(6, "0")} · Código ${r.codigo} · ${r.paciente} · ${r.doctor} · ${fechaDe(r.fecha)}`, { margin: 1, width: 220, color: { dark: "#1E3A8A", light: "#ffffff" } });
+    qr = await QR.toDataURL(urlVerif, { margin: 1, width: 240, errorCorrectionLevel: "M", color: { dark: "#0f172a", light: "#ffffff" } });
   } catch { /* sin QR */ }
+  const esc = (t?: string) => (t ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\n/g, "<br>");
   const logo = `${location.origin}${logoClinica}`;
   const sello = selloSvg({ nombre: r.doctor, especialidad: r.especialidad, matricula: r.matricula }, "rs");
-  const items = r.items
-    .map((it, i) => `<div class="it"><span class="num">${i + 1}</span><div class="tx"><p class="n">${it.droga} <span>${it.presentacion}</span></p><p class="m"><b>Cantidad:</b> ${it.cantidad || "—"}</p>${it.posologia ? `<p class="pos">${it.posologia}</p>` : ""}</div></div>`)
-    .join("");
-  return `<!doctype html><html lang="es-CO"><head><meta charset="utf-8"><title>Receta N° ${String(r.numero).padStart(6, "0")}</title>
+  const sello2 = selloSvg({ nombre: r.doctor, especialidad: r.especialidad, matricula: r.matricula }, "ri");
+  const cobertura = r.obraSocial?.trim() ? `${esc(r.obraSocial)}${r.afiliado ? ` · Afiliado ${esc(r.afiliado)}` : ""}` : "Particular · Sin cobertura";
+  const emision = new Date(r.fecha);
+  const fechaTxt = emision.toLocaleDateString("es-CO", { day: "2-digit", month: "long", year: "numeric" });
+  const horaTxt = emision.toLocaleTimeString("es-CO", { hour: "numeric", minute: "2-digit", hour12: true });
+  const profesion = r.profesion || "Médico";
+  const campo = (l: string, v?: string) => (v?.trim() ? `<div class="c"><small>${l}</small><span>${esc(v)}</span></div>` : "");
+
+  const membrete = (titulo: string) => `<header class="top"><div class="marcas"><img src="${logo}" alt=""><div><h1>HEGO</h1><p class="sub">Centro de Especialidades Médicas</p></div></div><div class="doc-tit"><span>${titulo}</span><b>N° ${nro}</b></div></header><div class="franja"></div>`;
+  const paciente = `<section class="pac"><div class="full">${campo("Paciente", r.paciente)}</div>${campo("Documento", r.dni ? `C.C. ${r.dni}` : "—")}<div class="c"><small>Cobertura</small><span>${cobertura}</span></div>${campo("Fecha de emisión", `${fechaTxt} · ${horaTxt}`)}</section>`;
+  const firmaBloque = (idSello: string) => `<div class="firma"><div class="sello">${idSello}</div><div class="f">${firma ? `<img src="${firma}" alt="Firma registrada">` : `<span class="sinf">Sin firma registrada</span>`}</div><div class="l"><b>${esc(r.doctor)}</b><br>${esc(profesion)} · ${esc(r.especialidad)}${r.matricula ? `<br>${esc(r.matricula)}` : ""}</div></div>`;
+
+  // Hoja 1 · Receta médica formal (sin dosis ni horarios: eso va en la hoja de indicaciones)
+  const itemsRx = r.items.map((it, i) => {
+    const cant = [it.unidades?.trim() ? `${esc(it.unidades)} ${/^\d+$/.test(it.unidades.trim()) ? "unidades" : ""}`.trim() : "", it.cajas?.trim() ? `${esc(it.cajas)} ${/^\d+$/.test(it.cajas.trim()) ? (it.cajas.trim() === "1" ? "caja" : "cajas") : ""}`.trim() : ""].filter(Boolean).join(" · ");
+    return `<div class="it"><span class="num">${i + 1}</span><div class="tx"><p class="n">${esc(it.droga)}${it.concentracion ? ` <em>${esc(it.concentracion)}</em>` : ""}</p>
+<div class="grid">${campo("Principio activo", it.principio)}${campo("Concentración", it.concentracion)}${campo("Presentación farmacéutica", it.forma || it.presentacion)}${campo("Cantidad", cant)}${campo("Cantidad prescrita", it.cantidad)}</div></div></div>`;
+  }).join("");
+  const codigos = `<div class="ver">${qr ? `<img class="qr" src="${qr}" alt="QR de verificación">` : ""}<div class="cod"><span>Verificación</span>${barrasCode39(r.codigo)}<b>${esc(r.codigo)}</b><small>Escanee el QR o ingrese el código en ${esc(location.host)}/verificar</small></div></div>`;
+  const hojaReceta = `<article class="hoja pag-receta">${r.anulada ? `<div class="anulada">ANULADA</div>` : ""}<div class="marca"></div>${membrete("Receta médica")}<div class="body">${paciente}
+<h2>Prescripción</h2>${itemsRx}
+<p class="dx"><b>Diagnóstico:</b> ${esc(r.diagnostico) || "—"}</p>
+<footer class="pie">${codigos}${firmaBloque(sello)}</footer>
+<p class="legal">Emitida el ${fechaTxt} a las ${horaTxt} por ${esc(r.doctor)}. Documento vinculado a la hoja de indicaciones N° ${nro} y a la historia clínica del paciente.</p></div></article>`;
+
+  // Hoja 2 · Indicaciones para el paciente (exactamente lo que escribió el profesional)
+  const itemsInd = r.items.map((it, i) => {
+    const datos = [campo("Dosis", it.dosis), campo("Comprimidos por toma", it.porToma), campo("Frecuencia", it.frecuencia), campo("Horarios", it.horarios), campo("Vía de administración", it.via), campo("Duración del tratamiento", it.duracion)].join("");
+    const sinEstructura = !datos && it.posologia?.trim() ? `<div class="c full"><small>Cómo tomarlo</small><span>${esc(it.posologia)}</span></div>` : "";
+    return `<div class="it ind"><span class="num">${i + 1}</span><div class="tx"><p class="n">${esc(it.droga)}${it.concentracion ? ` <em>${esc(it.concentracion)}</em>` : ""}</p>
+<div class="grid">${datos}${sinEstructura}${!datos && !sinEstructura ? `<div class="c full"><span class="vacio">El profesional no indicó la forma de toma en la receta. Consulte con su médico.</span></div>` : ""}</div>
+${it.indicaciones?.trim() ? `<p class="esp"><b>Indicaciones especiales:</b> ${esc(it.indicaciones)}</p>` : ""}${it.advertencias?.trim() ? `<p class="adv"><b>Advertencia:</b> ${esc(it.advertencias)}</p>` : ""}</div></div>`;
+  }).join("");
+  const hojaInd = `<article class="hoja pag-ind">${r.anulada ? `<div class="anulada">ANULADA</div>` : ""}<div class="marca"></div>${membrete("Indicaciones para el paciente")}<div class="body">${paciente}
+<h2>Cómo tomar sus medicamentos</h2>${itemsInd}
+${r.indicaciones?.trim() ? `<p class="esp gen"><b>Indicaciones generales:</b> ${esc(r.indicaciones)}</p>` : ""}${r.advertencias?.trim() ? `<p class="adv gen"><b>Advertencias y observaciones:</b> ${esc(r.advertencias)}</p>` : ""}
+<footer class="pie">${qr ? `<div class="ver"><img class="qr chico" src="${qr}" alt="QR"><div class="cod"><span>Receta vinculada</span><b>N° ${nro} · ${esc(r.codigo)}</b></div></div>` : "<div></div>"}${firmaBloque(sello2)}</footer>
+<p class="legal">Ante cualquier duda o reacción adversa, suspenda y consulte a su médico. Estas indicaciones corresponden a la receta N° ${nro}.</p></div></article>`;
+
+  return `<!doctype html><html lang="es-CO"><head><meta charset="utf-8"><title>Receta N° ${nro} · ${esc(r.paciente)}</title>
 <style>
-*{box-sizing:border-box}body{font-family:'Inter',system-ui,-apple-system,sans-serif;color:#0f172a;margin:0;padding:32px;background:radial-gradient(circle at 20% 0%,#e0e7ff,#f1f5f9 50%)}
-.hoja{position:relative;max-width:760px;margin:auto;background:#fff;border-radius:22px;overflow:hidden;box-shadow:0 30px 80px -35px rgba(15,23,42,.55)}
-.marca{position:absolute;inset:0;background:url('${logo}') center 58%/300px no-repeat;opacity:.05;pointer-events:none;-webkit-mask-image:radial-gradient(circle at 50% 58%,#000 0,#000 90px,transparent 150px);mask-image:radial-gradient(circle at 50% 58%,#000 0,#000 90px,transparent 150px);filter:grayscale(1)}
-.top{position:relative;background:linear-gradient(130deg,#172E6E 0%,#1E3A8A 45%,#3B5BC0 100%);color:#fff;padding:26px 32px 30px;display:flex;justify-content:space-between;align-items:center;gap:16px;overflow:hidden}
-.top:after{content:"";position:absolute;right:-60px;top:-80px;width:260px;height:260px;border-radius:50%;background:radial-gradient(circle,rgba(255,255,255,.18),transparent 70%)}
-.marcas{display:flex;align-items:center;gap:14px}.marcas img{width:54px;height:54px;border-radius:14px;background:#fff;padding:5px;box-shadow:0 8px 20px -8px rgba(0,0,0,.5)}
-.top h1{margin:0;font-family:Georgia,serif;font-size:21px;letter-spacing:.01em}.top .sub{margin:3px 0 0;font-size:10px;letter-spacing:.24em;text-transform:uppercase;opacity:.7}
-.top .doc{margin:8px 0 0;font-size:12.5px;opacity:.9}.rx{position:relative;z-index:1;font-family:Georgia,serif;font-size:58px;font-style:italic;line-height:1;opacity:.95;text-shadow:0 6px 20px rgba(0,0,0,.35)}
-.ecg{position:absolute;left:0;right:0;bottom:6px;height:26px;opacity:.28}
-.franja{height:5px;background:linear-gradient(90deg,#f43f5e,#8b5cf6,#3B5BC0)}
-.body{position:relative;padding:24px 32px 26px}
-.pac{display:grid;grid-template-columns:repeat(3,1fr);gap:12px 18px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:16px;padding:14px 18px}
-.pac div{font-size:13px}.pac small{display:block;font-size:9.5px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:#475569;margin-bottom:2px}
-.pac .full{grid-column:span 2}
-h2{margin:22px 0 6px;font-size:10px;letter-spacing:.22em;text-transform:uppercase;color:#3B5BC0}
-.it{display:flex;gap:14px;border:1px solid #e2e8f0;border-left:4px solid #3B5BC0;border-radius:14px;padding:12px 16px;margin-top:10px;background:#fff}
-.num{flex:none;width:28px;height:28px;border-radius:9px;background:linear-gradient(135deg,#3B5BC0,#7c3aed);color:#fff;font-weight:700;font-size:13px;display:flex;align-items:center;justify-content:center}
-.tx{min-width:0}.n{margin:0;font-weight:700;font-size:15.5px}.n span{font-weight:500;color:#475569}.m{margin:4px 0 0;font-size:12.5px;color:#334155}
-.pos{margin:6px 0 0;font-size:13px;color:#0f172a;background:#eff6ff;border-radius:8px;padding:6px 10px;display:inline-block}
-.dx{margin-top:18px;font-size:13px;padding:10px 14px;border-radius:12px;background:#fdf2f8;border:1px solid #fbcfe8}.dx b{color:#9d174d}
-.ind{margin-top:10px;font-size:13px;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:12px;padding:10px 14px}.ind b{color:#166534}
-.pie{display:flex;justify-content:space-between;align-items:flex-end;gap:20px;margin-top:30px;padding-top:18px;border-top:1px dashed #cbd5e1}
-.ver{display:flex;align-items:center;gap:12px}.ver img{width:92px;height:92px;border-radius:10px;border:1px solid #e2e8f0;padding:4px;background:#fff}
-.cod{font-size:10.5px;color:#475569;line-height:1.5}.cod b{display:block;font-family:ui-monospace,Menlo,monospace;font-size:16px;color:#0f172a;letter-spacing:.16em}
-.firma{position:relative;width:270px;height:150px}.firma .f{position:absolute;left:0;right:0;bottom:34px;text-align:center;z-index:2}.firma .f img{height:76px;mix-blend-mode:multiply}
-.firma .l{position:absolute;left:0;right:0;bottom:0;border-top:1.5px solid #334155;padding-top:6px;font-size:11.5px;text-align:center;line-height:1.35}
-.firma .sello{position:absolute;right:-26px;bottom:34px;width:140px;height:140px;transform:rotate(-12deg);opacity:.82;mix-blend-mode:multiply;z-index:1}
-.legal{margin:18px 0 0;font-size:9.5px;color:#94a3b8;text-align:center}
-.anulada{position:absolute;top:44%;left:50%;transform:translate(-50%,-50%) rotate(-18deg);color:#dc2626;font-weight:900;font-size:54px;letter-spacing:.1em;border:6px solid #dc2626;padding:6px 24px;border-radius:14px;opacity:.55;z-index:5}
-@media print{body{background:#fff;padding:0}.hoja{box-shadow:none;border-radius:0}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
-</style></head><body><div class="hoja"><div class="marca"></div>
-<div class="top"><div><div class="marcas"><img src="${logo}" alt=""><div><h1>HEGO</h1><p class="sub">Centro de especialidades médicas</p></div></div>
-<p class="doc"><b>${r.doctor}</b> · ${r.especialidad}${r.matricula ? ` · ${r.matricula}` : ""}</p></div><div class="rx">Rp/</div>
-<svg class="ecg" viewBox="0 0 600 30" preserveAspectRatio="none"><polyline fill="none" stroke="#fff" stroke-width="1.6" points="0,18 120,18 135,18 142,4 150,28 158,10 165,18 300,18 315,18 322,4 330,28 338,10 345,18 480,18 495,18 502,4 510,28 518,10 525,18 600,18"/></svg></div>
-<div class="franja"></div>
-<div class="body">${r.anulada ? `<div class="anulada">ANULADA</div>` : ""}
-<div class="pac"><div class="full"><small>Paciente</small><b>${r.paciente}</b></div><div><small>Receta N°</small><b>${String(r.numero).padStart(6, "0")}</b></div>
-<div><small>Cédula</small>${r.dni ?? "—"}</div><div><small>Cobertura</small>${r.obraSocial ?? "Particular"}</div><div><small>Fecha</small>${fechaDe(r.fecha)}</div>
-${r.afiliado ? `<div class="full"><small>Afiliado</small>${r.afiliado}</div>` : ""}</div>
-<h2>Prescripción</h2>${items}
-<p class="dx"><b>Diagnóstico:</b> ${r.diagnostico}</p>${r.indicaciones ? `<p class="ind"><b>Indicaciones:</b> ${r.indicaciones}</p>` : ""}
-<div class="pie"><div class="ver">${qr ? `<img src="${qr}" alt="QR">` : ""}<div class="cod">Código de verificación<b>${r.codigo}</b>Firmada digitalmente<br>${new Date(r.fecha).toLocaleString("es-CO")}</div></div>
-<div class="firma"><div class="sello">${sello}</div><div class="f">${firma ? `<img src="${firma}" alt="Firma">` : ""}</div><div class="l"><b>${r.doctor}</b><br>${r.especialidad}${r.matricula ? ` · ${r.matricula}` : ""}</div></div></div>
-<p class="legal">Documento generado por HEGO · Centro de especialidades médicas. Verifique la receta con el código o el QR.</p>
-</div></div><script>window.onload=()=>setTimeout(()=>window.print(),400)</script></body></html>`;
+@page{size:A4;margin:0}
+*{box-sizing:border-box}body{font-family:'Inter',system-ui,-apple-system,'Segoe UI',sans-serif;color:#0f172a;margin:0;padding:72px 24px 32px;background:#e2e8f0}
+.barra{position:fixed;inset:0 0 auto 0;z-index:20;display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:center;padding:12px;background:rgba(15,23,42,.92);backdrop-filter:blur(6px)}
+.barra button{font:600 13px system-ui;border:0;border-radius:10px;padding:9px 14px;cursor:pointer;background:#fff;color:#0f172a}.barra button.p{background:#1d4ed8;color:#fff}.barra span{color:#cbd5e1;font:12px system-ui;margin-left:6px}
+.hoja{position:relative;width:210mm;min-height:297mm;margin:0 auto 24px;background:#fff;box-shadow:0 30px 80px -35px rgba(15,23,42,.55);overflow:hidden;display:flex;flex-direction:column}
+.marca{position:absolute;inset:0;background:url('${logo}') center 55%/260px no-repeat;opacity:.04;pointer-events:none;filter:grayscale(1)}
+.top{position:relative;background:linear-gradient(130deg,#172E6E 0%,#1E3A8A 50%,#3B5BC0 100%);color:#fff;padding:22px 30px;display:flex;justify-content:space-between;align-items:center;gap:16px;overflow:hidden}
+.top:after{content:"";position:absolute;right:-60px;top:-80px;width:240px;height:240px;border-radius:50%;background:radial-gradient(circle,rgba(255,255,255,.16),transparent 70%)}
+.marcas{display:flex;align-items:center;gap:14px}.marcas img{width:52px;height:52px;border-radius:14px;background:#fff;padding:5px}
+.top h1{margin:0;font-family:Georgia,serif;font-size:24px;letter-spacing:.06em}.top .sub{margin:2px 0 0;font-size:10px;letter-spacing:.22em;text-transform:uppercase;opacity:.8}
+.doc-tit{position:relative;z-index:1;text-align:right}.doc-tit span{display:block;font-size:10px;letter-spacing:.22em;text-transform:uppercase;opacity:.75}.doc-tit b{font-family:ui-monospace,Menlo,monospace;font-size:15px;letter-spacing:.08em}
+.franja{height:4px;background:linear-gradient(90deg,#1E3A8A,#3B5BC0,#93A9E8)}
+.body{position:relative;flex:1;display:flex;flex-direction:column;padding:22px 30px 18px}
+.pac{display:grid;grid-template-columns:repeat(3,1fr);gap:10px 18px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:14px;padding:12px 16px}
+.pac .full{grid-column:1/-1}.pac .c span{white-space:nowrap}.c small{display:block;font-size:9px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:#64748b;margin-bottom:2px}.c span{font-size:13px}.pac .full .c span{font-size:15px;font-weight:700}
+h2{margin:20px 0 4px;font-size:10px;letter-spacing:.22em;text-transform:uppercase;color:#1E3A8A}
+.it{display:flex;gap:12px;border:1px solid #e2e8f0;border-left:4px solid #1E3A8A;border-radius:12px;padding:11px 14px;margin-top:9px;break-inside:avoid}
+.it.ind{border-left-color:#0f766e}
+.num{flex:none;width:26px;height:26px;border-radius:8px;background:#1E3A8A;color:#fff;font-weight:700;font-size:12px;display:flex;align-items:center;justify-content:center}.ind .num{background:#0f766e}
+.tx{min-width:0;flex:1}.n{margin:0 0 6px;font-weight:700;font-size:15px}.n em{font-style:normal;font-weight:600;color:#475569}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px 16px}.grid .full{grid-column:1/-1}.vacio{color:#94a3b8;font-style:italic;font-size:12px}
+.esp{margin:8px 0 0;font-size:12.5px;background:#f0fdfa;border:1px solid #99f6e4;border-radius:10px;padding:7px 11px}.esp b{color:#0f766e}
+.adv{margin:8px 0 0;font-size:12.5px;background:#fff7ed;border:1px solid #fed7aa;border-radius:10px;padding:7px 11px}.adv b{color:#c2410c}
+.gen{margin-top:14px}
+.dx{margin:16px 0 0;font-size:13px;padding:10px 14px;border-radius:12px;background:#eef2fb;border:1px solid #c7d2fe}.dx b{color:#1E3A8A}
+.pie{display:flex;justify-content:space-between;align-items:flex-end;gap:20px;margin-top:auto;padding-top:22px;border-top:1px dashed #cbd5e1}
+.ver{display:flex;align-items:center;gap:12px}.qr{width:96px;height:96px;border:1px solid #e2e8f0;border-radius:8px;padding:3px;background:#fff}.qr.chico{width:70px;height:70px}
+.cod{font-size:10px;color:#475569;line-height:1.4}.cod span{display:block;font-weight:700;letter-spacing:.16em;text-transform:uppercase;font-size:9px}.cod b{display:block;font-family:ui-monospace,Menlo,monospace;font-size:14px;color:#0f172a;letter-spacing:.18em}.cod small{display:block;max-width:220px}
+.barras{display:block;width:210px;height:40px;margin:4px 0 2px}
+.firma{position:relative;width:260px;height:150px;flex:none}.firma .f{position:absolute;left:0;right:0;bottom:44px;text-align:center;z-index:2}.firma .f img{height:74px;max-width:230px;object-fit:contain;mix-blend-mode:multiply}.sinf{font-size:11px;color:#dc2626}
+.firma .l{position:absolute;left:0;right:0;bottom:0;border-top:1.5px solid #334155;padding-top:5px;font-size:11px;text-align:center;line-height:1.35}
+.firma .sello{position:absolute;right:-22px;bottom:40px;width:128px;height:128px;transform:rotate(-12deg);opacity:.8;mix-blend-mode:multiply;z-index:1}
+.legal{margin:12px 0 0;font-size:9px;color:#94a3b8;text-align:center}
+.anulada{position:absolute;top:45%;left:50%;transform:translate(-50%,-50%) rotate(-18deg);color:#dc2626;font-weight:900;font-size:64px;letter-spacing:.1em;border:6px solid #dc2626;padding:6px 26px;border-radius:14px;opacity:.5;z-index:10}
+body.solo-receta .pag-ind,body.solo-ind .pag-receta{display:none}
+@media print{body{background:#fff;padding:0}.barra{display:none}.hoja{box-shadow:none;margin:0;width:210mm;height:297mm;min-height:0;page-break-after:always;break-after:page}.hoja:last-of-type{page-break-after:auto;break-after:auto}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
+</style></head><body class="${tipo === "receta" ? "solo-receta" : tipo === "indicaciones" ? "solo-ind" : ""}">
+<div class="barra"><button onclick="ver('solo-receta')">Imprimir receta</button><button onclick="ver('solo-ind')">Imprimir indicaciones</button><button class="p" onclick="ver('')">Imprimir ambas</button><span>Para descargar en PDF elija «Guardar como PDF» como impresora.</span></div>
+${hojaReceta}${hojaInd}
+<script>function ver(c){document.body.className=c;setTimeout(function(){window.print()},120)}</script></body></html>`;
 }
 export function imprimirHtml(html: string | Promise<string>) {
   const w = window.open("", "_blank", "width=840,height=1060");

@@ -5,7 +5,7 @@ import { buscarExamenes, examenPorNombre, normExamen, type TipoMuestra } from "@
 import { MEDICAMENTOS as MEDICAMENTOS_CAT } from "@/data/medicamentos";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { ADMINS, useDato, nuevoId, KEY_ESTUDIOS, codigoReceta, KEY_RECETAS, KEY_FIRMAS, KEY_LAB, type Receta, type ItemReceta, type PedidoLab, type EstadoLab, type Estudio, type ValoresEstudio, isoDe, type SessionUser } from "@/lib/auth-local";
+import { ADMINS, useDato, nuevoId, KEY_ESTUDIOS, codigoReceta, codigoRecetaUnico, tokenVerificacion, KEY_RECETAS, KEY_FIRMAS, KEY_LAB, type Receta, type ItemReceta, type PedidoLab, type EstadoLab, type Estudio, type ValoresEstudio, isoDe, type SessionUser } from "@/lib/auth-local";
 import logoClinica from "@/assets/logo.png";
 import { Avatar, Campo, DET_TODAS, ESTADO_LAB, Interruptor, Kpi, LogFn, MIPRES_URL, PANELES_LAB, Seccion, SelectorPaciente, Turno, Vacio, datosMedico, familiaMuestra, fechaDe, fechaHora, flagDe, hoy, htmlReceta, imprimirHtml, inp, nombreCorto, nombresPedidoLab, norm, rangoTxt, selloSvg, usePacientesClinica, useVerMas, waDe } from "./comun";
 
@@ -218,7 +218,10 @@ export function RecetasTab({ user, log, turnos, inicial }: { user: SessionUser; 
   const [pacId, setPacId] = useState(inicial ?? "");
   const [dx, setDx] = useState("");
   const [indic, setIndic] = useState("");
-  const vacioItem = (): ItemReceta => ({ droga: "", presentacion: "", cantidad: "1 caja", posologia: "" });
+  const [advert, setAdvert] = useState("");
+  // Sin valores predeterminados: todo lo carga y valida el profesional
+  const vacioItem = (): ItemReceta => ({ droga: "", presentacion: "", cantidad: "", posologia: "" });
+  const setItem = (i: number, k: keyof ItemReceta, v: string) => setItems((l) => l.map((x, j) => (j === i ? { ...x, [k]: v } : x)));
   const [items, setItems] = useState<ItemReceta[]>([vacioItem()]);
   const [q, setQ] = useState("");
   const med = datosMedico(user, firmas);
@@ -229,9 +232,18 @@ export function RecetasTab({ user, log, turnos, inicial }: { user: SessionUser; 
   const emitir = (e: FormEvent) => {
     e.preventDefault();
     if (!pac) { toast.error("Elija un paciente"); return; }
-    if (!firma) { toast.error("Primero registra su firma"); return; }
-    const validos = items.filter((i) => i.droga.trim());
+    if (!firma) { toast.error("Primero registre su firma"); return; }
+    if (!dx.trim()) { toast.error("Indique el diagnóstico asociado a la prescripción"); return; }
+    const validos = items.filter((i) => i.droga.trim()).map((i) => {
+      const o: ItemReceta = { droga: i.droga.trim(), presentacion: (i.forma ?? i.presentacion).trim(), cantidad: i.cantidad.trim(), posologia: "" };
+      (["principio", "concentracion", "forma", "unidades", "cajas", "dosis", "porToma", "frecuencia", "horarios", "via", "duracion", "indicaciones", "advertencias"] as const).forEach((k) => { const v = i[k]?.trim(); if (v) o[k] = v; });
+      // Resumen de la toma solo con lo que escribió el profesional (para WhatsApp e historial)
+      o.posologia = [o.dosis, o.porToma ? `${o.porToma} por toma` : "", o.via ? `vía ${o.via.toLowerCase()}` : "", o.frecuencia, o.horarios ? `(${o.horarios})` : "", o.duracion ? `durante ${o.duracion}` : ""].filter(Boolean).join(" ");
+      return o;
+    });
     if (validos.length === 0) { toast.error("Agregue al menos un medicamento"); return; }
+    const incompleto = validos.find((i) => !i.forma || (!i.unidades && !i.cajas && !i.cantidad));
+    if (incompleto) { toast.error(`Complete la presentación farmacéutica y la cantidad de «${incompleto.droga}»`); return; }
     const numero = (recetas.reduce((m, r) => Math.max(m, r.numero), 0) || 0) + 1;
     const r = JSON.parse(
       JSON.stringify({
@@ -250,7 +262,10 @@ export function RecetasTab({ user, log, turnos, inicial }: { user: SessionUser; 
         diagnostico: dx.trim(),
         items: validos,
         indicaciones: indic.trim() || undefined,
-        codigo: codigoReceta(),
+        advertencias: advert.trim() || undefined,
+        profesion: "Médico",
+        codigo: codigoRecetaUnico(recetas),
+        verificacion: tokenVerificacion(),
         firmada: true,
       }),
     ) as Receta;
@@ -260,6 +275,7 @@ export function RecetasTab({ user, log, turnos, inicial }: { user: SessionUser; 
     setItems([vacioItem()]);
     setDx("");
     setIndic("");
+    setAdvert("");
     imprimirHtml(htmlReceta(r, firma));
   };
 
@@ -299,7 +315,7 @@ export function RecetasTab({ user, log, turnos, inicial }: { user: SessionUser; 
           <div className="space-y-5 px-6 pb-6">
           <div className="grid gap-4 sm:grid-cols-2">
             <Campo label="Paciente"><SelectorPaciente pacientes={pacientes} valor={pacId} onChange={setPacId} /></Campo>
-            <Campo label="Diagnóstico"><input required value={dx} onChange={(e) => setDx(e.target.value)} placeholder="Hipertensión arterial, ERC estadio 3a…" className={inp} /></Campo>
+            <Campo label="Diagnóstico"><input value={dx} onChange={(e) => setDx(e.target.value)} placeholder="Hipertensión arterial, ERC estadio 3a…" className={inp} /></Campo>
           </div>
           {pac && (
             <p className="flex flex-wrap gap-2 text-xs text-muted-foreground">
@@ -314,25 +330,45 @@ export function RecetasTab({ user, log, turnos, inicial }: { user: SessionUser; 
             {items.map((it, i) => (
               <div key={i} className="relative rounded-2xl border border-border/70 border-l-4 border-l-[rgb(var(--acc))] bg-secondary/30 p-4 transition hover:shadow-md">
                 <p className="mb-3 flex items-center gap-2 text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground"><span className="flex size-6 items-center justify-center rounded-lg bg-gradient-to-br from-blue-600 to-violet-600 text-[11px] text-white">{i + 1}</span> Medicamento</p>
-                <div className="grid gap-3 sm:grid-cols-[1.4fr_1fr_0.8fr]">
-                  <input list="meds-frecuentes" value={it.droga} onChange={(e) => setItems(items.map((x, j) => (j === i ? { ...x, droga: e.target.value } : x)))} placeholder="Droga (nombre genérico)" className={inp} />
-                  <input value={it.presentacion} onChange={(e) => setItems(items.map((x, j) => (j === i ? { ...x, presentacion: e.target.value } : x)))} placeholder="10 mg x 30 comp." className={inp} />
-                  <input value={it.cantidad} onChange={(e) => setItems(items.map((x, j) => (j === i ? { ...x, cantidad: e.target.value } : x)))} placeholder="Cantidad" className={inp} />
-                  <input value={it.posologia} onChange={(e) => setItems(items.map((x, j) => (j === i ? { ...x, posologia: e.target.value } : x)))} placeholder="1 comprimido cada 12 horas" className={inp + " sm:col-span-3"} />
+                <p className="mb-2 text-[10.5px] font-bold uppercase tracking-[0.14em] text-[rgb(var(--acc))]">Receta · prescripción</p>
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  <input list="meds-frecuentes" value={it.droga} onChange={(e) => setItem(i, "droga", e.target.value)} placeholder="Nombre del medicamento *" className={inp} />
+                  <input value={it.principio ?? ""} onChange={(e) => setItem(i, "principio", e.target.value)} placeholder="Principio activo" className={inp} />
+                  <input value={it.concentracion ?? ""} onChange={(e) => setItem(i, "concentracion", e.target.value)} placeholder="Concentración (ej.: 50 mg)" className={inp} />
+                  <input value={it.forma ?? ""} onChange={(e) => setItem(i, "forma", e.target.value)} list="formas-farm" placeholder="Presentación farmacéutica *" className={inp} />
+                  <input value={it.unidades ?? ""} onChange={(e) => setItem(i, "unidades", e.target.value)} placeholder="Comprimidos o unidades" className={inp} />
+                  <input value={it.cajas ?? ""} onChange={(e) => setItem(i, "cajas", e.target.value)} placeholder="Cajas (si corresponde)" className={inp} />
+                  <input value={it.cantidad} onChange={(e) => setItem(i, "cantidad", e.target.value)} placeholder="Forma de presentación y cantidad prescrita (ej.: caja x 30 comprimidos)" className={inp + " sm:col-span-2 lg:col-span-3"} />
+                </div>
+                <p className="mb-2 mt-4 text-[10.5px] font-bold uppercase tracking-[0.14em] text-teal-700 dark:text-teal-300">Indicaciones para el paciente</p>
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  <input value={it.dosis ?? ""} onChange={(e) => setItem(i, "dosis", e.target.value)} placeholder="Dosis" className={inp} />
+                  <input value={it.porToma ?? ""} onChange={(e) => setItem(i, "porToma", e.target.value)} placeholder="Comprimidos por toma" className={inp} />
+                  <input value={it.frecuencia ?? ""} onChange={(e) => setItem(i, "frecuencia", e.target.value)} placeholder="Frecuencia (ej.: cada 12 horas)" className={inp} />
+                  <input value={it.horarios ?? ""} onChange={(e) => setItem(i, "horarios", e.target.value)} placeholder="Horarios (ej.: 8 a. m. y 8 p. m.)" className={inp} />
+                  <input value={it.via ?? ""} onChange={(e) => setItem(i, "via", e.target.value)} list="vias-adm" placeholder="Vía de administración" className={inp} />
+                  <input value={it.duracion ?? ""} onChange={(e) => setItem(i, "duracion", e.target.value)} placeholder="Duración del tratamiento" className={inp} />
+                  <input value={it.indicaciones ?? ""} onChange={(e) => setItem(i, "indicaciones", e.target.value)} placeholder="Indicaciones especiales (ej.: con las comidas)" className={inp + " lg:col-span-2"} />
+                  <input value={it.advertencias ?? ""} onChange={(e) => setItem(i, "advertencias", e.target.value)} placeholder="Advertencias" className={inp} />
                 </div>
                 {items.length > 1 && (
-                  <button type="button" onClick={() => setItems(items.filter((_, j) => j !== i))} className="absolute right-3 top-3 rounded-lg p-1.5 text-muted-foreground hover:bg-red-50 hover:text-red-600"><Trash2 className="size-4" /></button>
+                  <button type="button" onClick={() => setItems(items.filter((_, j) => j !== i))} aria-label="Quitar medicamento" className="absolute right-3 top-3 rounded-lg p-1.5 text-muted-foreground hover:bg-red-50 hover:text-red-600"><Trash2 className="size-4" /></button>
                 )}
               </div>
             ))}
-            {items.length < 3 && (
+            <datalist id="formas-farm">{["Tabletas", "Comprimidos", "Cápsulas", "Jarabe", "Suspensión oral", "Gotas", "Solución inyectable", "Crema", "Ungüento", "Inhalador", "Parche transdérmico", "Supositorios", "Óvulos", "Sobres"].map((x) => <option key={x} value={x} />)}</datalist>
+            <datalist id="vias-adm">{["Oral", "Sublingual", "Intramuscular", "Intravenosa", "Subcutánea", "Tópica", "Inhalatoria", "Oftálmica", "Ótica", "Nasal", "Rectal", "Vaginal", "Transdérmica"].map((x) => <option key={x} value={x} />)}</datalist>
+            {items.length < 10 && (
               <button type="button" onClick={() => setItems([...items, vacioItem()])} className="inline-flex items-center gap-1.5 text-sm font-semibold text-primary"><Plus className="size-4" /> Agregar medicamento</button>
             )}
           </div>
-          <Campo label="Indicaciones (opcional)"><textarea rows={2} value={indic} onChange={(e) => setIndic(e.target.value)} placeholder="Dieta hiposódica, control de presión en domicilio…" className={inp + " h-auto resize-none py-3"} /></Campo>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Campo label="Indicaciones generales (opcional)"><textarea rows={2} value={indic} onChange={(e) => setIndic(e.target.value)} placeholder="Dieta hiposódica, control de presión en domicilio…" className={inp + " h-auto resize-none py-3"} /></Campo>
+            <Campo label="Advertencias y observaciones (opcional)"><textarea rows={2} value={advert} onChange={(e) => setAdvert(e.target.value)} placeholder="Suspender y consultar si presenta…" className={inp + " h-auto resize-none py-3"} /></Campo>
+          </div>
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/60 pt-4">
             <p className="max-w-md text-[11px] leading-relaxed text-muted-foreground">
-              La receta sale con su firma, su sello, un código de verificación y un QR. Para que tenga validez como prescripción electrónica ante farmacias y EPS debe emitirse por una plataforma habilitada; eso se conecta más adelante.
+              Se generan dos hojas A4: la receta (medicamentos, cantidades y diagnóstico) y las indicaciones para el paciente, con su firma, su sello, QR de verificación y código de barras únicos. Para que tenga validez como prescripción electrónica ante farmacias y EPS debe emitirse por una plataforma habilitada; eso se conecta más adelante.
             </p>
             <Button type="submit" className="rounded-xl px-6 shadow-[0_12px_28px_-14px_rgba(29,78,216,.9)]" disabled={!firma}><PenLine className="size-4" /> Firmar y emitir</Button>
           </div>
@@ -354,7 +390,7 @@ export function RecetasTab({ user, log, turnos, inicial }: { user: SessionUser; 
                 ) : items.filter((x) => x.droga.trim()).map((x, i) => (
                   <div key={i} className="flex gap-2 rounded-lg border-l-[3px] border-blue-600 bg-white px-2 py-1.5 ring-1 ring-slate-200">
                     <span className="flex size-4 shrink-0 items-center justify-center rounded bg-blue-600 text-[11px] font-bold text-white">{i + 1}</span>
-                    <div className="min-w-0"><p className="truncate font-semibold">{x.droga} <span className="font-normal text-slate-500">{x.presentacion}</span></p>{x.posologia && <p className="truncate text-slate-600">{x.posologia}</p>}</div>
+                    <div className="min-w-0"><p className="truncate font-semibold">{x.droga} <span className="font-normal text-slate-500">{[x.concentracion, x.forma].filter(Boolean).join(" · ")}</span></p>{(x.dosis || x.frecuencia) && <p className="truncate text-slate-600">{[x.dosis, x.frecuencia, x.duracion].filter(Boolean).join(" · ")}</p>}</div>
                   </div>
                 ))}
                 <div className="flex items-end justify-between border-t border-dashed border-slate-300 pt-2">
@@ -457,7 +493,8 @@ export function RecetasTab({ user, log, turnos, inicial }: { user: SessionUser; 
                     </div>
                   </div>
                   <div className="flex flex-wrap gap-1.5">
-                    <button onClick={() => imprimirHtml(htmlReceta(r, firmas[r.doctorId]))} className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium text-muted-foreground hover:bg-secondary hover:text-foreground"><FileText className="size-3.5" /> Ver / imprimir</button>
+                    <button onClick={() => imprimirHtml(htmlReceta(r, firmas[r.doctorId], "receta"))} className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium text-muted-foreground hover:bg-secondary hover:text-foreground"><FileText className="size-3.5" /> Receta</button>
+                    <button onClick={() => imprimirHtml(htmlReceta(r, firmas[r.doctorId], "indicaciones"))} className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium text-muted-foreground hover:bg-secondary hover:text-foreground"><ClipboardList className="size-3.5" /> Indicaciones</button>
                     {tel && !r.anulada && (
                       <a
                         href={waDe(tel, `Hola ${r.paciente.split(" ")[0]}, le enviamos su receta N° ${r.numero} del Centro HEGO:\n${r.items.map((i) => `• ${i.droga} ${i.presentacion} — ${i.posologia}`).join("\n")}\nCódigo de verificación: ${r.codigo}`)}

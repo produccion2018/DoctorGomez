@@ -1669,3 +1669,23 @@ export const limpiarErroresSistema = createServerFn({ method: "POST" }).handler(
     return { ok: false, error: (e as Error).message };
   }
 });
+
+/* ---------- Verificación pública de recetas (QR / código) ---------- */
+export type RecetaVerificada = { numero: number; fecha: string; doctor: string; especialidad: string; matricula: string; paciente: string; medicamentos: number; estado: "Vigente" | "Anulada" };
+/** Comprueba que una receta exista y esté vigente. No devuelve datos médicos: solo iniciales del paciente. */
+export const verificarReceta = createServerFn({ method: "GET" })
+  .validator((d: { t?: string; c?: string }) => d)
+  .handler(async ({ data }): Promise<Resultado<{ receta: RecetaVerificada }>> => {
+    const t = String(data.t ?? "").trim();
+    const cod = String(data.c ?? "").trim().toUpperCase();
+    if ((!t || t.length < 16) && !/^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(cod)) return { ok: false, error: "El código no es válido." };
+    const todas = await (await colecciones()).leer("gb_recetas");
+    const r = todas.find((x) => (t && x["verificacion"] === t) || (!t && cod && x["codigo"] === cod));
+    if (!r) return { ok: false, error: "No existe ninguna receta con ese código." };
+    const ini = String(r["paciente"] ?? "").split(/\s+/).filter(Boolean).map((p) => `${p[0]!.toUpperCase()}.`).join(" ");
+    await (await acceso()).auditar("Verificación pública", "Receta verificada por QR o código", `N° ${String(r["numero"] ?? "")}`);
+    return {
+      ok: true,
+      receta: { numero: Number(r["numero"] ?? 0), fecha: String(r["fecha"] ?? ""), doctor: String(r["doctor"] ?? ""), especialidad: String(r["especialidad"] ?? ""), matricula: String(r["matricula"] ?? ""), paciente: ini, medicamentos: Array.isArray(r["items"]) ? (r["items"] as unknown[]).length : 0, estado: r["anulada"] ? "Anulada" : "Vigente" },
+    };
+  });

@@ -1299,7 +1299,14 @@ export type Interop = { tipo?: "IPS" | "Profesional independiente"; nit?: string
 export const KEY_INTEROP = "gb_interop";
 
 /* ---------- Receta digital ---------- */
-export type ItemReceta = { droga: string; presentacion: string; cantidad: string; posologia: string };
+export type ItemReceta = {
+  /** Nombre del medicamento (comercial o genérico). */
+  droga: string; presentacion: string; cantidad: string; posologia: string;
+  /** Prescripción formal (receta). */
+  principio?: string; concentracion?: string; forma?: string; unidades?: string; cajas?: string;
+  /** Indicaciones para el paciente (hoja aparte). Solo lo que escribe el profesional. */
+  dosis?: string; porToma?: string; frecuencia?: string; horarios?: string; via?: string; duracion?: string; indicaciones?: string; advertencias?: string;
+};
 export type Receta = {
   id: string;
   numero: number;
@@ -1317,10 +1324,27 @@ export type Receta = {
   items: ItemReceta[];
   indicaciones?: string;
   codigo: string;
+  /** Identificador seguro para el QR (no lleva datos del paciente). */
+  verificacion?: string;
+  /** Advertencias y observaciones generales del profesional (hoja de indicaciones). */
+  advertencias?: string;
+  profesion?: string;
   firmada: boolean;
   anulada?: { motivo: string; fecha: string };
 };
 export const KEY_RECETAS = "gb_recetas";
+/** Token aleatorio y largo para verificar la receta por QR. */
+export function tokenVerificacion(): string {
+  const abc = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  return Array.from(crypto.getRandomValues(new Uint8Array(22)), (x) => abc[x % abc.length]).join("");
+}
+/** Código de receta que no se repite con ninguna anterior. */
+export function codigoRecetaUnico(existentes: { codigo: string }[]): string {
+  const usados = new Set(existentes.map((r) => r.codigo));
+  let c = codigoReceta();
+  while (usados.has(c)) c = codigoReceta();
+  return c;
+}
 export const KEY_FIRMAS = "gb_firmas";
 
 /* ---------- Laboratorio ---------- */

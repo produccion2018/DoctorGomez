@@ -20,6 +20,7 @@ import { Route as PortalRouteImport } from './routes/portal'
 import { Route as PreguntasFrecuentesRouteImport } from './routes/preguntas-frecuentes'
 import { Route as ServiciosRouteImport } from './routes/servicios'
 import { Route as TurnosRouteImport } from './routes/turnos'
+import { Route as VerificarRouteImport } from './routes/verificar'
 import { Route as EspecialidadesIndexRouteImport } from './routes/especialidades.index'
 import { Route as EspecialidadesSlugRouteImport } from './routes/especialidades.$slug'
 import { Route as EspecialistasIndexRouteImport } from './routes/especialistas.index'
@@ -80,6 +81,11 @@ const TurnosRoute = TurnosRouteImport.update({
   path: '/turnos',
   getParentRoute: () => rootRouteImport,
 } as any)
+const VerificarRoute = VerificarRouteImport.update({
+  id: '/verificar',
+  path: '/verificar',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const EspecialidadesIndexRoute = EspecialidadesIndexRouteImport.update({
   id: '/especialidades/',
   path: '/especialidades/',
@@ -113,6 +119,7 @@ export interface FileRoutesByFullPath {
   '/preguntas-frecuentes': typeof PreguntasFrecuentesRoute
   '/servicios': typeof ServiciosRoute
   '/turnos': typeof TurnosRoute
+  '/verificar': typeof VerificarRoute
   '/especialidades/$slug': typeof EspecialidadesSlugRoute
   '/especialistas/$id': typeof EspecialistasIdRoute
   '/especialidades/': typeof EspecialidadesIndexRoute
@@ -130,6 +137,7 @@ export interface FileRoutesByTo {
   '/preguntas-frecuentes': typeof PreguntasFrecuentesRoute
   '/servicios': typeof ServiciosRoute
   '/turnos': typeof TurnosRoute
+  '/verificar': typeof VerificarRoute
   '/especialidades/$slug': typeof EspecialidadesSlugRoute
   '/especialistas/$id': typeof EspecialistasIdRoute
   '/especialidades': typeof EspecialidadesIndexRoute
@@ -148,6 +156,7 @@ export interface FileRoutesById {
   '/preguntas-frecuentes': typeof PreguntasFrecuentesRoute
   '/servicios': typeof ServiciosRoute
   '/turnos': typeof TurnosRoute
+  '/verificar': typeof VerificarRoute
   '/especialidades/$slug': typeof EspecialidadesSlugRoute
   '/especialistas/$id': typeof EspecialistasIdRoute
   '/especialidades/': typeof EspecialidadesIndexRoute
@@ -167,6 +176,7 @@ export interface FileRouteTypes {
     | '/preguntas-frecuentes'
     | '/servicios'
     | '/turnos'
+    | '/verificar'
     | '/especialidades/$slug'
     | '/especialistas/$id'
     | '/especialidades/'
@@ -184,6 +194,7 @@ export interface FileRouteTypes {
     | '/preguntas-frecuentes'
     | '/servicios'
     | '/turnos'
+    | '/verificar'
     | '/especialidades/$slug'
     | '/especialistas/$id'
     | '/especialidades'
@@ -201,6 +212,7 @@ export interface FileRouteTypes {
     | '/preguntas-frecuentes'
     | '/servicios'
     | '/turnos'
+    | '/verificar'
     | '/especialidades/$slug'
     | '/especialistas/$id'
     | '/especialidades/'
@@ -219,6 +231,7 @@ export interface RootRouteChildren {
   PreguntasFrecuentesRoute: typeof PreguntasFrecuentesRoute
   ServiciosRoute: typeof ServiciosRoute
   TurnosRoute: typeof TurnosRoute
+  VerificarRoute: typeof VerificarRoute
   EspecialidadesSlugRoute: typeof EspecialidadesSlugRoute
   EspecialistasIdRoute: typeof EspecialistasIdRoute
   EspecialidadesIndexRoute: typeof EspecialidadesIndexRoute
@@ -304,6 +317,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof TurnosRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/verificar': {
+      id: '/verificar'
+      path: '/verificar'
+      fullPath: '/verificar'
+      preLoaderRoute: typeof VerificarRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/especialidades/': {
       id: '/especialidades/'
       path: '/especialidades'
@@ -347,6 +367,7 @@ const rootRouteChildren: RootRouteChildren = {
   PreguntasFrecuentesRoute: PreguntasFrecuentesRoute,
   ServiciosRoute: ServiciosRoute,
   TurnosRoute: TurnosRoute,
+  VerificarRoute: VerificarRoute,
   EspecialidadesSlugRoute: EspecialidadesSlugRoute,
   EspecialistasIdRoute: EspecialistasIdRoute,
   EspecialidadesIndexRoute: EspecialidadesIndexRoute,
