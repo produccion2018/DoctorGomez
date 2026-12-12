@@ -1,12 +1,13 @@
+import { confirmar as preguntarF } from "@/components/confirmar";
 import { useEffect, useState, type Dispatch, type FormEvent, type SetStateAction } from "react";
 import type { LucideIcon } from "lucide-react";
 import { Loader2, Printer, Activity, AlertTriangle, X, ArrowDownLeft, ArrowUpRight, Ban, Building2, CalendarCheck, Check, ClipboardList, Clock, FlaskConical, Headphones, HeartPulse, Pill, Plus, Receipt, ScanLine, Search, Send, ShieldCheck, Stethoscope, Trash2, TrendingDown, TrendingUp, Users, Mail, Wallet, MessageCircle, FileSpreadsheet } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { ADMINS, hora12, useDato, nuevoId, nombrePropio, KEY_PADRON, KEY_FACTURAS, siglaComp, KEY_FACT_CONFIG, KEY_TARIFAS, prefijoDe, enLetras, numeroComprobante, type ConfigFactura, type Tarifa, valorTarifa, saldoFactura, type Glosa, type PacienteClinica, type Factura, type TipoComprobante, isoDe, METODOS_PAGO, KEY_COBROS, KEY_EQUIPO, KEY_CIERRES, EQUIPO_INICIAL, pagadoDe, saldoDe, estadoCobro, type Cobro, type CierreCaja, type EstadoCobro, type MetodoPago, metodoTxt, TIPOS_PAGO_EPS, enviarReciboPorCorreo, type Persona, type SessionUser } from "@/lib/auth-local";
+import { ADMINS, hora12, useDato, nuevoId, nombrePropio, KEY_PADRON, KEY_FACTURAS, siglaComp, KEY_FACT_CONFIG, KEY_TARIFAS, prefijoDe, enLetras, numeroComprobante, type ConfigFactura, type Tarifa, valorTarifa, saldoFactura, type Glosa, type PacienteClinica, type Factura, type TipoComprobante, isoDe, METODOS_PAGO, KEY_COBROS, KEY_EQUIPO, KEY_CIERRES, EQUIPO_INICIAL, pagadoDe, saldoDe, estadoCobro, type Cobro, type CierreCaja, type EstadoCobro, type MetodoPago, metodoTxt, TIPOS_PAGO_EPS, enviarReciboPorCorreo, type Persona, type PagoParcial as PagoParcialF, type SessionUser } from "@/lib/auth-local";
 import { SERVICIOS } from "@/data/clinic";
 import logoClinica from "@/assets/logo.png";
-import { Avatar, Campo, ESTADO_FACT, Kpi, LogFn, Mov, Seccion, Turno, Vacio, VistaFact, VistaFin, diaLocal, dinero, fechaCorta, fechaDe, fechaHora, fechaISO, hoy, imprimirHtml, inp, nombreCorto, nombrePanelDe, norm, puede, uid, useDatoSede, usePacientesClinica, useVerMas, waDe } from "./comun";
+import { Avatar, Campo, ESTADO_FACT, Kpi, LogFn, Mov, descargarExcel, Seccion, Turno, Vacio, VistaFact, VistaFin, diaLocal, dinero, fechaCorta, fechaDe, fechaHora, fechaISO, hoy, imprimirHtml, inp, nombreCorto, nombrePanelDe, norm, puede, uid, useDatoSede, usePacientesClinica, useVerMas, waDe } from "./comun";
 
 
 /* ---------- Finanzas ---------- */
@@ -168,12 +169,33 @@ function Dona({ ingresos, egresos }: { ingresos: number; egresos: number }) {
   );
 }
 
-function FinanzasResumen({ movs, setMovs, log }: { movs: Mov[]; setMovs: Dispatch<SetStateAction<Mov[]>>; log: LogFn }) {
-  const [f, setF] = useState({ fecha: hoy(), concepto: "", tipo: "Ingreso" as Mov["tipo"], monto: "" });
+const MEDIOS_MOV = ["Efectivo de caja", "Transferencia", "Tarjeta", "PSE", "Nequi", "Daviplata", "Cheque"] as const;
+
+function FinanzasResumen({ movs: movsTodos, setMovs, log, cobros, user }: { movs: Mov[]; setMovs: Dispatch<SetStateAction<Mov[]>>; log: LogFn; cobros: Cobro[]; user: SessionUser }) {
+  const quienes = useQuienCobra();
+  const [facturas] = useDato<Factura[]>(KEY_FACTURAS, []);
+  const [f, setF] = useState({ fecha: hoy(), concepto: "", tipo: "Ingreso" as Mov["tipo"], monto: "", metodo: "Transferencia", caja: "", tercero: "", soporte: "" });
   const [ver, setVer] = useState<"Todos" | Mov["tipo"]>("Todos");
+  const [mes, setMes] = useState(hoy().slice(0, 7));
+  const [q, setQ] = useState("");
+  const movs = mes ? movsTodos.filter((m) => m.fecha.startsWith(mes)) : movsTodos;
   const ingresos = movs.filter((m) => m.tipo === "Ingreso").reduce((a, m) => a + m.monto, 0);
   const egresos = movs.filter((m) => m.tipo === "Egreso").reduce((a, m) => a + m.monto, 0);
-  const lista = [...movs].filter((m) => ver === "Todos" || m.tipo === ver).sort((a, b) => b.fecha.localeCompare(a.fecha));
+  const qn = norm(q.trim());
+  const lista = [...movs].filter((m) => (ver === "Todos" || m.tipo === ver) && (!qn || norm(`${m.concepto} ${m.tercero ?? ""} ${m.soporte ?? ""}`).includes(qn))).sort((a, b) => b.fecha.localeCompare(a.fecha));
+  const vmMov = useVerMas(lista, 12);
+  /** Cuentas por cobrar: saldos de pacientes y cartera con las EPS (comprobantes emitidos sin pagar). */
+  const porCobrarPac = cobros.filter((c) => !c.anulado).reduce((a, c) => a + saldoDe(c), 0);
+  const carteraEps = facturas.filter((x) => x.estado === "Emitida" && x.cobertura !== "Particular").reduce((a, x) => a + saldoFactura(x), 0);
+  const nombreMesF = mes ? new Date(`${mes}-01T12:00:00`).toLocaleDateString("es-CO", { month: "long", year: "numeric" }) : "todo el período";
+  const exportarPyG = () => {
+    const grupo = (tipo: Mov["tipo"]) => { const m = new Map<string, number>(); movs.filter((x) => x.tipo === tipo).forEach((x) => { const k = x.concepto.startsWith("Cobro · ") ? "Cobros a pacientes" : x.concepto; m.set(k, (m.get(k) ?? 0) + x.monto); }); return [...m.entries()].sort((a, b) => b[1] - a[1]); };
+    void descargarExcel(`Estado de resultados ${mes || "total"}`, [
+      { nombre: "Estado de resultados", filas: [...grupo("Ingreso").map(([k, v]) => ({ Tipo: "Ingreso", Concepto: k, Valor: v })), { Tipo: "", Concepto: "TOTAL INGRESOS", Valor: ingresos }, ...grupo("Egreso").map(([k, v]) => ({ Tipo: "Egreso", Concepto: k, Valor: v })), { Tipo: "", Concepto: "TOTAL EGRESOS", Valor: egresos }, { Tipo: "", Concepto: "RESULTADO", Valor: ingresos - egresos }] },
+      { nombre: "Movimientos", filas: [...movs].sort((a, b) => a.fecha.localeCompare(b.fecha)).map((m) => ({ Fecha: fechaCorta(m.fecha), Tipo: m.tipo, Concepto: m.concepto, Tercero: m.tercero ?? "", Soporte: m.soporte ?? "", Medio: m.metodo ?? "", Caja: m.caja ?? "", Valor: m.monto, "Registró": m.por ?? "" })) },
+    ]);
+    log("Estado de resultados exportado", nombreMesF);
+  };
 
   const agrupar = (tipo: Mov["tipo"]) => {
     const mapa = new Map<string, number>();
@@ -192,14 +214,16 @@ function FinanzasResumen({ movs, setMovs, log }: { movs: Mov[]; setMovs: Dispatc
       toast.error("Ingrese un monto válido.");
       return;
     }
-    const nuevo: Mov = { id: uid(), fecha: f.fecha, concepto: f.concepto.trim(), tipo: f.tipo, monto };
+    if (f.metodo === "Efectivo de caja" && f.tipo === "Egreso" && !f.caja) return void toast.error("Indique de qué caja salió el efectivo.");
+    const nuevo: Mov = JSON.parse(JSON.stringify({ id: uid(), fecha: f.fecha, concepto: f.concepto.trim(), tipo: f.tipo, monto, metodo: f.metodo, caja: f.metodo === "Efectivo de caja" ? f.caja || undefined : undefined, tercero: f.tercero.trim() || undefined, soporte: f.soporte.trim() || undefined, por: user.nombre })) as Mov;
     setMovs((p) => [...p, nuevo]);
-    log(`${nuevo.tipo} registrado`, `${nuevo.concepto} · ${dinero(nuevo.monto)}`);
+    log(`${nuevo.tipo} registrado`, `${nuevo.concepto} · ${dinero(nuevo.monto)}${nuevo.tercero ? ` · ${nuevo.tercero}` : ""}${nuevo.caja ? ` · caja de ${nuevo.caja}` : ""}`);
     toast.success("Movimiento registrado.");
-    setF({ ...f, concepto: "", monto: "" });
+    setF({ ...f, concepto: "", monto: "", tercero: "", soporte: "" });
   };
 
-  const borrar = (m: Mov) => {
+  const borrar = async (m: Mov) => {
+    if (!(await preguntarF({ tono: "aviso", titulo: "¿Eliminar este movimiento?", texto: `${m.tipo}: ${m.concepto} · ${dinero(m.monto)}. Queda registrado en la auditoría.`, aceptar: "Eliminar" }))) return;
     setMovs((p) => p.filter((x) => x.id !== m.id));
     log("Movimiento eliminado", `${m.tipo}: ${m.concepto} · ${dinero(m.monto)}`);
   };
@@ -232,7 +256,20 @@ function FinanzasResumen({ movs, setMovs, log }: { movs: Mov[]; setMovs: Dispatc
 
   return (
     <div className="space-y-6">
-      <MonitorFinanciero movs={movs} />
+      <MonitorFinanciero movs={movsTodos} />
+
+      <div className="flex flex-wrap items-center gap-3">
+        <span className="text-sm font-medium text-muted-foreground">Período</span>
+        <input type="month" value={mes} onChange={(e) => setMes(e.target.value)} className={inp + " !w-auto"} aria-label="Mes" />
+        <button onClick={() => setMes(mes ? "" : hoy().slice(0, 7))} className="rounded-lg px-2.5 py-1.5 text-xs font-semibold text-[rgb(var(--acc))] hover:bg-[rgba(var(--acc),.08)]">{mes ? "Ver todo" : "Solo este mes"}</button>
+        <Button size="sm" variant="outline" className="ml-auto rounded-lg" onClick={exportarPyG}><FileSpreadsheet className="size-3.5" /> Estado de resultados (Excel)</Button>
+      </div>
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <Kpi icon={TrendingUp} label="Ingresos" value={dinero(ingresos)} hint={nombreMesF} tono="verde" />
+        <Kpi icon={TrendingDown} label="Egresos" value={dinero(egresos)} hint={nombreMesF} tono="rojo" />
+        <Kpi icon={Activity} label="Resultado" value={dinero(ingresos - egresos)} hint={ingresos ? `Margen ${Math.round(((ingresos - egresos) / ingresos) * 100)} %` : "Sin ingresos en el período"} tono={ingresos - egresos >= 0 ? "azul" : "ambar"} />
+        <Kpi icon={Receipt} label="Por cobrar" value={dinero(porCobrarPac + carteraEps)} hint={`Pacientes ${dinero(porCobrarPac)} · EPS ${dinero(carteraEps)}`} tono="violeta" />
+      </div>
 
       <div className="grid gap-6 lg:grid-cols-3">
         <Seccion icon={Activity} titulo="Salud financiera" sub="Ingresos vs. egresos" delay={0.1}>
@@ -294,6 +331,14 @@ function FinanzasResumen({ movs, setMovs, log }: { movs: Mov[]; setMovs: Dispatc
               <Campo label="Fecha"><input type="date" required value={f.fecha} onChange={(e) => setF({ ...f, fecha: e.target.value })} className={inp} /></Campo>
               <Campo label="Monto"><input required type="number" min="1" placeholder="$ 0" value={f.monto} onChange={(e) => setF({ ...f, monto: e.target.value })} className={inp + " font-semibold tabular-nums"} /></Campo>
             </div>
+            <div className="grid grid-cols-2 gap-3">
+              <Campo label="Medio"><select value={f.metodo} onChange={(e) => setF({ ...f, metodo: e.target.value })} className={inp}>{MEDIOS_MOV.map((m) => <option key={m}>{m}</option>)}</select></Campo>
+              {f.metodo === "Efectivo de caja" && f.tipo === "Egreso" ? (
+                <Campo label="Salió de la caja de"><select value={f.caja} onChange={(e) => setF({ ...f, caja: e.target.value })} className={inp}><option value="">Elegir…</option>{quienes.map((n) => <option key={n}>{n}</option>)}</select></Campo>
+              ) : <Campo label={f.tipo === "Egreso" ? "Proveedor" : "Tercero (opcional)"}><input value={f.tercero} onChange={(e) => setF({ ...f, tercero: e.target.value })} className={inp} /></Campo>}
+            </div>
+            {f.metodo === "Efectivo de caja" && f.tipo === "Egreso" && <Campo label="Proveedor"><input value={f.tercero} onChange={(e) => setF({ ...f, tercero: e.target.value })} className={inp} /></Campo>}
+            <Campo label="N.º de factura o soporte (opcional)"><input value={f.soporte} onChange={(e) => setF({ ...f, soporte: e.target.value })} className={inp} /></Campo>
             <Button type="submit" className={`h-12 w-full rounded-xl text-white shadow-lg transition-transform hover:-translate-y-0.5 ${f.tipo === "Ingreso" ? "!bg-gradient-to-r from-emerald-500 to-teal-600 shadow-emerald-500/25" : "!bg-gradient-to-r from-rose-500 to-red-600 shadow-rose-500/25"}`}>
               <Plus className="size-4" /> Registrar {f.tipo.toLowerCase()}
             </Button>
@@ -303,10 +348,12 @@ function FinanzasResumen({ movs, setMovs, log }: { movs: Mov[]; setMovs: Dispatc
         <Seccion
           icon={Wallet}
           titulo="Movimientos"
-          sub={`${lista.length} registrados`}
+          sub={`${lista.length} en ${nombreMesF}`}
           delay={0.3}
           className="xl:col-span-3"
           acciones={
+            <div className="flex flex-wrap items-center gap-2">
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar…" className={inp + " h-9 w-36"} />
             <div className="flex rounded-xl bg-secondary p-1">
               {(["Todos", "Ingreso", "Egreso"] as const).map((v) => (
                 <button key={v} onClick={() => setVer(v)} className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-all ${ver === v ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}>
@@ -314,11 +361,12 @@ function FinanzasResumen({ movs, setMovs, log }: { movs: Mov[]; setMovs: Dispatc
                 </button>
               ))}
             </div>
+            </div>
           }
         >
           {lista.length === 0 && <Vacio icon={Wallet} texto="No hay movimientos." />}
           <div className="space-y-1.5">
-            {lista.map((m, i) => {
+            {vmMov.items.map((m, i) => {
               const I = iconoConcepto(m.concepto);
               const esIng = m.tipo === "Ingreso";
               return (
@@ -331,18 +379,19 @@ function FinanzasResumen({ movs, setMovs, log }: { movs: Mov[]; setMovs: Dispatc
                   </span>
                   <div className="min-w-0 flex-1">
                     <p className="truncate font-medium">{m.concepto}</p>
-                    <p className="text-xs text-muted-foreground">{fechaCorta(m.fecha)} · {m.tipo}</p>
+                    <p className="text-xs text-muted-foreground">{fechaCorta(m.fecha)} · {m.tipo}{m.tercero ? ` · ${m.tercero}` : ""}{m.soporte ? ` · ${m.soporte}` : ""}{m.metodo ? ` · ${m.metodo}${m.caja ? ` (${nombreCorto(m.caja)})` : ""}` : ""}</p>
                   </div>
                   <span className={`rounded-xl px-3 py-1.5 text-sm font-semibold tabular-nums ${esIng ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-700"}`}>
                     {esIng ? "+" : "−"} {dinero(m.monto)}
                   </span>
-                  {!m.id.startsWith("cobro-") && <button onClick={() => borrar(m)} aria-label="Eliminar movimiento" className="rounded-lg p-2 text-muted-foreground opacity-0 transition-all hover:bg-red-50 hover:text-red-600 group-hover:opacity-100">
+                  {!m.id.startsWith("cobro-") && <button onClick={() => void borrar(m)} aria-label="Eliminar movimiento" className="rounded-lg p-2 text-muted-foreground opacity-0 transition-all hover:bg-red-50 hover:text-red-600 group-hover:opacity-100">
                     <Trash2 className="size-4" />
                   </button>}
                 </div>
               );
             })}
           </div>
+          {vmMov.boton}
         </Seccion>
       </div>
     </div>
@@ -373,7 +422,7 @@ export function FinanzasTab({ movs, setMovs, log, turnos, user, vista, setVista 
         ))}
       </div>
       <div key={vista} className="animate-in fade-in slide-in-from-bottom-2 duration-300">
-        {vista === "resumen" && <FinanzasResumen movs={movsTodos} setMovs={setMovs} log={log} />}
+        {vista === "resumen" && <FinanzasResumen movs={movsTodos} setMovs={setMovs} log={log} cobros={cobros} user={user} />}
         {vista === "cobros" && <CobrosVista turnos={turnos} user={user} log={log} />}
         {vista === "caja" && <CajaVista user={user} log={log} />}
       </div>
@@ -871,6 +920,20 @@ function CobrosVista({ turnos, user, log }: { turnos: Turno[]; user: SessionUser
   );
 }
 
+function imprimirActa(c: CierreCaja, pagos: (PagoParcialF & { paciente: string })[], salidas: Mov[]) {
+  const e = (t: unknown) => String(t ?? "").replace(/[&<>"]/g, (x) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[x]!);
+  const hora = (iso: string) => new Date(iso).toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit" });
+  const dif = c.declarado - c.esperado;
+  imprimirHtml(`<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Acta de cierre de caja · ${e(c.persona)} · ${fechaCorta(c.fecha)}</title><style>body{font-family:system-ui,sans-serif;color:#0f172a;padding:32px;max-width:760px;margin:auto}h1{font-size:19px;margin:0}.m{color:#64748b;font-size:12px}table{width:100%;border-collapse:collapse;font-size:12.5px;margin-top:10px}td,th{padding:6px 8px;border-bottom:1px solid #e2e8f0;text-align:left}th{background:#f1f5f9;font-size:11px;text-transform:uppercase}.n{text-align:right;font-variant-numeric:tabular-nums}.t td{font-weight:700;border-top:2px solid #0f172a}.firma{margin-top:56px;display:flex;justify-content:space-between;font-size:12px}.firma div{border-top:1px solid #334155;padding-top:6px;min-width:220px;text-align:center}</style></head><body>
+  <h1>HEGO · Acta de cierre de caja</h1><p class="m">${fechaCorta(c.fecha)} · Caja de ${e(c.persona)} · registrado por ${e(c.registradoPor)} el ${new Date(c.creado).toLocaleString("es-CO")}</p>
+  <table><tr><th>Concepto</th><th class="n">Valor</th></tr><tr><td>Base inicial</td><td class="n">${dinero(c.base ?? 0)}</td></tr><tr><td>+ Efectivo cobrado</td><td class="n">${dinero(c.cobradoEfectivo ?? c.esperado)}</td></tr><tr><td>− Salidas de caja menor</td><td class="n">${dinero(c.salidas ?? 0)}</td></tr><tr class="t"><td>Efectivo esperado</td><td class="n">${dinero(c.esperado)}</td></tr><tr><td>Efectivo contado</td><td class="n">${dinero(c.declarado)}</td></tr><tr class="t"><td>Diferencia</td><td class="n">${dinero(dif)}</td></tr></table>
+  ${c.nota ? `<p class="m">Aclaración: ${e(c.nota)}</p>` : ""}
+  <table><tr><th>Hora</th><th>Paciente</th><th>Medio</th><th class="n">Valor</th></tr>${pagos.map((p) => `<tr><td>${hora(p.fecha)}</td><td>${e(p.paciente)}</td><td>${e(metodoTxt(p.metodo))}</td><td class="n">${dinero(p.monto)}</td></tr>`).join("") || `<tr><td colspan="4" class="m">Sin cobros</td></tr>`}</table>
+  ${salidas.length ? `<table><tr><th>Salida de caja menor</th><th>Proveedor / soporte</th><th class="n">Valor</th></tr>${salidas.map((m) => `<tr><td>${e(m.concepto)}</td><td>${e([m.tercero, m.soporte].filter(Boolean).join(" · "))}</td><td class="n">${dinero(m.monto)}</td></tr>`).join("")}</table>` : ""}
+  <div class="firma"><div>Entrega · ${e(c.persona)}</div><div>Recibe / revisa</div></div>
+  <script>setTimeout(()=>window.print(),300)</script></body></html>`);
+}
+
 function CajaVista({ user, log }: { user: SessionUser; log: LogFn }) {
   const [cobros] = useDatoSede<Cobro>(KEY_COBROS, []);
   const [equipo, setEquipo] = useDato<Persona[]>(KEY_EQUIPO, EQUIPO_INICIAL);
@@ -878,7 +941,9 @@ function CajaVista({ user, log }: { user: SessionUser; log: LogFn }) {
   const quienes = useQuienCobra();
   const [dia, setDia] = useState(hoy());
   const [nuevo, setNuevo] = useState({ nombre: "", rol: "Secretaria" });
-  const [ci, setCi] = useState({ persona: quienes[0] ?? "", declarado: "", nota: "" });
+  const [ci, setCi] = useState({ persona: quienes[0] ?? "", declarado: "", nota: "", base: "" });
+  const [movsCaja] = useDato<Mov[]>("gb_movs", []);
+  const salidasDe = (n: string) => movsCaja.filter((m) => m.tipo === "Egreso" && m.caja === n && m.fecha === dia);
 
   const pagosDia = cobros.filter((c) => !c.anulado).flatMap((c) => c.pagos.map((p) => ({ ...p, paciente: c.paciente }))).filter((p) => diaLocal(p.fecha) === dia);
   const anulDia = cobros.filter((c) => c.anulado && diaLocal(c.anulado.fecha) === dia);
@@ -894,7 +959,10 @@ function CajaVista({ user, log }: { user: SessionUser; log: LogFn }) {
       cierre: cierres.find((c) => c.fecha === dia && c.persona === n),
     };
   });
-  const esperado = resumen.find((r) => r.n === ci.persona)?.efectivo ?? 0;
+  const efectivoCobrado = resumen.find((r) => r.n === ci.persona)?.efectivo ?? 0;
+  const baseCaja = Math.max(0, Number(ci.base) || 0);
+  const salidasCaja = salidasDe(ci.persona).reduce((a, m) => a + m.monto, 0);
+  const esperado = baseCaja + efectivoCobrado - salidasCaja;
 
   const alertas = [
     ...anulDia.map((c) => ({ t: `Cobro anulado: ${c.paciente} (${dinero(pagadoDe(c))})`, d: `Por ${nombreCorto(c.anulado!.por)} · ${c.anulado!.motivo}`, tipo: "rojo" as const })),
@@ -917,10 +985,12 @@ function CajaVista({ user, log }: { user: SessionUser; log: LogFn }) {
       toast.error("Ingrese el efectivo contado.");
       return;
     }
-    const c: CierreCaja = { id: nuevoId(), fecha: dia, persona: ci.persona, esperado, declarado, nota: ci.nota.trim(), registradoPor: user.nombre, creado: new Date().toISOString() };
+    if (declarado !== esperado && !ci.nota.trim()) return void toast.error("Hay diferencia: escriba una aclaración antes de cerrar.");
+    const c: CierreCaja = { id: nuevoId(), fecha: dia, persona: ci.persona, esperado, declarado, base: baseCaja, salidas: salidasCaja, cobradoEfectivo: efectivoCobrado, nota: ci.nota.trim(), registradoPor: user.nombre, creado: new Date().toISOString() };
     setCierres((l) => [c, ...l.filter((x) => !(x.fecha === dia && x.persona === ci.persona))]);
-    log("Cierre de caja", `${ci.persona} · ${fechaCorta(dia)} · sistema ${dinero(esperado)} · contado ${dinero(declarado)} · diferencia ${dinero(declarado - esperado)}`);
+    log("Cierre de caja", `${ci.persona} · ${fechaCorta(dia)} · base ${dinero(baseCaja)} · cobrado ${dinero(efectivoCobrado)} · salidas ${dinero(salidasCaja)} · esperado ${dinero(esperado)} · contado ${dinero(declarado)} · diferencia ${dinero(declarado - esperado)}`);
     toast.success(declarado === esperado ? "Caja cerrada sin diferencias." : "Caja cerrada con diferencia. Quedó registrada.");
+    imprimirActa(c, pagosDia.filter((p) => p.cobradoPor === ci.persona), salidasDe(ci.persona));
     setCi({ ...ci, declarado: "", nota: "" });
   };
 
@@ -955,12 +1025,18 @@ function CajaVista({ user, log }: { user: SessionUser; log: LogFn }) {
         <Seccion icon={Wallet} titulo="Cierre de caja" sub="Compare el efectivo contado con lo registrado" className="xl:col-span-2" delay={0.1}>
           <form onSubmit={cerrar} className="space-y-4">
             <Campo label="Persona"><select value={ci.persona} onChange={(e) => setCi({ ...ci, persona: e.target.value })} className={inp}>{personas.map((n) => <option key={n}>{n}</option>)}</select></Campo>
+            <Campo label="Base con la que abrió la caja (fondo fijo)"><input type="number" min="0" value={ci.base} onChange={(e) => setCi({ ...ci, base: e.target.value })} placeholder="$ 0" className={inp + " tabular-nums"} /></Campo>
+            <div className="space-y-1 rounded-xl bg-secondary/40 p-3 text-xs dark:bg-white/5">
+              <p className="flex justify-between"><span className="text-muted-foreground">Base</span><span className="tabular-nums">{dinero(baseCaja)}</span></p>
+              <p className="flex justify-between"><span className="text-muted-foreground">+ Efectivo cobrado</span><span className="tabular-nums">{dinero(efectivoCobrado)}</span></p>
+              <p className="flex justify-between"><span className="text-muted-foreground">− Salidas de caja menor</span><span className="tabular-nums">{dinero(salidasCaja)}</span></p>
+            </div>
             <div className="grid grid-cols-2 gap-3">
-              <div className="rounded-xl bg-secondary/60 p-3"><p className="text-xs text-muted-foreground">Efectivo según sistema</p><p className="font-display text-xl font-semibold tabular-nums">{dinero(esperado)}</p></div>
+              <div className="rounded-xl bg-secondary/60 p-3"><p className="text-xs text-muted-foreground">Efectivo esperado</p><p className="font-display text-xl font-semibold tabular-nums">{dinero(esperado)}</p></div>
               <Campo label="Efectivo contado"><input type="number" min="0" value={ci.declarado} onChange={(e) => setCi({ ...ci, declarado: e.target.value })} className={inp + " font-semibold tabular-nums"} /></Campo>
             </div>
             {ci.declarado !== "" && Number(ci.declarado) !== esperado && <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800 ring-1 ring-amber-100">Diferencia de {dinero(Number(ci.declarado) - esperado)}</p>}
-            <Campo label="Aclaración (opcional)"><input value={ci.nota} onChange={(e) => setCi({ ...ci, nota: e.target.value })} className={inp} /></Campo>
+            <Campo label={ci.declarado !== "" && Number(ci.declarado) !== esperado ? "Aclaración de la diferencia *" : "Aclaración (opcional)"}><input value={ci.nota} onChange={(e) => setCi({ ...ci, nota: e.target.value })} className={inp} /></Campo>
             <Button type="submit" className="h-11 w-full rounded-xl"><Check className="size-4" /> Cerrar caja</Button>
           </form>
         </Seccion>
@@ -1022,6 +1098,7 @@ function CajaVista({ user, log }: { user: SessionUser; log: LogFn }) {
                   <span className="min-w-0 flex-1 truncate">{c.persona}</span>
                   <span className="text-xs text-muted-foreground">{dinero(c.declarado)}</span>
                   <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${dif === 0 ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"}`}>{dif === 0 ? "OK" : dinero(dif)}</span>
+                  <button onClick={() => imprimirActa(c, cobros.filter((x) => !x.anulado).flatMap((x) => x.pagos.map((p) => ({ ...p, paciente: x.paciente }))).filter((p) => diaLocal(p.fecha) === c.fecha && p.cobradoPor === c.persona), movsCaja.filter((m) => m.tipo === "Egreso" && m.caja === c.persona && m.fecha === c.fecha))} aria-label="Imprimir acta de cierre" className="rounded-lg p-1.5 text-muted-foreground hover:bg-secondary hover:text-foreground"><Printer className="size-3.5" /></button>
                 </div>
               );
             })}

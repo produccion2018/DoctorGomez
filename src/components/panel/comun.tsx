@@ -16,7 +16,11 @@ import { MODULOS, nivelDe, type Nivel, type Permisos } from "@/lib/permisos";
 /* ---------- Tipos y datos de ejemplo ---------- */
 export type Estado = "Pendiente" | "Confirmado" | "Atendido" | "Cancelado" | "Vencida";
 export type Turno = { id: string; fecha: string; hora: string; paciente: string; doctor: string; motivo: string; estado: Estado; sucursalId?: string; telefono?: string; email?: string; origen?: "web" | "panel" | "portal"; pacienteId?: string; dni?: string; tipoDoc?: string; recordado1?: string; recordado2?: string; recordado1Canal?: string; recordado2Canal?: string; llegada?: string; enAtencion?: string; finAtencion?: string; ausente?: boolean; reprogramadaDe?: string };
-export type Mov = { id: string; fecha: string; concepto: string; tipo: "Ingreso" | "Egreso"; monto: number };
+export type Mov = { id: string; fecha: string; concepto: string; tipo: "Ingreso" | "Egreso"; monto: number;
+  /** Medio de pago; si es efectivo de una caja, quién lo sacó (se descuenta en su cierre de caja). */
+  metodo?: string; caja?: string;
+  /** Proveedor o tercero, número de factura o soporte, y quién lo registró. */
+  tercero?: string; soporte?: string; por?: string };
 export type Tab = "resumen" | "recepcion" | "turnos" | "triage" | "padron" | "historia" | "recetas" | "laboratorio" | "horarios" | "pacientes" | "finanzas" | "facturacion" | "analitica" | "automatizaciones" | "permisos" | "asistente" | "auditoria" | "sitio" | "comunicacion" | "ministerio" | "estudios" | "rrhh";
 export type LogFn = (accion: string, detalle?: string) => void;
 export type Tono = "azul" | "ambar" | "verde" | "violeta" | "rojo";

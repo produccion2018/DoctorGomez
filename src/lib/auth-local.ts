@@ -1195,6 +1195,11 @@ export type CierreCaja = {
   persona: string;
   esperado: number;
   declarado: number;
+  /** Base (fondo fijo) con la que abrió la caja y salidas de efectivo (caja menor) del día. */
+  base?: number;
+  salidas?: number;
+  /** Efectivo cobrado a pacientes ese día (sin base ni salidas). */
+  cobradoEfectivo?: number;
   nota: string;
   registradoPor: string;
   creado: string;
