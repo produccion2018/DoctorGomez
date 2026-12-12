@@ -235,7 +235,7 @@ export async function eliminarPersonalDefinitivo(id: string): Promise<Result> {
     return { ok: true };
   }
   const p = listarEnfermeras().find((x) => x.id === id);
-  if (!p?.archivado) return { ok: false, error: "Primero archívela." };
+  if (!p) return { ok: false, error: "Esa persona ya no está en el sistema." };
   localStorage.removeItem(PW_KEY + id);
   guardarPersonal(listarEnfermeras().filter((x) => x.id !== id));
   return { ok: true };
@@ -532,7 +532,7 @@ const COLECCIONES = [
   "gb_controles", "gb_medicacion", "gb_autorizaciones",
   "gb_facturas", "gb_cobros", "gb_equipo", "gb_cierres", "gb_movs",
   "gb_audit", "gb_mensajes", "gb_documentos", "gb_mdpa", "gb_estudios_dx",
-  "gb_empleados", "gb_nomina", "gb_nomina_param", "gb_derivaciones", "gb_ingresos",
+  "gb_empleados", "gb_nomina", "gb_nomina_param", "gb_prestaciones", "gb_derivaciones", "gb_ingresos",
 ];
 type ConId = { id: string };
 const hayQuien = () => !!sesionActual() || !!localStorage.getItem("gb_sesion_paciente");

@@ -593,7 +593,8 @@ export const eliminarPersonalServidor = createServerFn({ method: "POST" })
     const sql = await db();
     const f = (await sql`SELECT nombre, area, documento, archivado FROM usuarios WHERE id = ${data.id} AND rol <> 'medico'`) as { nombre: string; area: string | null; documento: string | null; archivado: string | null }[];
     if (!f[0]) return { ok: false, error: "Esa persona ya no está en el sistema." };
-    if (!f[0].archivado) return { ok: false, error: "Primero archívela; la eliminación definitiva solo se hace desde «Personal archivado»." };
+    // Se puede eliminar directo (sin archivar antes): se cierran sus sesiones y se borra el usuario.
+    await sql`DELETE FROM sesiones WHERE usuario_id = ${data.id}`;
     await sql`DELETE FROM usuarios WHERE id = ${data.id}`;
     const quedo = (await sql`SELECT 1 FROM usuarios WHERE id = ${data.id}`) as unknown[];
     if (quedo.length) return { ok: false, error: "La base de datos no confirmó la eliminación. Intente de nuevo." };

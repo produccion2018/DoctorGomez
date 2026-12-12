@@ -81,13 +81,14 @@ export const MODULO_COLECCION: Record<string, { ver: string[]; editar: string[] 
   gb_cobros: { ver: ["Facturación", "Finanzas", "Turnos"], editar: ["Facturación", "Finanzas", "Turnos"] },
   gb_equipo: { ver: ["Finanzas", "Facturación"], editar: ["Finanzas"] },
   gb_cierres: { ver: ["Finanzas", "Facturación"], editar: ["Finanzas", "Facturación"] },
-  gb_movs: { ver: ["Finanzas", "Reportes"], editar: ["Finanzas"] },
+  gb_movs: { ver: ["Finanzas", "Reportes"], editar: ["Finanzas", "Recursos Humanos"] },
   gb_audit: { ver: ["Auditoría"], editar: [] },
   gb_papelera: { ver: ["Turnos", "Pacientes"], editar: ["Turnos", "Pacientes"] },
   /** Recursos Humanos y nómina: legajos, salarios y liquidaciones (datos sensibles del personal). */
   gb_empleados: { ver: ["Recursos Humanos"], editar: ["Recursos Humanos"] },
   gb_nomina: { ver: ["Recursos Humanos"], editar: ["Recursos Humanos"] },
   gb_nomina_param: { ver: ["Recursos Humanos"], editar: ["Recursos Humanos"] },
+  gb_prestaciones: { ver: ["Recursos Humanos"], editar: ["Recursos Humanos"] },
   /** Derivaciones (remisiones) a otras especialidades, dentro de la historia clínica. */
   gb_derivaciones: { ver: ["Historias clínicas"], editar: ["Historias clínicas"] },
   gb_documentos: { ver: ["Historias clínicas", "Estudios", "Laboratorio", "Portal del paciente"], editar: ["Historias clínicas", "Estudios", "Laboratorio"] },

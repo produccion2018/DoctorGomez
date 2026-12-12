@@ -5,7 +5,7 @@ import { Play, Pause, SkipBack, SkipForward, Sparkles, Volume2, Loader2, ListChe
 import { toast } from "sonner";
 import { confirmar as preguntar } from "@/components/confirmar";
 import { Button } from "@/components/ui/button";
-import { ADMINS, estadoSeguridad, iniciar2fa, confirmar2fa, desactivar2fa, guardarEmail, restablecer2fa, cambiarClave, cerrarSesion, hora12, modoServidor, useDato, nuevoId, NOMBRES_DIA, KEY_SUCURSALES, sucursalesDe, type Sucursal, nombrePropio, KEY_PADRON, KEY_FIRMAS, KEY_INTEROP, type Interop, type PacienteClinica, KEY_EVOLUCIONES, KEY_ENFERMERIA, tieneClave, borrarClave, eliminarPersonalDefinitivo, leerDato, KEY_TRIAGE, KEY_NOTAS_ENF, type Personal, areaDe, linkInvitacion, nuevoTokenInvitacion, invitarEquipoPorCorreo, type Evolucion, isoDe, type Evento, type SessionUser, KEY_SITIO, sitioDe, resumenHorarioClinica, COLORES_PISTA, type DatosSitio, type DiaClinica } from "@/lib/auth-local";
+import { ADMINS, estadoSeguridad, iniciar2fa, confirmar2fa, desactivar2fa, guardarEmail, restablecer2fa, cambiarClave, cerrarSesion, hora12, modoServidor, useDato, nuevoId, NOMBRES_DIA, KEY_SUCURSALES, sucursalesDe, type Sucursal, nombrePropio, KEY_PADRON, KEY_FIRMAS, KEY_INTEROP, type Interop, type PacienteClinica, KEY_EVOLUCIONES, KEY_ENFERMERIA, tieneClave, borrarClave, eliminarPersonalDefinitivo, leerDato, KEY_AGENDA, ADMIN_IDS, claveNombre, type Agendas, KEY_TRIAGE, KEY_NOTAS_ENF, type Personal, areaDe, linkInvitacion, nuevoTokenInvitacion, invitarEquipoPorCorreo, type Evolucion, isoDe, type Evento, type SessionUser, KEY_SITIO, sitioDe, resumenHorarioClinica, COLORES_PISTA, type DatosSitio, type DiaClinica } from "@/lib/auth-local";
 import { MODULOS, SEED_PERMISOS, nivelDe, nivelPersona, clavePersona, mk, type Nivel, type Permisos } from "@/lib/permisos";
 import { AREAS, Area, Avatar, Campo, ESPECIALIDADES_MED, Interruptor, Kpi, LogFn, MIPRES_URL, Modal, NIVELES, Seccion, Turno, Vacio, descargarExcel, diaLocal, edadDe, fechaCorta, fechaDe, fechaHora, fechaLarga, horaDeIso, iniciales, inp, nombreCorto, norm, puede, rangoTxt, usePacientesClinica, useVerMas } from "./comun";
 
@@ -649,7 +649,18 @@ export function PersonalEquipo({ user, log, areaFija }: { user: SessionUser; log
   const [area, setArea] = useState(areaFija ?? AREAS[0]!.nombre);
   const [entrega, setEntrega] = useState<EstadoEntrega | null>(null);
   // Contacto del legajo de Recursos Humanos (misma cédula), si la persona no lo tiene cargado aquí
-  const [legajos] = useDato<{ documento: string; celular?: string; email?: string }[]>("gb_empleados", []);
+  const [legajos, setLegajos] = useDato<{ documento: string; celular?: string; email?: string }[]>("gb_empleados", []);
+  const [agendasPer, setAgendasPer] = useDato<Agendas>(KEY_AGENDA, {});
+  /** Al eliminar a una persona se borra también su legajo de RR. HH. y su perfil en la agenda (no los registros clínicos). */
+  const agendaDePersona = (nombre: string) => Object.entries(agendasPer).filter(([id, a]) => !ADMIN_IDS.includes(id) && a?.nombre && claveNombre(a.nombre) === claveNombre(nombre)).map(([id]) => id);
+  const quitarRastros = (nombre: string, documento?: string) => {
+    const doc = soloDigitos(documento);
+    const legs = doc ? legajos.filter((e) => soloDigitos(e.documento) === doc).length : 0;
+    if (legs) setLegajos((l) => l.filter((e) => soloDigitos(e.documento) !== doc));
+    const ids = agendaDePersona(nombre);
+    if (ids.length) setAgendasPer((p) => { const c = { ...p }; ids.forEach((i) => delete c[i]); return c; });
+    return { legs, ags: ids.length };
+  };
   const deRRHH = (p: Personal) => legajos.find((e) => soloDigitos(e.documento) && soloDigitos(e.documento) === soloDigitos(p.documento));
   const setNuevoLink = (link: string | null, p?: Personal) => setEntrega(link && p ? { id: p.id, link, para: p.email ?? deRRHH(p)?.email ?? "", tel: p.celular ?? deRRHH(p)?.celular ?? "" } : null);
   /** Guarda en el legajo de la persona el celular o el correo usados para entregarle el acceso. */
@@ -757,8 +768,11 @@ export function PersonalEquipo({ user, log, areaFija }: { user: SessionUser; log
     setBorrando(false);
     if (!r.ok) return void toast.error(r.error);
     setPermisos((p) => { if (!p[clavePersona(n.id)]) return p; const out = { ...p }; delete out[clavePersona(n.id)]; return out; });
-    log("Personal eliminado definitivamente", `${n.nombre} · ${areaDe(n)}${n.documento ? ` · C.C. ${n.documento}` : ""}`);
-    toast.success(`${n.nombre} fue eliminada del sistema. Sus registros clínicos y administrativos se conservan.`);
+    const q = quitarRastros(n.nombre, n.documento);
+    if (entrega?.id === n.id) setEntrega(null);
+    if (verPermisos === n.id) setVerPermisos(null);
+    log("Personal eliminado definitivamente", `${n.nombre} · ${areaDe(n)}${n.documento ? ` · C.C. ${n.documento}` : ""}${q.legs ? " · legajo de RR. HH. borrado" : ""}${q.ags ? " · quitado de la agenda" : ""}`);
+    toast.success(`${n.nombre} fue eliminado del sistema. Las historias clínicas y registros que firmó se conservan.`);
     setBorrarDe(null);
     setConfirmaTxt("");
   };
@@ -1026,8 +1040,13 @@ export function PersonalEquipo({ user, log, areaFija }: { user: SessionUser; log
                       {n.activo ? <><Ban className="size-3.5" /> Bloquear</> : <><CheckCircle2 className="size-3.5" /> Habilitar</>}
                     </button>
                     {puedeBajas && (
-                      <button onClick={() => { setBajaDe(n); setMotivoBaja(""); }} title="Dejó de trabajar en la clínica: sale de la lista activa y se archiva" className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-card px-3.5 text-xs font-semibold text-red-600 ring-1 ring-red-200 transition hover:bg-red-50 dark:ring-red-500/30 dark:hover:bg-red-500/10">
-                        <Trash2 className="size-3.5" /> Eliminar
+                      <button onClick={() => { setBajaDe(n); setMotivoBaja(""); }} title="Dejó de trabajar en la clínica: sale de la lista activa y se archiva" className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-card px-3.5 text-xs font-semibold text-amber-700 ring-1 ring-amber-200 transition hover:bg-amber-50 dark:text-amber-300 dark:ring-amber-500/30 dark:hover:bg-amber-500/10">
+                        <Archive className="size-3.5" /> Dar de baja
+                      </button>
+                    )}
+                    {puedeBajas && (
+                      <button onClick={() => { setBorrarDe(n); setConfirmaTxt(""); }} title="Eliminar definitivamente (no trabaja más)" aria-label={`Eliminar definitivamente a ${n.nombre}`} className="inline-flex size-9 items-center justify-center rounded-xl bg-red-600 text-white shadow-sm shadow-red-600/25 transition hover:bg-red-700">
+                        <Trash2 className="size-4" />
                       </button>
                     )}
                   </div>
@@ -1204,11 +1223,11 @@ export function PersonalEquipo({ user, log, areaFija }: { user: SessionUser; log
             <div className="space-y-4 text-sm">
               <div className="flex gap-3 rounded-xl bg-red-50 p-3 text-red-800 ring-1 ring-red-200 dark:bg-red-500/10 dark:text-red-200 dark:ring-red-500/30">
                 <AlertTriangle className="mt-0.5 size-5 shrink-0" />
-                <p>Se borra para siempre el usuario de <b>{borrarDe.nombre}</b>{borrarDe.documento ? ` (C.C. ${borrarDe.documento})` : ""}: ya no se podrá reactivar y, si vuelve, habrá que cargarla de nuevo. Esto no se puede deshacer.</p>
+                <p>Se borra para siempre a <b>{borrarDe.nombre}</b>{borrarDe.documento ? ` (C.C. ${borrarDe.documento})` : ""}: su acceso al panel, su legajo de Recursos Humanos{agendaDePersona(borrarDe.nombre).length ? " y su perfil en la agenda" : ""}. Si vuelve, habrá que cargarlo de nuevo. Esto no se puede deshacer.</p>
               </div>
               <div className="rounded-xl bg-secondary/50 p-3 text-xs dark:bg-white/5">
                 <p className="mb-1 font-semibold">Lo que se conserva</p>
-                <p className="text-muted-foreground">Los registros que hizo quedan intactos con su nombre{reg.tri || reg.notas ? `: ${[reg.tri ? `${reg.tri} triage${reg.tri === 1 ? "" : "s"}` : "", reg.notas ? `${reg.notas} nota${reg.notas === 1 ? "" : "s"} de enfermería` : ""].filter(Boolean).join(" y ")}` : ""}, además de historias clínicas, citas, auditoría y su legajo de Recursos Humanos y nómina.</p>
+                <p className="text-muted-foreground">Los registros que hizo quedan intactos con su nombre{reg.tri || reg.notas ? `: ${[reg.tri ? `${reg.tri} triage${reg.tri === 1 ? "" : "s"}` : "", reg.notas ? `${reg.notas} nota${reg.notas === 1 ? "" : "s"} de enfermería` : ""].filter(Boolean).join(" y ")}` : ""}, además de historias clínicas, citas, auditoría y las nóminas ya liquidadas (exigidas por ley).</p>
               </div>
               <Campo label='Para confirmar, escriba "ELIMINAR"'>
                 <input value={confirmaTxt} onChange={(e) => setConfirmaTxt(e.target.value)} placeholder="ELIMINAR" className={inp} autoFocus />
