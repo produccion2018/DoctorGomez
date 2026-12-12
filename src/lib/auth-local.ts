@@ -813,6 +813,8 @@ export type TurnoClinica = {
   pacienteId?: string;
   /** Seguimiento de la atención del día (hora de llegada, inicio y fin) y novedades. */
   llegada?: string; enAtencion?: string; finAtencion?: string; ausente?: boolean; reprogramadaDe?: string;
+  /** Teleconsulta: enlace de la sala de videollamada (el mismo para el profesional y el paciente). */
+  video?: { url: string; creado: string; por: string };
 };
 export const KEY_TURNOS = "gb_turnos";
 

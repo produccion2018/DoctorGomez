@@ -21,6 +21,7 @@ import { Route as PreguntasFrecuentesRouteImport } from './routes/preguntas-frec
 import { Route as ServiciosRouteImport } from './routes/servicios'
 import { Route as TurnosRouteImport } from './routes/turnos'
 import { Route as VerificarRouteImport } from './routes/verificar'
+import { Route as VideoRouteImport } from './routes/video'
 import { Route as EspecialidadesIndexRouteImport } from './routes/especialidades.index'
 import { Route as EspecialidadesSlugRouteImport } from './routes/especialidades.$slug'
 import { Route as EspecialistasIndexRouteImport } from './routes/especialistas.index'
@@ -86,6 +87,11 @@ const VerificarRoute = VerificarRouteImport.update({
   path: '/verificar',
   getParentRoute: () => rootRouteImport,
 } as any)
+const VideoRoute = VideoRouteImport.update({
+  id: '/video',
+  path: '/video',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const EspecialidadesIndexRoute = EspecialidadesIndexRouteImport.update({
   id: '/especialidades/',
   path: '/especialidades/',
@@ -120,6 +126,7 @@ export interface FileRoutesByFullPath {
   '/servicios': typeof ServiciosRoute
   '/turnos': typeof TurnosRoute
   '/verificar': typeof VerificarRoute
+  '/video': typeof VideoRoute
   '/especialidades/$slug': typeof EspecialidadesSlugRoute
   '/especialistas/$id': typeof EspecialistasIdRoute
   '/especialidades/': typeof EspecialidadesIndexRoute
@@ -138,6 +145,7 @@ export interface FileRoutesByTo {
   '/servicios': typeof ServiciosRoute
   '/turnos': typeof TurnosRoute
   '/verificar': typeof VerificarRoute
+  '/video': typeof VideoRoute
   '/especialidades/$slug': typeof EspecialidadesSlugRoute
   '/especialistas/$id': typeof EspecialistasIdRoute
   '/especialidades': typeof EspecialidadesIndexRoute
@@ -157,6 +165,7 @@ export interface FileRoutesById {
   '/servicios': typeof ServiciosRoute
   '/turnos': typeof TurnosRoute
   '/verificar': typeof VerificarRoute
+  '/video': typeof VideoRoute
   '/especialidades/$slug': typeof EspecialidadesSlugRoute
   '/especialistas/$id': typeof EspecialistasIdRoute
   '/especialidades/': typeof EspecialidadesIndexRoute
@@ -177,6 +186,7 @@ export interface FileRouteTypes {
     | '/servicios'
     | '/turnos'
     | '/verificar'
+    | '/video'
     | '/especialidades/$slug'
     | '/especialistas/$id'
     | '/especialidades/'
@@ -195,6 +205,7 @@ export interface FileRouteTypes {
     | '/servicios'
     | '/turnos'
     | '/verificar'
+    | '/video'
     | '/especialidades/$slug'
     | '/especialistas/$id'
     | '/especialidades'
@@ -213,6 +224,7 @@ export interface FileRouteTypes {
     | '/servicios'
     | '/turnos'
     | '/verificar'
+    | '/video'
     | '/especialidades/$slug'
     | '/especialistas/$id'
     | '/especialidades/'
@@ -232,6 +244,7 @@ export interface RootRouteChildren {
   ServiciosRoute: typeof ServiciosRoute
   TurnosRoute: typeof TurnosRoute
   VerificarRoute: typeof VerificarRoute
+  VideoRoute: typeof VideoRoute
   EspecialidadesSlugRoute: typeof EspecialidadesSlugRoute
   EspecialistasIdRoute: typeof EspecialistasIdRoute
   EspecialidadesIndexRoute: typeof EspecialidadesIndexRoute
@@ -324,6 +337,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof VerificarRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/video': {
+      id: '/video'
+      path: '/video'
+      fullPath: '/video'
+      preLoaderRoute: typeof VideoRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/especialidades/': {
       id: '/especialidades/'
       path: '/especialidades'
@@ -368,6 +388,7 @@ const rootRouteChildren: RootRouteChildren = {
   ServiciosRoute: ServiciosRoute,
   TurnosRoute: TurnosRoute,
   VerificarRoute: VerificarRoute,
+  VideoRoute: VideoRoute,
   EspecialidadesSlugRoute: EspecialidadesSlugRoute,
   EspecialistasIdRoute: EspecialistasIdRoute,
   EspecialidadesIndexRoute: EspecialidadesIndexRoute,

@@ -110,6 +110,26 @@ export async function db(): Promise<Sql> {
         fallos int NOT NULL DEFAULT 0,
         hasta timestamptz
       )`;
+      // Videollamadas (teleconsulta): salas con clave secreta y señales WebRTC entre los dos participantes
+      await sql`CREATE TABLE IF NOT EXISTS video_salas (
+        id text PRIMARY KEY,
+        huella text NOT NULL,
+        turno_id text,
+        paciente text,
+        creado_por text NOT NULL,
+        creado timestamptz NOT NULL DEFAULT now(),
+        expira timestamptz NOT NULL
+      )`;
+      await sql`CREATE TABLE IF NOT EXISTS video_senales (
+        id bigserial PRIMARY KEY,
+        sala text NOT NULL REFERENCES video_salas(id) ON DELETE CASCADE,
+        de text NOT NULL,
+        para text,
+        tipo text NOT NULL,
+        datos jsonb,
+        creado timestamptz NOT NULL DEFAULT now()
+      )`;
+      await sql`CREATE INDEX IF NOT EXISTS video_senales_sala ON video_senales (sala, id)`;
       await sql`CREATE TABLE IF NOT EXISTS auditoria (
         id bigserial PRIMARY KEY,
         fecha timestamptz NOT NULL DEFAULT now(),

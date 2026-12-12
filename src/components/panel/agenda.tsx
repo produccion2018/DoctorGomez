@@ -1,8 +1,9 @@
 import { useContext, useEffect, useMemo, useRef, useState, type Dispatch, type FormEvent, type SetStateAction } from "react";
 import { Electro } from "@/components/site/PublicLayout";
 import type { LucideIcon } from "lucide-react";
-import { SlidersHorizontal, Mic, Loader2, AlertTriangle, ArrowRight, Ban, Bell, CalendarCheck, CalendarDays, Check, ChevronDown, ClipboardList, Clock, ExternalLink, KeyRound, Lock, Pencil, Plus, Search, Send, Stethoscope, Trash2, Users, CheckCircle2, ChevronRight, ChevronLeft, RotateCcw, MapPin, Activity, HeartPulse, Gauge } from "lucide-react";
+import { SlidersHorizontal, Mic, Loader2, Video, AlertTriangle, ArrowRight, Ban, Bell, CalendarCheck, CalendarDays, Check, ChevronDown, ClipboardList, Clock, ExternalLink, KeyRound, Lock, Pencil, Plus, Search, Send, Stethoscope, Trash2, Users, CheckCircle2, ChevronRight, ChevronLeft, RotateCcw, MapPin, Activity, HeartPulse, Gauge } from "lucide-react";
 import { toast } from "sonner";
+import { crearVideollamada, enviarVideollamadaCorreo } from "@/lib/servidor";
 import { confirmar as preguntar } from "@/components/confirmar";
 import { Button } from "@/components/ui/button";
 import { ADMINS, ADMIN_IDS, profesionalesAgenda, especialidadesDe, claveNombre, type RangoDia, sesionActual, guardarYConfirmar, hora12, bloquesDe, horasDeBloque, servicioEn, type BloqueAgenda, useDato, leerDato, agendaDe, horariosDelDia, rangoDia, atiendeEl, proximosDias, resumenAgenda, NOMBRES_DIA, KEY_AGENDA, ahoraClinica, yaPaso, GRACIA_CITA_MIN, KEY_PAPELERA, type ItemPapelera, nombrePropio, limpiarDoc, KEY_ENFERMERIA, type Personal, areaDe, isoDe, type AgendaDoctor, type Agendas, type SessionUser } from "@/lib/auth-local";
@@ -295,6 +296,26 @@ function AgendaDia({ turnos, setTurnos, log, onCargaManual, irHorarios }: { turn
     setRapido({ paciente: "", dni: "", telefono: "", motivo: "Consulta" });
   };
 
+  const [creandoVideo, setCreandoVideo] = useState<string | null>(null);
+  /** Teleconsulta: crea la sala la primera vez (queda en la cita y el paciente la ve en su portal) y la abre. */
+  const teleconsulta = async (t: Turno) => {
+    if (t.video) { window.open(t.video.url.replace(/^https?:\/\/[^/]+/, location.origin), "_blank", "noopener"); return; }
+    if (!(await preguntar({ titulo: `¿Crear una teleconsulta para ${t.paciente}?`, texto: `Se genera un enlace privado de videollamada para la cita del ${fechaCorta(t.fecha)} a las ${hora12(t.hora)}. El paciente lo ve en su portal y usted puede enviárselo por WhatsApp o correo.`, aceptar: "Crear y abrir" }))) return;
+    setCreandoVideo(t.id);
+    const r = await crearVideollamada({ data: { turnoId: t.id, paciente: t.paciente, fecha: t.fecha } }).catch((e: Error) => ({ ok: false as const, error: e.message }));
+    setCreandoVideo(null);
+    if (!r.ok) return void toast.error(r.error);
+    const url = `${location.origin}/video?s=${r.sala}&k=${r.clave}`;
+    setTurnos((p) => p.map((x) => (x.id === t.id ? { ...x, video: { url, creado: new Date().toISOString(), por: yo?.nombre ?? "" } } : x)));
+    log("Teleconsulta creada", `${t.paciente} · ${fechaCorta(t.fecha)} ${hora12(t.hora)}`);
+    window.open(url, "_blank", "noopener");
+    if (t.email && (await preguntar({ titulo: "¿Enviar el enlace por correo?", texto: `Se envía a ${t.email} con las instrucciones para entrar.`, aceptar: "Enviar" }))) {
+      const c = await enviarVideollamadaCorreo({ data: { url, para: t.email, paciente: t.paciente, cuando: `${fechaCorta(t.fecha)} a las ${hora12(t.hora)}`, doctor: t.doctor } }).catch((e: Error) => ({ ok: false as const, error: e.message }));
+      if (c.ok) toast.success(c.prueba ? `Correo en modo prueba: llegó a ${c.prueba}.` : `Enlace enviado a ${c.para}.`);
+      else toast.error(c.error);
+    }
+  };
+
   const FilaPaciente = ({ t, ahoraEs }: { t: Turno; ahoraEs: boolean }) => (
     <div className={`group relative flex items-center gap-3 rounded-2xl border p-3 transition-all ${ahoraEs ? "border-transparent bg-[rgba(var(--acc),.08)] ring-2 ring-[rgba(var(--acc),.5)]" : t.estado === "Atendido" ? "border-border/60 bg-secondary/30" : "border-border bg-card hover:shadow-md"}`}>
       <span className={`absolute inset-y-3 left-0 w-1 rounded-r-full ${ESTADO_DOT[t.estado]}`} />
@@ -315,6 +336,11 @@ function AgendaDia({ turnos, setTurnos, log, onCargaManual, irHorarios }: { turn
           <button onClick={() => cambiar(t, "Atendido")} className="rounded-lg bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100">Atendido</button>
         )}
         {t.estado === "Atendido" && <span className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-emerald-700"><Check className="size-3" /> Atendido</span>}
+        {t.estado !== "Atendido" && (
+          <button onClick={() => void teleconsulta(t)} title={t.video ? "Abrir la videollamada" : "Crear teleconsulta (videollamada)"} aria-label="Videollamada" className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold transition ${t.video ? "bg-violet-50 text-violet-700 hover:bg-violet-100" : "text-muted-foreground opacity-70 hover:bg-violet-50 hover:text-violet-700 group-hover:opacity-100"}`}>
+            {creandoVideo === t.id ? <Loader2 className="size-3.5 animate-spin" /> : <Video className="size-3.5" />}{t.video ? " Video" : ""}
+          </button>
+        )}
         {t.telefono && (
           <a href={waDe(t.telefono, `Hola ${t.paciente.split(" ")[0]}, le escribimos del Centro HEGO por su cita del ${fechaCorta(t.fecha)} a las ${hora12(t.hora)}.`)} target="_blank" rel="noreferrer" aria-label="WhatsApp" className="rounded-lg p-1.5 text-emerald-600 opacity-60 transition-opacity hover:bg-emerald-50 group-hover:opacity-100">
             <Send className="size-3.5" />

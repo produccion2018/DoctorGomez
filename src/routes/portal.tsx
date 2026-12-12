@@ -56,6 +56,7 @@ import {
   ShieldAlert,
   History,
   ArrowRight,
+  Video,
 } from "lucide-react";
 import { toast } from "sonner";
 import { confirmar } from "@/components/confirmar";
@@ -901,6 +902,9 @@ function FilaTurno({ t, onCancelar }: { t: TurnoClinica; onCancelar?: () => void
           <p className="text-xs text-muted-foreground first-letter:uppercase">{fechaTxt(t.fecha)}</p>
         </div>
         <Pastilla tono={ESTADO_T[t.estado]}>{t.estado === "Pendiente" ? "A confirmar" : t.estado}</Pastilla>
+        {t.video && (t.estado === "Pendiente" || t.estado === "Confirmado") && t.fecha >= hoyIso() && (
+          <a href={t.video.url.replace(/^https?:\/\/[^/]+/, "")} className="inline-flex h-9 items-center gap-2 rounded-xl bg-emerald-600 px-3.5 text-sm font-semibold text-white shadow-[0_10px_20px_-10px_rgba(5,150,105,.9)] transition hover:bg-emerald-700"><Video className="size-4" /> {t.fecha === hoyIso() ? "Entrar a la videollamada" : "Videollamada"}</a>
+        )}
         {onCancelar && (t.estado === "Pendiente" || t.estado === "Confirmado") && (
           <div className="flex gap-1">
             <Button variant="ghost" size="sm" onClick={() => descargarICS(t)} className="rounded-lg"><CalendarPlus className="size-4" /> Agendar</Button>
@@ -980,6 +984,7 @@ function Inicio({ ctx }: { ctx: Ctx }) {
                     <p className="mt-0.5 text-sm font-semibold text-sky-200 first-letter:uppercase">{fechaTxt(p0.fecha)} · {hora12(p0.hora)}</p>
                   </div>
                 </div>
+                {p0.video && <a href={p0.video.url.replace(/^https?:\/\/[^/]+/, "")} className="mt-4 flex items-center justify-center gap-2 rounded-xl bg-emerald-500 py-2.5 text-sm font-semibold text-white shadow-lg transition hover:bg-emerald-600"><Video className="size-4" /> {p0.fecha === hoy ? "Entrar a la videollamada" : "Ver enlace de la videollamada"}</a>}
                 <div className="mt-4 grid grid-cols-2 gap-2">
                   <button onClick={() => descargarICS(p0)} className="flex items-center justify-center gap-1.5 rounded-xl bg-white/10 py-2 text-xs font-semibold ring-1 ring-white/15 transition hover:bg-white/20"><CalendarCheck className="size-3.5" /> A mi calendario</button>
                   {sitio.direccion ? <a href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(sitio.direccion)}`} target="_blank" rel="noreferrer" className="flex items-center justify-center gap-1.5 rounded-xl bg-white/10 py-2 text-xs font-semibold ring-1 ring-white/15 transition hover:bg-white/20"><MapPin className="size-3.5" /> Cómo llegar</a>

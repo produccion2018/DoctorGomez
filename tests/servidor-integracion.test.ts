@@ -316,3 +316,42 @@ describe("citas", () => {
     expect(n[0]!.n).toBe(1);
   });
 });
+
+describe("Teleconsulta (videollamada)", () => {
+  it("el médico crea la sala, el paciente entra con el enlace y se pasan las señales", async () => {
+    await entrarComo("alonso");
+    const r = await S.crearVideollamada({ data: { paciente: "Paciente Ficticio", fecha: "2030-01-01" } });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.url).toContain(`/video?s=${r.sala}&k=${r.clave}`);
+    // El paciente no tiene sesión: entra solo con el enlace
+    h.jar.clear();
+    const e = await S.videoEntrar({ data: { sala: r.sala, clave: r.clave } });
+    expect(e.ok).toBe(true);
+    if (e.ok) { expect(e.paciente).toBe("Paciente Ficticio"); expect(e.personal).toBeNull(); expect(e.ice.length).toBeGreaterThan(0); }
+    // Clave equivocada: rechazada
+    expect((await S.videoEntrar({ data: { sala: r.sala, clave: "0".repeat(32) } })).ok).toBe(false);
+    expect((await S.videoSenal({ data: { sala: r.sala, clave: "0".repeat(32), de: "pacienteaaa", tipo: "hola" } })).ok).toBe(false);
+    // Señales
+    const ini = await S.videoLeer({ data: { sala: r.sala, clave: r.clave, de: "medicobbbb", desde: 0 } });
+    expect(ini.ok).toBe(true);
+    const desde = ini.ok ? Math.max(0, ...ini.senales.map((x) => x.id)) : 0;
+    expect((await S.videoSenal({ data: { sala: r.sala, clave: r.clave, de: "pacienteaaa", tipo: "hola" } })).ok).toBe(true);
+    expect((await S.videoSenal({ data: { sala: r.sala, clave: r.clave, de: "pacienteaaa", para: "medicobbbb", tipo: "offer", datos: JSON.stringify({ type: "offer", sdp: "v=0" }) } })).ok).toBe(true);
+    expect((await S.videoSenal({ data: { sala: r.sala, clave: r.clave, de: "pacienteaaa", para: "otropeer01", tipo: "ice", datos: "{}" } })).ok).toBe(true);
+    expect((await S.videoSenal({ data: { sala: r.sala, clave: r.clave, de: "pacienteaaa", tipo: "malo" } })).ok).toBe(false);
+    const l = await S.videoLeer({ data: { sala: r.sala, clave: r.clave, de: "medicobbbb", desde } });
+    expect(l.ok).toBe(true);
+    if (l.ok) {
+      expect(l.senales.map((x) => x.tipo)).toEqual(["hola", "offer"]); // la señal para otro participante no le llega
+      expect(JSON.parse(l.senales[1]!.datos!)).toEqual({ type: "offer", sdp: "v=0" });
+    }
+    // El propio emisor no recibe sus señales
+    const yo = await S.videoLeer({ data: { sala: r.sala, clave: r.clave, de: "pacienteaaa", desde } });
+    expect(yo.ok && yo.senales.filter((x) => x.tipo !== "marca").length).toBe(0);
+  });
+  it("solo el personal con sesión puede crear salas", async () => {
+    h.jar.clear();
+    expect((await S.crearVideollamada({ data: {} })).ok).toBe(false);
+  });
+});
