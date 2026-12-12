@@ -896,3 +896,37 @@
 :root:not(.dark) .saas .pn-side nav button:not(.pn-nav-on) svg { color: rgba(255, 255, 255, 0.75); }
 :root:not(.dark) .saas .pt-side :is(.text-muted-foreground, [class*="text-white/4"], [class*="text-white/5"], [class*="text-white/6"]) { color: rgba(255, 255, 255, 0.8); }
 :root:not(.dark) .saas .pt-side [class*="from-rose-500"] { background-color: #3B5BC0; }
+
+/* ═══════════════════════════════════════════════════════════════════════
+   PORTAL DEL PACIENTE · tema premium (modo claro)
+   Usa la misma paleta de marca que el panel (.saas) pero SIN aplanar
+   degradés, sombras, fotos ni colores: el portal es la cara de la clínica.
+   ═══════════════════════════════════════════════════════════════════════ */
+:root:not(.dark) .pt-prem {
+  --acc: 30, 58, 138 !important;
+  --deep: #1E3A8A;
+  --deep-foreground: #FFFFFF;
+  --clinic: #1E3A8A;
+  --background: #F3F6FB;
+  --foreground: #0F172A;
+  --card: #FFFFFF;
+  --card-foreground: #0F172A;
+  --popover: #FFFFFF;
+  --popover-foreground: #0F172A;
+  --primary: #1E3A8A;
+  --primary-foreground: #FFFFFF;
+  --secondary: #F1F5F9;
+  --secondary-foreground: #1E3A8A;
+  --muted: #F1F5F9;
+  --muted-foreground: #475569;
+  --accent: #EEF2FB;
+  --accent-foreground: #1E3A8A;
+  --border: #E2E8F0;
+  --input: #CBD5E1;
+  --ring: #1E3A8A;
+  font-family: "Inter", system-ui, sans-serif;
+  color: #0F172A;
+  line-height: 1.5;
+}
+:root:not(.dark) .pt-prem :is(.font-display, .font-sans, h1, h2, h3, h4, h5, h6, button, input, textarea, select) { font-family: "Inter", system-ui, sans-serif; }
+.pt-prem :is(h1, h2, h3) { letter-spacing: -0.015em; }

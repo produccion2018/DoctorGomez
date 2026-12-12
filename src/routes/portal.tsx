@@ -46,6 +46,16 @@ import {
   BellRing,
   BellOff,
   Pencil,
+  ClipboardList,
+  MapPin,
+  Phone,
+  Sparkles,
+  Siren,
+  Printer,
+  Droplet,
+  ShieldAlert,
+  History,
+  ArrowRight,
 } from "lucide-react";
 import { toast } from "sonner";
 import { confirmar } from "@/components/confirmar";
@@ -101,7 +111,7 @@ import {
   type DatosSitio,
   sitioDe,
   leerDato, ocupadosServidor, salirPortal,
-  KEY_DOCUMENTOS, CATEGORIAS_DOC, subirDocumento, abrirDocumento, borrarDocumento, type DocumentoPaciente } from "@/lib/auth-local";
+  KEY_DOCUMENTOS, CATEGORIAS_DOC, subirDocumento, abrirDocumento, borrarDocumento, type DocumentoPaciente, KEY_RECETAS, type Receta } from "@/lib/auth-local";
 import heroDoctors from "@/assets/hero-doctors.jpg";
 
 import logoClinica from "@/assets/logo.png";
@@ -126,7 +136,7 @@ export const Route = createFileRoute("/portal")({
 /* Utilidades                                                              */
 /* ===================================================================== */
 
-type Seccion = "inicio" | "turnos" | "mdpa" | "controles" | "medicacion" | "estudios" | "pagos" | "autorizaciones" | "ficha";
+type Seccion = "inicio" | "turnos" | "mdpa" | "controles" | "medicacion" | "recetas" | "estudios" | "pagos" | "autorizaciones" | "ficha";
 type Tono = "verde" | "ambar" | "naranja" | "rojo" | "critico" | "azul" | "violeta" | "gris";
 
 /** Secciones visibles pero deshabilitadas para el paciente (preparadas para una etapa futura). */
@@ -138,6 +148,7 @@ const SECCIONES: { id: Seccion; label: string; icon: LucideIcon; grupo: string }
   { id: "mdpa", label: "Monitoreo de presión", icon: HeartPulse, grupo: "Mi salud" },
   { id: "controles", label: "Signos vitales", icon: Gauge, grupo: "Mi salud" },
   { id: "medicacion", label: "Medicación", icon: Pill, grupo: "Mi salud" },
+  { id: "recetas", label: "Mis recetas", icon: ClipboardList, grupo: "Mi salud" },
   { id: "estudios", label: "Estudios y resultados", icon: FileText, grupo: "Mi salud" },
   { id: "pagos", label: "Mis pagos", icon: Wallet, grupo: "Trámites" },
   { id: "autorizaciones", label: "Autorizaciones", icon: ShieldCheck, grupo: "Trámites" },
@@ -301,7 +312,7 @@ function Login({ onOk }: { onOk: (id: string) => void }) {
   };
 
   return (
-    <div className="saas grid min-h-screen bg-background lg:grid-cols-[1.1fr_1fr]">
+    <div className="pt-prem grid min-h-screen bg-background lg:grid-cols-[1.1fr_1fr]">
       <div className="relative hidden overflow-hidden bg-deep lg:block">
         <img src={heroDoctors} alt="" className="hero-kenburns absolute inset-0 size-full object-cover opacity-45" />
         <div className="absolute inset-0 bg-gradient-to-br from-deep via-deep/80 to-deep/30" />
@@ -380,6 +391,7 @@ type Ctx = {
   estudios: Estudio[];
   informes: ItemEstudio[];
   cobros: Cobro[];
+  recetas: Receta[];
   mdpa: MonitoreoMdpa[];
   setMdpa: (fn: (p: MonitoreoMdpa[]) => MonitoreoMdpa[]) => void;
   ir: (s: Seccion) => void;
@@ -401,6 +413,7 @@ function Interior({ paciente, onSalir, vista = false }: { paciente: PacientePort
   const [todosDocs] = useDato<DocumentoPaciente[]>(KEY_DOCUMENTOS, []);
   const [todosCob] = useDato<Cobro[]>(KEY_COBROS, []);
   const [todosMdpa, setMdpa] = useDato<MonitoreoMdpa[]>(KEY_MDPA, []);
+  const [todasR] = useDato<Receta[]>(KEY_RECETAS, []);
 
   const id = paciente.id;
   const ctx: Ctx = {
@@ -420,6 +433,7 @@ function Interior({ paciente, onSalir, vista = false }: { paciente: PacientePort
       todosDocs.filter((d) => d.pacienteId === id),
     ),
     cobros: todosCob.filter((c) => !c.anulado && (c.pacienteId === id || (!!c.dni && c.dni === paciente.dni))),
+    recetas: todasR.filter((r) => r.pacienteId === id && !r.anulada).sort((a, b) => b.fecha.localeCompare(a.fecha)),
     mdpa: todosMdpa.filter((m) => m.pacienteId === id).sort((a, b) => b.creado.localeCompare(a.creado)),
     setMdpa,
     ir: (s) => {
@@ -445,62 +459,72 @@ function Interior({ paciente, onSalir, vista = false }: { paciente: PacientePort
   const badge = (s: Seccion) =>
     s === "pagos" ? (ctx.cobros.some((c) => saldoDe(c) > 0) ? 1 : 0) : 0;
 
+  const sitio = sitioDe(leerDato(KEY_SITIO, {}));
   const interiorSidebar = (
     <>
-          <div className="flex items-center justify-between gap-2 px-6 pb-4 pt-6"><Link to="/" className="flex items-center gap-2.5">
-            <span className="flex size-10 items-center justify-center overflow-hidden rounded-xl bg-white shadow-lg ring-1 ring-black/5"><img src={logoClinica} alt="" className="size-full object-cover" /></span>
-            <span className="leading-tight"><span className="block text-sm font-bold">HEGO</span><span className="block text-[11px] uppercase tracking-[0.2em] text-muted-foreground">Portal del paciente</span></span>
-          </Link><button onClick={() => setMenu(false)} aria-label="Cerrar menú" className="rounded-lg p-2 text-muted-foreground hover:bg-secondary lg:hidden"><X className="size-5" /></button></div>
-          <div className="mx-4 flex items-center gap-3 rounded-2xl border border-border/60 bg-background/60 p-3 dark:bg-white/5">
-            <span className="flex size-11 items-center justify-center rounded-xl bg-gradient-to-br from-rose-500 to-violet-600 text-sm font-bold text-white shadow-md">{iniciales}</span>
-            <div className="min-w-0">
-              <p className="truncate text-sm font-semibold">{paciente.nombre}</p>
-              <p className="text-xs text-muted-foreground">C.C. {paciente.dni}</p>
-            </div>
+      <div className="flex items-center justify-between gap-2 px-5 pb-5 pt-6">
+        <Link to="/" className="flex items-center gap-3">
+          <span className="flex size-11 items-center justify-center overflow-hidden rounded-2xl bg-white shadow-[0_8px_20px_-8px_rgba(15,35,80,.45)] ring-1 ring-slate-200/80"><img src={logoClinica} alt="" className="size-full object-cover" /></span>
+          <span className="leading-tight"><span className="block font-display text-[15px] font-semibold tracking-tight text-slate-900 dark:text-white">HEGO</span><span className="block text-[10.5px] font-semibold uppercase tracking-[0.22em] text-sky-700/80 dark:text-sky-300/80">Portal del paciente</span></span>
+        </Link>
+        <button onClick={() => setMenu(false)} aria-label="Cerrar menú" className="rounded-lg p-2 text-muted-foreground hover:bg-secondary lg:hidden"><X className="size-5" /></button>
+      </div>
+      <button onClick={() => { ctx.ir("ficha"); setMenu(false); }} className="group mx-4 flex items-center gap-3 rounded-2xl bg-gradient-to-br from-slate-50 to-sky-50/70 p-3 text-left ring-1 ring-slate-200/80 transition hover:ring-sky-300 dark:from-white/[.04] dark:to-white/[.02] dark:ring-white/10">
+        <span className="relative flex size-11 items-center justify-center rounded-xl bg-gradient-to-br from-[#1E3A8A] to-sky-500 text-sm font-bold text-white shadow-md">{iniciales}<span className="absolute -bottom-0.5 -right-0.5 size-3 rounded-full bg-emerald-400 ring-2 ring-white dark:ring-[#0b1324]" /></span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-sm font-semibold text-slate-900 dark:text-white">{paciente.nombre}</span>
+          <span className="block text-xs text-muted-foreground">C.C. {paciente.dni}{paciente.ficha?.obraSocial ? ` · ${paciente.ficha.obraSocial}` : ""}</span>
+        </span>
+        <ChevronRight className="size-4 text-muted-foreground transition group-hover:translate-x-0.5" />
+      </button>
+      <nav className="pn-noscroll mt-5 flex-1 space-y-5 overflow-y-auto px-3 pb-4" style={{ scrollbarWidth: "none" }}>
+        {grupos.map((g) => (
+          <div key={g}>
+            <p className="px-3 pb-1.5 text-[10.5px] font-bold uppercase tracking-[0.22em] text-slate-400 dark:text-white/40">{g}</p>
+            {SECCIONES.filter((s) => s.grupo === g).map((s) => {
+              const on = sec === s.id;
+              const n = badge(s.id);
+              if (DESHABILITADAS.includes(s.id))
+                return (
+                  <div key={s.id} aria-disabled="true" className="mb-0.5 flex w-full cursor-default select-none items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium text-slate-400 dark:text-white/30">
+                    <s.icon className="size-[18px]" />
+                    <span className="flex-1 text-left">{s.label}</span>
+                    <span className="rounded-full bg-slate-100 px-1.5 py-0.5 text-[9.5px] font-bold uppercase tracking-wider text-slate-400 dark:bg-white/5">Pronto</span>
+                  </div>
+                );
+              return (
+                <button key={s.id} onClick={() => { ctx.ir(s.id); setMenu(false); }}
+                  className={`group relative mb-0.5 flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-all ${on ? "bg-[#1E3A8A] text-white shadow-[0_12px_24px_-12px_rgba(30,58,138,.9)] dark:bg-sky-500/90" : "text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-white/65 dark:hover:bg-white/5 dark:hover:text-white"}`}>
+                  <span className={`flex size-8 items-center justify-center rounded-lg transition ${on ? "bg-white/15" : "bg-slate-100 text-slate-500 group-hover:bg-white group-hover:text-[#1E3A8A] group-hover:shadow-sm dark:bg-white/5 dark:text-white/60"}`}><s.icon className="size-[17px]" /></span>
+                  <span className="flex-1 text-left">{s.label}</span>
+                  {s.id === "recetas" && ctx.recetas.length > 0 && !on && <span className="rounded-full bg-sky-100 px-1.5 text-[11px] font-bold text-sky-700 dark:bg-sky-500/15 dark:text-sky-300">{ctx.recetas.length}</span>}
+                  {n > 0 && <span className={`rounded-full px-1.5 text-[11px] font-bold ${on ? "bg-white/25" : "bg-amber-400 text-amber-950"}`}>!</span>}
+                </button>
+              );
+            })}
           </div>
-          <nav className="pn-noscroll mt-4 flex-1 space-y-5 overflow-y-auto px-3 pb-4" style={{ scrollbarWidth: "none" }}>
-            {grupos.map((g) => (
-              <div key={g}>
-                <p className="px-3 pb-1.5 text-[11px] font-semibold uppercase tracking-[0.2em] text-muted-foreground/70">{g}</p>
-                {SECCIONES.filter((s) => s.grupo === g).map((s) => {
-                  const on = sec === s.id;
-                  const n = badge(s.id);
-                  if (DESHABILITADAS.includes(s.id))
-                    return (
-                      <div key={s.id} aria-disabled="true" className="mb-0.5 flex w-full cursor-default select-none items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium text-muted-foreground">
-                        <s.icon className="size-[18px]" />
-                        <span className="flex-1 text-left">{s.label}</span>
-                      </div>
-                    );
-                  return (
-                    <button key={s.id} onClick={() => { ctx.ir(s.id); setMenu(false); }}
-                      className={`group mb-0.5 flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-all ${on ? "bg-gradient-to-r from-sky-500 to-blue-600 text-white shadow-[0_10px_24px_-10px_rgba(14,165,233,.8)]" : "text-muted-foreground hover:bg-secondary hover:text-foreground dark:hover:bg-white/5"}`}>
-                      <s.icon className={`size-[18px] ${on ? "" : "transition-transform group-hover:scale-110"}`} />
-                      <span className="flex-1 text-left">{s.label}</span>
-                      {n > 0 && <span className={`rounded-full px-1.5 text-[11px] font-bold ${on ? "bg-white/25" : "bg-amber-400 text-amber-950"}`}>{s.id === "pagos" ? "!" : n}</span>}
-                    </button>
-                  );
-                })}
-              </div>
-            ))}
-          </nav>
-          <div className="space-y-2 border-t border-border/60 p-4">
-            <a href={waLink(`Hola, soy ${paciente.nombre} (C.C. ${paciente.dni}). Tengo una consulta.`)} target="_blank" rel="noreferrer" className="flex items-center gap-2 rounded-xl bg-[#25D366]/10 px-3 py-2.5 text-sm font-semibold text-emerald-700 transition-colors hover:bg-[#25D366]/20 dark:text-emerald-300">
-              <MessageCircle className="size-4" /> Escribir a la clínica
-            </a>
-            {!vista && <InstalarApp nombre="la app" className="w-full justify-center" />}
-            <button onClick={onSalir} className="flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-rose-500/10 hover:text-rose-600"><LogOut className="size-4" /> Salir</button>
-          </div>
-            </>
+        ))}
+      </nav>
+      <div className="space-y-2 p-4">
+        <div className="rounded-2xl bg-gradient-to-br from-[#0b1d4a] to-[#1E3A8A] p-4 text-white shadow-[0_20px_40px_-20px_rgba(15,35,80,.9)]">
+          <p className="flex items-center gap-2 text-sm font-semibold"><Sparkles className="size-4 text-sky-300" /> ¿Necesita ayuda?</p>
+          <p className="mt-1 text-xs text-white/70">Escríbanos y le respondemos en horario de atención.</p>
+          <a href={waLink(`Hola, soy ${paciente.nombre} (C.C. ${paciente.dni}). Tengo una consulta.`)} target="_blank" rel="noreferrer" className="mt-3 flex items-center justify-center gap-2 rounded-xl bg-white py-2 text-sm font-semibold text-[#1E3A8A] transition hover:bg-sky-50"><MessageCircle className="size-4" /> Escribir a la clínica</a>
+          {sitio.telefono && <a href={`tel:${sitio.telefono.replace(/[^\d+]/g, "")}`} className="mt-2 flex items-center justify-center gap-2 text-xs font-semibold text-white/80 hover:text-white"><Phone className="size-3.5" /> {sitio.telefono}</a>}
+        </div>
+        {!vista && <InstalarApp nombre="la app" className="w-full justify-center" />}
+        <button onClick={onSalir} className="flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-rose-500/10 hover:text-rose-600"><LogOut className="size-4" /> Salir</button>
+      </div>
+    </>
   );
 
   return (
-    <div className="saas min-h-screen bg-[#f5f7fb] dark:bg-[#070d1a]">
+    <div className="pt-prem min-h-screen bg-[#f3f6fb] dark:bg-[#070d1a]">
       {/* fondo */}
       <div aria-hidden="true" className="pn-fondo pointer-events-none fixed inset-0 overflow-hidden">
-        <div className="absolute -left-40 -top-40 size-[520px] rounded-full bg-sky-400/15 blur-[120px] dark:bg-sky-500/10" />
-        <div className="absolute -right-40 top-1/3 size-[460px] rounded-full bg-rose-400/10 blur-[120px] dark:bg-rose-500/10" />
-        <div className="absolute bottom-0 left-1/3 size-[420px] rounded-full bg-violet-400/10 blur-[120px] dark:bg-violet-500/10" />
+        <div className="absolute -left-40 -top-40 size-[520px] rounded-full bg-sky-300/20 blur-[120px] dark:bg-sky-500/10" />
+        <div className="absolute -right-40 top-1/4 size-[460px] rounded-full bg-indigo-300/15 blur-[120px] dark:bg-indigo-500/10" />
+        <div className="absolute inset-0 bg-[radial-gradient(rgba(30,58,138,.06)_1px,transparent_1px)] [background-size:22px_22px] dark:opacity-30" />
       </div>
 
       {vista && (
@@ -513,7 +537,7 @@ function Interior({ paciente, onSalir, vista = false }: { paciente: PacientePort
 
       <div className="relative lg:grid lg:grid-cols-[272px_1fr]">
         {/* Sidebar (escritorio) */}
-        <aside className={`pt-side dark hidden border-r border-white/10 bg-gradient-to-b from-[#0b1d4a] via-[#0a1838] to-[#081229] text-foreground lg:sticky lg:flex lg:h-screen lg:flex-col dark:bg-white/[0.03] ${vista ? "lg:top-10 lg:h-[calc(100vh-2.5rem)]" : "lg:top-0"}`}>
+        <aside className={`pt-side hidden border-r border-slate-200/80 bg-white/85 text-foreground backdrop-blur-xl lg:sticky lg:flex lg:h-screen lg:flex-col dark:border-white/10 dark:bg-[#0a1222]/90 ${vista ? "lg:top-10 lg:h-[calc(100vh-2.5rem)]" : "lg:top-0"}`}>
           {interiorSidebar}
         </aside>
 
@@ -521,7 +545,7 @@ function Interior({ paciente, onSalir, vista = false }: { paciente: PacientePort
         {menu && (
           <div className="fixed inset-0 z-[80] lg:hidden">
             <div className="absolute inset-0 bg-slate-950/50 backdrop-blur-sm animate-in fade-in duration-200" onClick={() => setMenu(false)} />
-            <aside className="dark absolute inset-y-0 left-0 flex w-[86%] max-w-[320px] flex-col overflow-y-auto bg-gradient-to-b from-[#0b1d4a] via-[#0a1838] to-[#081229] text-foreground shadow-2xl animate-in slide-in-from-left duration-300 dark:bg-[#0b1324]">
+            <aside className="absolute inset-y-0 left-0 flex w-[86%] max-w-[320px] flex-col overflow-y-auto bg-white text-foreground shadow-2xl animate-in slide-in-from-left duration-300 dark:bg-[#0b1324]">
               {interiorSidebar}
             </aside>
           </div>
@@ -535,9 +559,10 @@ function Interior({ paciente, onSalir, vista = false }: { paciente: PacientePort
                 <button onClick={() => setMenu(true)} aria-label="Abrir menú" className="flex size-10 shrink-0 items-center justify-center rounded-xl gradient-deep text-white shadow-md"><Menu className="size-5" /></button>
                 <span className="min-w-0 leading-tight"><span className="block truncate text-sm font-bold">{SECCIONES.find((x) => x.id === sec)?.label}</span><span className="block text-[11px] uppercase tracking-[0.18em] text-muted-foreground">Mi portal</span></span>
               </div>
-              <p className="hidden text-sm text-muted-foreground lg:block">
-                <span className="inline-block first-letter:uppercase">{new Date().toLocaleDateString("es-CO", { weekday: "long", day: "numeric", month: "long" })}</span>
-              </p>
+              <div className="hidden items-center gap-3 lg:flex">
+                <span className="flex size-9 items-center justify-center rounded-xl bg-[#1E3A8A]/8 text-[#1E3A8A] ring-1 ring-[#1E3A8A]/10 dark:bg-sky-400/10 dark:text-sky-300">{(() => { const I = SECCIONES.find((x) => x.id === sec)?.icon ?? Home; return <I className="size-[18px]" />; })()}</span>
+                <span className="leading-tight"><span className="block text-sm font-semibold">{SECCIONES.find((x) => x.id === sec)?.label}</span><span className="block text-xs text-muted-foreground first-letter:uppercase">{new Date().toLocaleDateString("es-CO", { weekday: "long", day: "numeric", month: "long" })}</span></span>
+              </div>
               <div className="relative flex items-center gap-1">
                 <ThemeToggle />
                 <Button variant="ghost" size="icon" onClick={() => setCampana((v) => !v)} aria-label="Avisos" className="relative">
@@ -587,6 +612,7 @@ function Interior({ paciente, onSalir, vista = false }: { paciente: PacientePort
             {sec === "mdpa" && <MonitoreoPresion ctx={ctx} />}
             {sec === "controles" && <Controles ctx={ctx} />}
             {sec === "medicacion" && <Medicacion ctx={ctx} />}
+            {sec === "recetas" && <Recetas ctx={ctx} />}
             {sec === "estudios" && <Estudios ctx={ctx} />}
             {sec === "pagos" && <Pagos ctx={ctx} />}
             {sec === "autorizaciones" && !DESHABILITADAS.includes("autorizaciones") && <Autorizaciones ctx={ctx} />}
@@ -791,8 +817,7 @@ function useAvisos(ctx: Ctx) {
 
 function Tarjeta({ children, className = "" }: { children: ReactNode; className?: string }) {
   return (
-    <div className={`pn-card relative overflow-hidden rounded-3xl border border-white/70 bg-[linear-gradient(165deg,rgba(255,255,255,.97),rgba(244,248,255,.9))] p-6 shadow-[inset_0_1px_0_#fff,0_2px_6px_rgba(15,23,42,.05),0_24px_50px_-24px_rgba(15,35,80,.35)] ring-1 ring-sky-100/80 backdrop-blur-xl dark:border-white/10 dark:bg-none dark:bg-white/[0.04] dark:shadow-none dark:ring-white/10 ${className}`}>
-      <span className="pointer-events-none absolute -right-16 -top-16 size-40 rounded-full bg-sky-400/10 blur-3xl" />
+    <div className={`pn-card relative overflow-hidden rounded-3xl border border-white bg-white p-6 shadow-[0_1px_2px_rgba(15,23,42,.04),0_18px_40px_-28px_rgba(15,35,80,.45)] ring-1 ring-slate-200/70 dark:border-white/10 dark:bg-white/[0.04] dark:shadow-none dark:ring-white/10 ${className}`}>
       <div className="relative">{children}</div>
     </div>
   );
@@ -800,20 +825,19 @@ function Tarjeta({ children, className = "" }: { children: ReactNode; className?
 
 function Titulo({ icon: Icon, titulo, sub, desc, accion }: { icon: LucideIcon; titulo: string; sub?: string; desc?: string; accion?: ReactNode }) {
   return (
-    <div className="relative mb-6 overflow-hidden rounded-[1.75rem] gradient-deep p-6 text-white shadow-[0_30px_60px_-30px_rgba(10,30,80,.8)] sm:p-7">
-      <div className="pn-cross pointer-events-none absolute inset-0 opacity-60" />
-      <div className="pointer-events-none absolute -right-12 -top-16 size-56 rounded-full bg-white/15 blur-3xl" />
-      <Electro latidos={2} grilla={false} className="pointer-events-none absolute inset-x-0 bottom-1 h-9 w-full opacity-60" />
+    <div className="relative mb-6 overflow-hidden rounded-[1.75rem] border border-white bg-white/80 p-6 shadow-[0_1px_2px_rgba(15,23,42,.04),0_20px_50px_-30px_rgba(15,35,80,.35)] ring-1 ring-slate-200/70 backdrop-blur-xl sm:p-7 dark:border-white/10 dark:bg-white/[.04] dark:ring-white/10">
+      <div className="pointer-events-none absolute -right-10 -top-20 size-64 rounded-full bg-gradient-to-br from-sky-300/30 to-indigo-300/20 blur-3xl dark:from-sky-500/15 dark:to-indigo-500/10" />
+      <Electro latidos={2} grilla={false} className="pointer-events-none absolute inset-x-0 bottom-0 h-8 w-full text-sky-500 opacity-[.12]" />
       <div className="relative flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-4">
-          <span className="flex size-12 items-center justify-center rounded-2xl bg-white/15 text-white ring-1 ring-white/30 backdrop-blur"><Icon className="size-5" /></span>
+          <span className="flex size-13 items-center justify-center rounded-2xl bg-gradient-to-br from-[#1E3A8A] to-sky-500 p-3.5 text-white shadow-[0_14px_28px_-12px_rgba(30,58,138,.8)]"><Icon className="size-5" /></span>
           <div>
-            <h1 className="text-3xl leading-tight text-white">{titulo}</h1>
-            {sub && <p className={desc ? "text-base font-semibold text-white/90" : "text-sm text-white/75"}>{sub}</p>}
-            {desc && <p className="text-sm text-white/70">{desc}</p>}
+            <h1 className="text-2xl leading-tight tracking-tight text-slate-900 sm:text-3xl dark:text-white">{titulo}</h1>
+            {sub && <p className={desc ? "text-base font-semibold text-slate-700 dark:text-white/85" : "text-sm text-muted-foreground"}>{sub}</p>}
+            {desc && <p className="text-sm text-muted-foreground">{desc}</p>}
           </div>
         </div>
-        {accion && <div className="[&_a]:!bg-white [&_a]:!text-[#1E3A8A] [&_a]:shadow-lg [&_button]:!bg-white [&_button]:!text-[#1E3A8A] [&_button]:shadow-lg">{accion}</div>}
+        {accion && <div>{accion}</div>}
       </div>
     </div>
   );
@@ -916,49 +940,120 @@ function Inicio({ ctx }: { ctx: Ctx }) {
   const saldo = ctx.cobros.reduce((a, c) => a + saldoDe(c), 0);
   const hora = new Date().getHours();
   const d0 = p0 ? doctorDePanel(p0.doctor) : undefined;
+  const prep = p0 ? preparacionPara(p0.motivo) : undefined;
+  const sitio = sitioDe(leerDato(KEY_SITIO, {}));
+  const ficha = ctx.paciente.ficha;
+  const corta = (iso: string) => new Date(iso.length <= 10 ? `${iso}T12:00:00` : iso).toLocaleDateString("es-CO", { day: "numeric", month: "short" });
+  const actividad = [
+    ...ctx.informes.slice(0, 4).map((e) => ({ k: `e${e.id}`, fecha: e.publicado || e.fecha, titulo: `Resultado: ${e.titulo}`, texto: catInfo(e.cat).label, icon: catInfo(e.cat).icon, tono: catInfo(e.cat).tono, ir: () => ctx.verEstudios(e.cat) })),
+    ...ctx.recetas.slice(0, 3).map((r) => ({ k: `r${r.id}`, fecha: r.fecha, titulo: `Receta N.° ${String(r.numero).padStart(6, "0")}`, texto: `${r.doctor} · ${r.items.map((i) => i.droga).slice(0, 2).join(", ")}`, icon: ClipboardList, tono: "bg-teal-500/10 text-teal-600 dark:text-teal-300", ir: () => ctx.ir("recetas") })),
+    ...ctx.turnos.filter((t) => t.estado === "Atendido").slice(-3).map((t) => ({ k: `t${t.id}`, fecha: t.fecha, titulo: `Consulta atendida`, texto: `${t.motivo.split(" · ")[0]} · ${t.doctor}`, icon: Stethoscope, tono: "bg-sky-500/10 text-sky-600 dark:text-sky-300", ir: () => ctx.ir("turnos") })),
+    ...ctx.cobros.slice(-3).map((c) => ({ k: `c${c.id}`, fecha: c.fecha, titulo: saldoDe(c) > 0 ? `Saldo pendiente ${ars(saldoDe(c))}` : `Pago registrado ${ars(pagadoDe(c))}`, texto: c.concepto, icon: Wallet, tono: saldoDe(c) > 0 ? "bg-amber-500/10 text-amber-600 dark:text-amber-300" : "bg-emerald-500/10 text-emerald-600 dark:text-emerald-300", ir: () => ctx.ir("pagos") })),
+  ].sort((x, y) => y.fecha.localeCompare(x.fecha)).slice(0, 6).map((x) => ({ ...x, cuando: corta(x.fecha) }));
 
   return (
     <div className="space-y-6">
-      {/* Hero */}
-      <div className="relative overflow-hidden rounded-[2rem] gradient-deep p-7 text-white shadow-[0_30px_60px_-30px_rgba(10,30,80,.8)] sm:p-9">
-        <div className="pn-cross pointer-events-none absolute inset-0 opacity-60" />
-        <div className="blob -right-16 -top-16 size-72 bg-white/20" />
-        <Electro latidos={3} grilla={false} className="pointer-events-none absolute inset-x-0 bottom-2 h-12 w-full" />
-        <div className="relative grid gap-8 lg:grid-cols-[1.2fr_1fr] lg:items-center">
+      {/* Bienvenida */}
+      <div className="relative overflow-hidden rounded-[2rem] bg-[#0b1d4a] p-7 text-white shadow-[0_40px_80px_-40px_rgba(10,30,80,.9)] sm:p-9">
+        <img src={heroDoctors} alt="" className="pointer-events-none absolute inset-y-0 right-0 hidden h-full w-[46%] object-cover object-top opacity-35 [mask-image:linear-gradient(to_left,black,transparent)] lg:block" />
+        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(120%_80%_at_0%_0%,rgba(56,189,248,.35),transparent_55%),radial-gradient(80%_60%_at_100%_100%,rgba(99,102,241,.35),transparent_60%)]" />
+        <Electro latidos={3} grilla={false} className="pointer-events-none absolute inset-x-0 bottom-2 h-12 w-full opacity-70" />
+        <div className="relative grid gap-8 lg:grid-cols-[1.25fr_1fr] lg:items-center">
           <div>
-            <p className="text-sm text-white/70">{hora < 12 ? "Buenos días" : hora < 20 ? "Buenas tardes" : "Buenas noches"}</p>
-            <h1 className="text-3xl text-white sm:text-4xl"><span className="capitalize">{ctx.paciente.nombre.split(" ")[0]?.toLowerCase()}</span>, ¿cómo se siente hoy?</h1>
-            <p className="mt-2 max-w-md text-sm text-white/70">Aquí tiene sus citas, sus controles y sus resultados, siempre a mano.</p>
+            <p className="inline-flex items-center gap-2 rounded-full bg-white/10 px-3 py-1 text-xs font-semibold text-sky-100 ring-1 ring-white/15 backdrop-blur"><span className="size-1.5 rounded-full bg-emerald-400" /> {hora < 12 ? "Buenos días" : hora < 20 ? "Buenas tardes" : "Buenas noches"}</p>
+            <h1 className="mt-3 text-3xl leading-tight tracking-tight text-white sm:text-[2.6rem]"><span className="capitalize">{ctx.paciente.nombre.split(" ")[0]?.toLowerCase()}</span>, su salud en un solo lugar</h1>
+            <p className="mt-2 max-w-md text-sm text-white/70">Citas, resultados, recetas y controles de {CLINICA.nombre}, siempre a mano y protegidos.</p>
             <div className="mt-6 flex flex-wrap gap-2">
-              <Button onClick={() => ctx.ir("turnos")} className="rounded-full !bg-white px-5 text-[var(--deep)] hover:!bg-white/90"><CalendarPlus className="size-4" /> Sacar cita</Button>
-              <Button onClick={() => ctx.ir("controles")} variant="outline" className="rounded-full !border-white/30 !bg-white/10 px-5 text-white hover:!bg-white/20 hover:text-white"><Gauge className="size-4" /> Registrar presión</Button>
-              <Button onClick={() => ctx.ir("estudios")} variant="outline" className="rounded-full !border-white/30 !bg-white/10 px-5 text-white hover:!bg-white/20 hover:text-white"><Upload className="size-4" /> Subir laboratorios</Button>
+              <Button onClick={() => ctx.ir("turnos")} className="h-11 rounded-full !bg-white px-5 font-semibold text-[#0b1d4a] shadow-lg hover:!bg-sky-50"><CalendarPlus className="size-4" /> Pedir una cita</Button>
+              <Button onClick={() => ctx.ir("estudios")} variant="outline" className="h-11 rounded-full !border-white/25 !bg-white/10 px-5 text-white backdrop-blur hover:!bg-white/20 hover:text-white"><FileText className="size-4" /> Ver mis resultados</Button>
             </div>
           </div>
-          <div className="rounded-3xl bg-white/10 p-5 ring-1 ring-white/20 backdrop-blur">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-white/60">Próxima cita</p>
+          <div className="rounded-3xl bg-white/[.08] p-5 ring-1 ring-white/15 backdrop-blur-xl">
+            <div className="flex items-center justify-between"><p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-white/60">Próxima cita</p>{p0 && <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-400/20 px-2.5 py-0.5 text-xs font-semibold text-emerald-100"><Clock className="size-3" /> {cuandoFalta(p0.fecha, p0.hora)}</span>}</div>
             {p0 ? (
-              <div className="mt-3 flex items-center gap-4">
-                {d0 && <img src={fotoDoctor(d0.foto)} alt="" className="size-14 rounded-2xl object-cover object-top ring-2 ring-white/30" />}
-                <div className="min-w-0">
-                  <p className="font-semibold">{p0.motivo.split(" · ")[0]}</p>
-                  <p className="text-sm text-white/80 first-letter:uppercase">{fechaTxt(p0.fecha)} · {hora12(p0.hora)}</p>
-                  <p className="mt-1 inline-flex items-center gap-1.5 rounded-full bg-emerald-400/20 px-2.5 py-0.5 text-xs font-semibold text-emerald-100"><Clock className="size-3" /> {cuandoFalta(p0.fecha, p0.hora)}</p>
+              <>
+                <div className="mt-3 flex items-center gap-4">
+                  {d0 ? <img src={fotoDoctor(d0.foto)} alt="" className="size-16 rounded-2xl object-cover object-top ring-2 ring-white/25" /> : <span className="flex size-16 items-center justify-center rounded-2xl bg-white/10 ring-1 ring-white/20"><Stethoscope className="size-6" /></span>}
+                  <div className="min-w-0">
+                    <p className="font-semibold leading-snug">{p0.motivo.split(" · ")[0]}</p>
+                    <p className="text-sm text-white/80">{p0.doctor}</p>
+                    <p className="mt-0.5 text-sm font-semibold text-sky-200 first-letter:uppercase">{fechaTxt(p0.fecha)} · {hora12(p0.hora)}</p>
+                  </div>
                 </div>
-              </div>
+                <div className="mt-4 grid grid-cols-2 gap-2">
+                  <button onClick={() => descargarICS(p0)} className="flex items-center justify-center gap-1.5 rounded-xl bg-white/10 py-2 text-xs font-semibold ring-1 ring-white/15 transition hover:bg-white/20"><CalendarCheck className="size-3.5" /> A mi calendario</button>
+                  {sitio.direccion ? <a href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(sitio.direccion)}`} target="_blank" rel="noreferrer" className="flex items-center justify-center gap-1.5 rounded-xl bg-white/10 py-2 text-xs font-semibold ring-1 ring-white/15 transition hover:bg-white/20"><MapPin className="size-3.5" /> Cómo llegar</a>
+                    : <button onClick={() => ctx.ir("turnos")} className="flex items-center justify-center gap-1.5 rounded-xl bg-white/10 py-2 text-xs font-semibold ring-1 ring-white/15 transition hover:bg-white/20"><CalendarDays className="size-3.5" /> Ver mis citas</button>}
+                </div>
+                {prep && <p className="mt-3 rounded-xl bg-amber-300/15 px-3 py-2 text-xs text-amber-100 ring-1 ring-amber-200/20"><b>Preparación:</b> {prep.pasos[0]}</p>}
+              </>
             ) : (
               <div className="mt-3">
                 <div className="flex items-center gap-3">
                   <div className="flex -space-x-3">
-                    {DOCTORS.slice(0, 2).map((d) => <img key={d.id} src={fotoDoctor(d.foto)} alt="" className="size-11 rounded-2xl object-cover object-top ring-2 ring-white/40" />)}
+                    {DOCTORS.slice(0, 2).map((d) => <img key={d.id} src={fotoDoctor(d.foto)} alt="" className="size-11 rounded-2xl object-cover object-top ring-2 ring-[#0b1d4a]" />)}
                   </div>
                   <p className="text-sm text-white/85">No tiene citas agendadas.<br /><span className="text-white/60">Elija el día y la hora que le queden mejor.</span></p>
                 </div>
-                <button onClick={() => ctx.ir("turnos")} className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-white/15 py-2.5 text-sm font-semibold text-white ring-1 ring-white/25 transition-colors hover:bg-white/25"><CalendarPlus className="size-4" /> Pedir mi cita</button>
+                <button onClick={() => ctx.ir("turnos")} className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-white py-2.5 text-sm font-semibold text-[#0b1d4a] transition-colors hover:bg-sky-50"><CalendarPlus className="size-4" /> Pedir mi cita</button>
               </div>
             )}
           </div>
         </div>
+      </div>
+
+      {/* Accesos rápidos */}
+      <div className="grid grid-cols-4 gap-2 sm:gap-3 lg:grid-cols-8">
+        {([
+          ["turnos", "Citas", CalendarDays, "from-sky-500 to-blue-600", proximos(ctx.turnos).length || ""],
+          ["estudios", "Resultados", FlaskConical, "from-violet-500 to-indigo-600", ctx.informes.length || ""],
+          ["recetas", "Recetas", ClipboardList, "from-teal-500 to-emerald-600", ctx.recetas.length || ""],
+          ["medicacion", "Medicación", Pill, "from-fuchsia-500 to-pink-600", ctx.meds.filter((m) => m.activo).length || ""],
+          ["controles", "Signos vitales", Gauge, "from-rose-500 to-red-600", ""],
+          ["mdpa", "Presión en casa", HeartPulse, "from-orange-500 to-amber-600", ""],
+          ["pagos", "Pagos", Wallet, "from-emerald-500 to-teal-600", saldo > 0 ? "!" : ""],
+          ["ficha", "Mi ficha", UserRound, "from-slate-600 to-slate-800", ""],
+        ] as [Seccion, string, LucideIcon, string, number | string][]).map(([id, l, I, g, n]) => (
+          <button key={id} onClick={() => ctx.ir(id)} className="group relative flex flex-col items-center gap-1.5 rounded-2xl bg-white px-1 py-3 text-center sm:gap-2 sm:p-3.5 shadow-[0_1px_2px_rgba(15,23,42,.04),0_12px_30px_-22px_rgba(15,35,80,.5)] ring-1 ring-slate-200/70 transition hover:-translate-y-0.5 hover:shadow-[0_18px_40px_-20px_rgba(15,35,80,.45)] dark:bg-white/[.04] dark:ring-white/10">
+            <span className={`flex size-11 items-center justify-center rounded-2xl bg-gradient-to-br ${g} text-white shadow-md transition group-hover:scale-105`}><I className="size-5" /></span>
+            <span className="text-[11px] font-semibold leading-tight text-slate-700 sm:text-xs dark:text-white/80">{l}</span>
+            {n !== "" && <span className={`absolute right-2 top-2 min-w-5 rounded-full px-1.5 text-[10.5px] font-bold ${n === "!" ? "bg-amber-400 text-amber-950" : "bg-slate-100 text-slate-600 dark:bg-white/10 dark:text-white/70"}`}>{n}</span>}
+          </button>
+        ))}
+      </div>
+
+      {/* Resumen de salud + actividad */}
+      <div className="grid gap-6 lg:grid-cols-[1fr_1.25fr]">
+        <Tarjeta>
+          <div className="mb-4 flex items-center justify-between gap-3 [&>h2]:mb-0"><Subtitulo icon={ShieldAlert}>Mi resumen de salud</Subtitulo><button onClick={() => ctx.ir("ficha")} className="text-xs font-semibold text-primary hover:underline dark:text-sky-400">Editar</button></div>
+          <div className="grid grid-cols-2 gap-2.5 text-sm">
+            <div className="rounded-2xl bg-rose-50 p-3 ring-1 ring-rose-100 dark:bg-rose-500/10 dark:ring-rose-500/20"><p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-rose-700 dark:text-rose-300"><AlertTriangle className="size-3.5" /> Alergias</p><p className="mt-1 font-medium text-rose-900 dark:text-rose-100">{ficha?.alergias?.trim() || "Ninguna informada"}</p></div>
+            <div className="rounded-2xl bg-sky-50 p-3 ring-1 ring-sky-100 dark:bg-sky-500/10 dark:ring-sky-500/20"><p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-sky-700 dark:text-sky-300"><Droplet className="size-3.5" /> Grupo sanguíneo</p><p className="mt-1 font-medium">{ficha?.grupo || "Sin dato"}</p></div>
+            <div className="col-span-2 rounded-2xl bg-slate-50 p-3 ring-1 ring-slate-200/70 dark:bg-white/[.03] dark:ring-white/10"><p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">Antecedentes</p>
+              {ficha?.antecedentes?.length ? <div className="mt-1.5 flex flex-wrap gap-1.5">{ficha.antecedentes.map((a) => <span key={a} className="rounded-full bg-white px-2.5 py-1 text-xs font-medium ring-1 ring-slate-200 dark:bg-white/5 dark:ring-white/10">{a}</span>)}</div> : <p className="mt-1 text-muted-foreground">Sin antecedentes cargados</p>}
+            </div>
+            <div className="rounded-2xl bg-slate-50 p-3 ring-1 ring-slate-200/70 dark:bg-white/[.03] dark:ring-white/10"><p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">EPS</p><p className="mt-1 font-medium">{ficha?.obraSocial || "Particular"}</p></div>
+            <div className="rounded-2xl bg-slate-50 p-3 ring-1 ring-slate-200/70 dark:bg-white/[.03] dark:ring-white/10"><p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">Contacto de emergencia</p><p className="mt-1 truncate font-medium">{ficha?.emergenciaNombre ? `${ficha.emergenciaNombre}${ficha.emergenciaTel ? ` · ${ficha.emergenciaTel}` : ""}` : "Sin dato"}</p></div>
+          </div>
+          <a href="tel:123" className="mt-3 flex items-center gap-3 rounded-2xl bg-red-600 px-4 py-3 text-white shadow-[0_14px_28px_-14px_rgba(220,38,38,.9)] transition hover:bg-red-700"><Siren className="size-5" /><span className="text-sm"><b className="block">Ante una emergencia, llame al 123</b><span className="text-white/80">Línea nacional de emergencias</span></span></a>
+        </Tarjeta>
+        <Tarjeta>
+          <div className="mb-3 [&>h2]:mb-0"><Subtitulo icon={History}>Actividad reciente</Subtitulo></div>
+          {actividad.length === 0 ? <Vacio icon={History} texto="Aquí verá sus nuevos resultados, recetas, citas y pagos." /> : (
+            <ol className="relative space-y-1 before:absolute before:bottom-3 before:left-[19px] before:top-3 before:w-px before:bg-slate-200 dark:before:bg-white/10">
+              {actividad.map((x) => (
+                <li key={x.k}>
+                  <button onClick={x.ir} className="group relative flex w-full items-center gap-3 rounded-2xl p-2 text-left transition hover:bg-slate-50 dark:hover:bg-white/[.03]">
+                    <span className={`relative z-10 flex size-10 shrink-0 items-center justify-center rounded-xl ring-4 ring-white dark:ring-[#0f1729] ${x.tono}`}><x.icon className="size-[18px]" /></span>
+                    <span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold">{x.titulo}</span><span className="block truncate text-xs text-muted-foreground">{x.texto}</span></span>
+                    <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">{x.cuando}</span>
+                    <ArrowRight className="size-4 shrink-0 text-muted-foreground opacity-0 transition group-hover:opacity-100" />
+                  </button>
+                </li>
+              ))}
+            </ol>
+          )}
+        </Tarjeta>
       </div>
 
       <TarjetaMdpa ctx={ctx} />
@@ -1017,7 +1112,7 @@ function Inicio({ ctx }: { ctx: Ctx }) {
         })}
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-[1.3fr_1fr]">
+      <div className="grid items-start gap-6 lg:grid-cols-[1.3fr_1fr]">
         <Tarjeta>
           <div className="mb-4 flex items-center justify-between">
             <Subtitulo icon={Pill}>Medicación</Subtitulo>
@@ -1081,6 +1176,79 @@ function Inicio({ ctx }: { ctx: Ctx }) {
           </Tarjeta>
         </div>
       </div>
+    </div>
+  );
+}
+
+/* ===================================================================== */
+/* Recetas                                                                 */
+/* ===================================================================== */
+
+function imprimirIndicaciones(r: Receta) {
+  const esc = (t: unknown) => String(t ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
+  const w = window.open("", "_blank", "width=820,height=1000");
+  if (!w) return;
+  w.document.write(`<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Indicaciones · receta ${String(r.numero).padStart(6, "0")}</title><style>body{font-family:system-ui,sans-serif;color:#0f172a;padding:32px;max-width:760px;margin:auto}h1{font-size:20px;margin:0}.m{color:#64748b;font-size:12.5px}.it{border:1px solid #e2e8f0;border-radius:12px;padding:12px 14px;margin-top:10px}.it b{font-size:15px}.av{background:#fef3c7;border-radius:10px;padding:10px 12px;margin-top:12px;font-size:13px}</style></head><body>
+  <h1>${esc(CLINICA.nombre)} · Mis indicaciones</h1><p class="m">Receta N.° ${String(r.numero).padStart(6, "0")} · ${fechaCorta(r.fecha.slice(0, 10))} · ${esc(r.doctor)} · ${esc(r.especialidad)}</p>
+  <p><b>${esc(r.paciente)}</b>${r.dni ? ` · C.C. ${esc(r.dni)}` : ""}</p>
+  ${r.items.map((i) => `<div class="it"><b>${esc(i.droga)}</b> ${esc([i.concentracion, i.presentacion].filter(Boolean).join(" · "))}<br><span>${esc([i.porToma || i.dosis, i.frecuencia, i.horarios, i.via, i.duracion].filter(Boolean).join(" · ") || i.posologia)}</span>${i.indicaciones ? `<br><span class="m">${esc(i.indicaciones)}</span>` : ""}${i.advertencias ? `<br><span class="m">⚠ ${esc(i.advertencias)}</span>` : ""}</div>`).join("")}
+  ${r.indicaciones ? `<p style="margin-top:14px">${esc(r.indicaciones)}</p>` : ""}${r.advertencias ? `<div class="av">${esc(r.advertencias)}</div>` : ""}
+  <p class="m" style="margin-top:18px">Este documento es una guía para el paciente. La receta oficial, firmada por el profesional, es la que entrega la clínica.</p>
+  <script>setTimeout(()=>window.print(),300)</script></body></html>`);
+  w.document.close();
+}
+
+function Recetas({ ctx }: { ctx: Ctx }) {
+  const [abierta, setAbierta] = useState<string | null>(ctx.recetas[0]?.id ?? null);
+  return (
+    <div className="space-y-6">
+      <Titulo icon={ClipboardList} titulo="Mis recetas" sub="Los medicamentos que le indicaron sus médicos, con la forma de tomarlos" />
+      {ctx.recetas.length === 0 ? (
+        <Tarjeta><Vacio icon={ClipboardList} texto="Cuando un médico de la clínica le formule medicamentos, la receta aparecerá aquí." /></Tarjeta>
+      ) : (
+        <div className="space-y-3">
+          {ctx.recetas.map((r) => {
+            const on = abierta === r.id;
+            const nro = String(r.numero).padStart(6, "0");
+            return (
+              <Tarjeta key={r.id} className="!p-0">
+                <button onClick={() => setAbierta(on ? null : r.id)} className="flex w-full flex-wrap items-center gap-4 p-5 text-left">
+                  <span className="flex size-12 items-center justify-center rounded-2xl bg-gradient-to-br from-teal-500 to-emerald-600 text-white shadow-md"><ClipboardList className="size-5" /></span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block font-semibold">Receta N.° {nro} <span className="font-normal text-muted-foreground">· {fechaCorta(r.fecha.slice(0, 10))}</span></span>
+                    <span className="block truncate text-sm text-muted-foreground">{r.doctor} · {r.especialidad} · {r.items.length} medicamento{r.items.length === 1 ? "" : "s"}</span>
+                  </span>
+                  {r.firmada && <Pastilla tono="verde"><ShieldCheck className="size-3" /> Firmada</Pastilla>}
+                  <ChevronDown className={`size-5 text-muted-foreground transition-transform ${on ? "rotate-180" : ""}`} />
+                </button>
+                {on && (
+                  <div className="space-y-3 border-t border-slate-100 p-5 dark:border-white/10">
+                    {r.items.map((i, k) => (
+                      <div key={k} className="flex gap-3 rounded-2xl bg-slate-50 p-4 ring-1 ring-slate-200/70 dark:bg-white/[.03] dark:ring-white/10">
+                        <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-white text-teal-600 ring-1 ring-slate-200 dark:bg-white/5 dark:ring-white/10"><Pill className="size-4" /></span>
+                        <div className="min-w-0 text-sm">
+                          <p className="font-semibold">{i.droga} <span className="font-normal text-muted-foreground">{[i.concentracion, i.presentacion].filter(Boolean).join(" · ")}</span></p>
+                          <p className="mt-0.5">{[i.porToma || i.dosis, i.frecuencia, i.horarios, i.via, i.duracion].filter(Boolean).join(" · ") || i.posologia}</p>
+                          {i.indicaciones && <p className="mt-1 text-muted-foreground">{i.indicaciones}</p>}
+                          {i.advertencias && <p className="mt-1 flex items-start gap-1.5 text-amber-700 dark:text-amber-300"><AlertTriangle className="mt-0.5 size-3.5 shrink-0" /> {i.advertencias}</p>}
+                        </div>
+                      </div>
+                    ))}
+                    {r.indicaciones && <p className="rounded-2xl bg-sky-50 p-3 text-sm ring-1 ring-sky-100 dark:bg-sky-500/10 dark:ring-sky-500/20">{r.indicaciones}</p>}
+                    {r.advertencias && <p className="rounded-2xl bg-amber-50 p-3 text-sm text-amber-900 ring-1 ring-amber-100 dark:bg-amber-500/10 dark:text-amber-200 dark:ring-amber-500/20">{r.advertencias}</p>}
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      <Button variant="outline" className="rounded-xl" onClick={() => imprimirIndicaciones(r)}><Printer className="size-4" /> Imprimir mis indicaciones</Button>
+                      {r.verificacion && <a href={`/verificar?t=${encodeURIComponent(r.verificacion)}`} target="_blank" rel="noreferrer" className="inline-flex h-9 items-center gap-2 rounded-xl px-3 text-sm font-semibold text-primary hover:bg-primary/5 dark:text-sky-400"><ShieldCheck className="size-4" /> Verificar autenticidad</a>}
+                      <Button variant="ghost" className="rounded-xl" onClick={() => ctx.ir("medicacion")}><BellRing className="size-4" /> Recordatorios de tomas</Button>
+                    </div>
+                  </div>
+                )}
+              </Tarjeta>
+            );
+          })}
+          <p className="text-center text-xs text-muted-foreground">No cambie ni suspenda un medicamento sin hablar con su médico. La receta oficial firmada la entrega la clínica.</p>
+        </div>
+      )}
     </div>
   );
 }
