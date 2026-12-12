@@ -68,3 +68,51 @@ describe("copia de seguridad", () => {
     expect(JSON.parse(readFileSync(join(dir, "r.json"), "utf8"))).toEqual(contenido);
   });
 });
+
+describe("respaldo versión 2 y restauración real en una base aislada", () => {
+  const contenido = {
+    version: 1 as const,
+    fecha: "2026-12-12T08:00:00.000Z",
+    tablas: {
+      datos: [{ clave: "gb_sitio", valor: { nombre: "HEGO" }, actualizado: "2026-12-01T00:00:00.000Z", por: "Sistema" }],
+      registros: [
+        { coleccion: "gb_padron", id: "p1", valor: { nombre: "Paciente Ficticio Uno", dni: "900001" }, actualizado: "2026-12-01T00:00:00.000Z" },
+        { coleccion: "gb_evoluciones", id: "e1", valor: { pacienteId: "p1", nota: "Texto ficticio" }, actualizado: "2026-12-01T00:00:00.000Z" },
+      ],
+      usuarios: [{ id: "u1", nombre: "Usuario Ficticio", rol: "personal", area: "Recepción", activo: true, hash: "scrypt$a$b", creado: "2026-01-01T00:00:00.000Z", totp_ok: false }],
+      consecutivos: [{ clave: "Factura|FE", valor: 7 }],
+      auditoria: [{ fecha: "2026-12-01T00:00:00.000Z", usuario: "Sistema", accion: "Prueba", detalle: "" }],
+    },
+  };
+  it("v2 usa scrypt con sal: dos respaldos iguales dan archivos distintos y la cabecera está autenticada", async () => {
+    const r = await import("../src/lib/respaldo.server");
+    const a = r.cifrarV2(contenido, "frase-de-respaldo-larga");
+    const b = r.cifrarV2(contenido, "frase-de-respaldo-larga");
+    expect(a.equals(b)).toBe(false);
+    expect(r.abrirRespaldo(a, "frase-de-respaldo-larga")).toEqual(contenido);
+    expect(() => r.abrirRespaldo(a, "otra-frase")).toThrow();
+    const cabecera = Buffer.from(a);
+    cabecera[14] ^= 1; // "HEGO-RESPALDO-2" alterado
+    expect(() => r.abrirRespaldo(cabecera, "frase-de-respaldo-larga")).toThrow();
+    // los respaldos viejos (v1) se siguen abriendo
+    expect(r.abrirRespaldo(r.cifrar(contenido, r.claveDe("vieja")), "vieja")).toEqual(contenido);
+    expect(r.huellaContenido(contenido)).toMatch(/^[a-f0-9]{64}$/);
+  });
+  it("se restaura completo en un PostgreSQL vacío y aislado (PGlite) y se niega a pisar una base con datos", async () => {
+    const r = await import("../src/lib/respaldo.server");
+    // @ts-expect-error módulo .mjs sin tipos
+    const script = (await import("../scripts/restaurar-respaldo.mjs")) as { abrir: (b: Buffer, t: string) => typeof contenido; cargarEnBase: (q: (t: string, p: unknown[]) => Promise<Record<string, unknown>[]>, c: typeof contenido) => Promise<Record<string, number>> };
+    const { PGlite } = await import("@electric-sql/pglite");
+    const pg = new PGlite();
+    const q = (t: string, p: unknown[]) => pg.query(t, p as never[]).then((x) => x.rows as Record<string, unknown>[]);
+    const archivo = r.cifrarV2(contenido, "frase-de-respaldo-larga");
+    const abierto = script.abrir(archivo, "frase-de-respaldo-larga");
+    const cargado = await script.cargarEnBase(q, abierto);
+    expect(cargado).toEqual({ datos: 1, usuarios: 1, registros: 2, consecutivos: 1, auditoria: 1 });
+    const ev = await q(`SELECT valor FROM registros WHERE coleccion = 'gb_evoluciones' AND id = 'e1'`, []);
+    expect((ev[0]!.valor as { nota: string }).nota).toBe("Texto ficticio");
+    const u = await q(`SELECT area, hash FROM usuarios WHERE id = 'u1'`, []);
+    expect(u[0]).toEqual({ area: "Recepción", hash: "scrypt$a$b" });
+    await expect(script.cargarEnBase(q, abierto)).rejects.toThrow(/ya tiene datos/);
+  });
+});

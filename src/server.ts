@@ -57,6 +57,13 @@ export default {
       return Response.json(r, { status: r.ok ? 200 : 503, headers: { "Cache-Control": "no-store" } });
     }
     if (ruta === "/api/notificaciones") return notificaciones(request);
+    // CSRF: las funciones del servidor solo aceptan pedidos que cambian datos desde el propio sitio
+    if (ruta.startsWith("/_serverFn")) {
+      const { origenValido } = await import("./lib/acceso.server");
+      const host = request.headers.get("x-forwarded-host") ?? request.headers.get("host");
+      if (!origenValido(request.method, { origin: request.headers.get("origin"), host, secFetchSite: request.headers.get("sec-fetch-site") }))
+        return new Response("Origen no permitido", { status: 403, headers: { "Cache-Control": "no-store" } });
+    }
     try {
       const handler = await getServerEntry();
       const response = await handler.fetch(request, env, ctx);
@@ -106,12 +113,19 @@ function conSeguridad(response: Response, ruta: string): Response {
   }
 }
 
+/** Tareas programadas: solo con CRON_SECRET (comparación en tiempo constante). Sin la variable, fallan cerradas. */
+async function cronAutorizado(request: Request): Promise<Response | null> {
+  const { autorizarCron } = await import("./lib/acceso.server");
+  const r = autorizarCron(request.headers.get("authorization"), process.env["CRON_SECRET"]);
+  if (r.ok) return null;
+  if (r.status === 503) console.error("CRON_SECRET no está configurado (mínimo 16 caracteres): la tarea programada no se ejecuta.");
+  return new Response(r.status === 503 ? "Tarea deshabilitada: falta CRON_SECRET" : "No autorizado", { status: r.status, headers: { "Cache-Control": "no-store" } });
+}
+
 /** Recordatorios diarios de citas. Lo llama el cron de Vercel (ver nitro.config.ts). */
 async function recordatorios(request: Request): Promise<Response> {
-  const secreto = process.env["CRON_SECRET"]?.trim();
-  const auth = request.headers.get("authorization") ?? "";
-  const esCron = (request.headers.get("user-agent") ?? "").startsWith("vercel-cron");
-  if (secreto ? auth !== `Bearer ${secreto}` : !esCron) return new Response("No autorizado", { status: 401 });
+  const permiso = await cronAutorizado(request);
+  if (permiso) return permiso;
   try {
     const { enviarRecordatorios } = await import("./lib/avisos.server");
     return Response.json(await enviarRecordatorios());
@@ -123,10 +137,8 @@ async function recordatorios(request: Request): Promise<Response> {
 
 /** Copia de seguridad diaria, cifrada y fuera de Neon. Lo llama el cron de Vercel (ver nitro.config.ts). */
 async function respaldo(request: Request): Promise<Response> {
-  const secreto = process.env["CRON_SECRET"]?.trim();
-  const auth = request.headers.get("authorization") ?? "";
-  const esCron = (request.headers.get("user-agent") ?? "").startsWith("vercel-cron");
-  if (secreto ? auth !== `Bearer ${secreto}` : !esCron) return new Response("No autorizado", { status: 401 });
+  const permiso = await cronAutorizado(request);
+  if (permiso) return permiso;
   try {
     const { hacerRespaldo } = await import("./lib/respaldo.server");
     return Response.json(await hacerRespaldo());
@@ -148,7 +160,8 @@ async function respaldo(request: Request): Promise<Response> {
 async function notificaciones(request: Request): Promise<Response> {
   const clave = process.env["AUTOMATIZACIONES_TOKEN"]?.trim();
   if (!clave) return Response.json({ ok: false, error: "AUTOMATIZACIONES_TOKEN no está configurado." }, { status: 503 });
-  if ((request.headers.get("authorization") ?? "") !== `Bearer ${clave}`) return new Response("No autorizado", { status: 401 });
+  const { secretoIgual } = await import("./lib/acceso.server");
+  if (!secretoIgual(request.headers.get("authorization") ?? "", `Bearer ${clave}`)) return new Response("No autorizado", { status: 401 });
   try {
     const { db } = await import("./lib/db.server");
     const { NOTIFICACIONES, ACTIVAS_POR_DEFECTO } = await import("./lib/notificaciones");

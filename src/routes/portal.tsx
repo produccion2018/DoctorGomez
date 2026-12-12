@@ -1938,7 +1938,7 @@ function SubirResultados({ ctx }: { ctx: Ctx }) {
         <span className="grid size-14 place-items-center rounded-2xl gradient-deep text-white shadow-lg"><Upload className="size-6" /></span>
         <span className="font-semibold">Toque para elegir archivos o tomar una foto</span>
         <span className="text-xs text-muted-foreground">Hasta 10 archivos a la vez · máximo 15 MB cada uno</span>
-        <input type="file" multiple hidden accept="image/*,application/pdf,.pdf,.jpg,.jpeg,.png,.heic,.heif,.webp,.doc,.docx,.xls,.xlsx,.txt,.zip,.dcm" onChange={(e) => { agregar(e.target.files); e.target.value = ""; }} />
+        <input type="file" multiple hidden accept="image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif,application/pdf,.pdf,.jpg,.jpeg,.png,.webp,.gif,.heic,.heif,.doc,.docx,.xls,.xlsx,.txt,.csv,.zip,.dcm" onChange={(e) => { agregar(e.target.files); e.target.value = ""; }} />
       </label>
 
       {archivos.length > 0 && (

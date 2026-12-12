@@ -83,3 +83,64 @@ describe("permisos por área", () => {
     expect(permiteColeccion({}, "Área nueva", "gb_padron", "ver")).toBe(false);
   });
 });
+
+describe("tareas programadas (CRON)", () => {
+  it("fallan cerradas sin CRON_SECRET y no aceptan el User-Agent", async () => {
+    const { autorizarCron } = await import("../src/lib/acceso.server");
+    expect(autorizarCron("Bearer cualquiera", undefined)).toEqual({ ok: false, status: 503 });
+    expect(autorizarCron("Bearer corta", "corta")).toEqual({ ok: false, status: 503 });
+    const s = "secreto-de-cron-largo-123";
+    expect(autorizarCron(null, s)).toEqual({ ok: false, status: 401 });
+    expect(autorizarCron(`Bearer ${s}x`, s)).toEqual({ ok: false, status: 401 });
+    expect(autorizarCron(`Bearer ${s}`, s)).toEqual({ ok: true });
+  });
+  it("el endpoint /api/respaldo rechaza a quien se hace pasar por el cron de Vercel", async () => {
+    delete process.env.CRON_SECRET;
+    const server = (await import("../src/server")).default;
+    const falso = new Request("https://hego.test/api/respaldo", { headers: { "user-agent": "vercel-cron/1.0" } });
+    expect((await server.fetch(falso, {}, {})).status).toBe(503);
+    process.env.CRON_SECRET = "secreto-de-cron-largo-123";
+    const conUA = new Request("https://hego.test/api/recordatorios", { headers: { "user-agent": "vercel-cron/1.0" } });
+    expect((await server.fetch(conUA, {}, {})).status).toBe(401);
+    delete process.env.CRON_SECRET;
+  });
+});
+
+describe("controles de origen y enlaces", () => {
+  it("CSRF: rechaza POST de otro sitio y acepta el propio", async () => {
+    const { origenValido } = await import("../src/lib/acceso.server");
+    expect(origenValido("POST", { origin: "https://hego.test", host: "hego.test" })).toBe(true);
+    expect(origenValido("POST", { origin: "https://malicioso.test", host: "hego.test" })).toBe(false);
+    expect(origenValido("POST", { origin: "null", host: "hego.test" })).toBe(false);
+    expect(origenValido("POST", { secFetchSite: "cross-site", host: "hego.test" })).toBe(false);
+    expect(origenValido("POST", { host: "hego.test" })).toBe(true);
+    expect(origenValido("GET", { origin: "https://malicioso.test", host: "hego.test" })).toBe(true);
+  });
+  it("el link de recuperación nunca usa un dominio que mande el navegador", async () => {
+    const { baseApp } = await import("../src/lib/acceso.server");
+    process.env.APP_URL = "https://hego.example";
+    expect(baseApp("https://atacante.vercel.app")).toBe("https://hego.example");
+    expect(baseApp("https://hego.example")).toBe("https://hego.example");
+    expect(baseApp(undefined)).toBe("https://hego.example");
+    delete process.env.APP_URL;
+  });
+  it("compara secretos en tiempo constante y sin falsos positivos", async () => {
+    const { secretoIgual } = await import("../src/lib/acceso.server");
+    expect(secretoIgual("abc", "abc")).toBe(true);
+    expect(secretoIgual("abc", "abd")).toBe(false);
+    expect(secretoIgual("", "abc")).toBe(false);
+  });
+});
+
+describe("tipos de documento", () => {
+  it("solo admite tipos seguros y la extensión tiene que coincidir", async () => {
+    const { tipoDocumentoSeguro, TIPOS_PARA_MOSTRAR } = await import("../src/lib/permisos");
+    expect(tipoDocumentoSeguro("application/pdf", "lab.pdf")).toBe("application/pdf");
+    expect(tipoDocumentoSeguro("", "foto.JPG")).toBe("image/jpeg");
+    expect(tipoDocumentoSeguro("application/octet-stream", "estudio.dcm")).toBe("application/dicom");
+    for (const [t, n] of [["text/html", "a.html"], ["image/svg+xml", "a.svg"], ["application/pdf", "a.html"], ["text/plain", "a.js"], ["application/octet-stream", "a.exe"], ["application/xml", "a.xml"], ["text/html", "a.pdf"]])
+      expect(tipoDocumentoSeguro(t, n)).toBeNull();
+    expect(TIPOS_PARA_MOSTRAR).not.toContain("image/svg+xml");
+    expect(TIPOS_PARA_MOSTRAR.some((t) => t.includes("html"))).toBe(false);
+  });
+});

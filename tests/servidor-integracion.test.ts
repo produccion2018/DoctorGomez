@@ -1,0 +1,318 @@
+/**
+ * Pruebas de seguridad de punta a punta: ejecutan las funciones reales del servidor (src/lib/servidor.ts)
+ * contra un PostgreSQL aislado y en memoria (PGlite), con el esquema y las migraciones reales de db.server.ts.
+ * Todos los datos son ficticios.
+ */
+import { PGlite } from "@electric-sql/pglite";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+const h = vi.hoisted(() => {
+  const jar = new Map<string, string>();
+  const estado = { ip: "10.0.0.1" };
+  return { jar, estado, pg: null as unknown as import("@electric-sql/pglite").PGlite };
+});
+
+/** Imita el cliente de Neon (plantillas `sql`...``, sql.query y sql.transaction) sobre PGlite. */
+function clienteNeon() {
+  const correr = async (texto: string, params: unknown[]) => (await h.pg.query(texto, params as never[])).rows as Record<string, unknown>[];
+  const sql = ((partes: TemplateStringsArray, ...vals: unknown[]) => {
+    let texto = partes[0]!;
+    vals.forEach((_, i) => (texto += `$${i + 1}${partes[i + 1]}`));
+    return { texto, params: vals, then: (ok: (v: unknown) => unknown, mal: (e: unknown) => unknown) => correr(texto, vals).then(ok, mal) };
+  }) as unknown as Record<string, unknown> & ((...a: unknown[]) => unknown);
+  sql.query = (t: string, p: unknown[] = []) => correr(t, p);
+  sql.transaction = (qs: { texto: string; params: unknown[] }[]) =>
+    h.pg.transaction(async (tx) => {
+      const out: unknown[] = [];
+      for (const q of qs) out.push((await tx.query(q.texto, q.params as never[])).rows);
+      return out;
+    });
+  return sql;
+}
+
+vi.mock("@neondatabase/serverless", () => ({ neon: () => clienteNeon() }));
+vi.mock("@tanstack/react-start", () => ({
+  createServerFn: () => {
+    const b: Record<string, unknown> = {};
+    b.validator = () => b;
+    b.handler = (fn: (o: { data: unknown }) => unknown) => (o?: { data?: unknown }) => fn({ data: o?.data });
+    return b;
+  },
+}));
+vi.mock("@tanstack/react-start/server", () => ({
+  getCookie: (k: string) => h.jar.get(k),
+  setCookie: (k: string, v: string) => h.jar.set(k, v),
+  deleteCookie: (k: string) => h.jar.delete(k),
+  getRequestIP: () => h.estado.ip,
+}));
+
+type S = typeof import("../src/lib/servidor");
+let S: S;
+let A: typeof import("../src/lib/acceso.server");
+let C: typeof import("../src/lib/colecciones.server");
+let D: typeof import("../src/lib/db.server");
+const sqlCrudo = (t: string, p: unknown[] = []) => h.pg.query(t, p as never[]).then((r) => r.rows as Record<string, unknown>[]);
+
+/** Abre una sesión de staff completa (como si ya hubiera pasado los dos pasos). */
+async function entrarComo(id: string) {
+  h.jar.clear();
+  await A.abrirSesion(id);
+}
+async function crearUsuario(id: string, nombre: string, rol: string, area: string | null, clave = "Clave-Prueba-123") {
+  await sqlCrudo(`INSERT INTO usuarios (id, nombre, rol, area, activo, hash, totp_ok) VALUES ($1,$2,$3,$4,true,$5,$6) ON CONFLICT (id) DO UPDATE SET hash = EXCLUDED.hash, totp_ok = EXCLUDED.totp_ok`, [
+    id, nombre, rol, area, D.hashClave(clave), rol === "medico",
+  ]);
+}
+
+beforeAll(async () => {
+  h.pg = new PGlite();
+  process.env.DATABASE_URL = "postgres://prueba-aislada";
+  process.env.CLAVE_RECUPERACION = "CLAVE-MAESTRA-DE-PRUEBA";
+  S = await import("../src/lib/servidor");
+  A = await import("../src/lib/acceso.server");
+  C = await import("../src/lib/colecciones.server");
+  D = await import("../src/lib/db.server");
+  await D.db(); // esquema y migraciones reales
+  await A.sembrarAdmins();
+  await crearUsuario("recep1", "Rosa Recepción", "personal", "Recepción");
+  await crearUsuario("enf1", "Elena Enfermera", "enfermeria", "Enfermería");
+  await sqlCrudo(`UPDATE usuarios SET hash = $1, totp_ok = true WHERE id = 'alonso'`, [D.hashClave("Clave-Medico-123")]);
+}, 60_000);
+
+beforeEach(() => {
+  h.jar.clear();
+  h.estado.ip = `10.0.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}`;
+});
+
+describe("autenticación", () => {
+  it("la primera contraseña de un médico exige la clave de recuperación de la clínica", async () => {
+    const sinClave = await S.crearClaveServidor({ data: { id: "alberto", password: "Clave-Nueva-123" } });
+    expect(sinClave.ok).toBe(false);
+    const mala = await S.crearClaveServidor({ data: { id: "alberto", password: "Clave-Nueva-123", claveInicial: "otra" } });
+    expect(mala.ok).toBe(false);
+    const buena = await S.crearClaveServidor({ data: { id: "alberto", password: "Clave-Nueva-123", claveInicial: "clave-maestra-de-prueba" } });
+    expect(buena.ok).toBe(true);
+    const otraVez = await S.crearClaveServidor({ data: { id: "alberto", password: "Otra-Clave-999", claveInicial: "CLAVE-MAESTRA-DE-PRUEBA" } });
+    expect(otraVez.ok).toBe(false);
+  });
+
+  it("fuerza bruta: 5 contraseñas malas bloquean la cuenta aunque después pongan la correcta", async () => {
+    await crearUsuario("bruta1", "Bruno Bruta", "personal", "Recepción", "La-Correcta-123");
+    for (let i = 0; i < 5; i++) expect((await S.ingresarServidor({ data: { id: "bruta1", password: `mala-${i}` } })).ok).toBe(false);
+    const r = await S.ingresarServidor({ data: { id: "bruta1", password: "La-Correcta-123" } });
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error).toMatch(/Demasiados intentos/);
+  });
+
+  it("límite por conexión: no se pueden probar contraseñas contra muchas cuentas desde la misma IP", async () => {
+    h.estado.ip = "10.9.9.9";
+    let bloqueado = false;
+    for (let i = 0; i < 35; i++) {
+      const r = await S.ingresarServidor({ data: { id: `no-existe-${i}`, password: "x" } });
+      if (!r.ok && /esta conexión/.test(r.error)) bloqueado = true;
+    }
+    expect(bloqueado).toBe(true);
+  });
+
+  it("la sesión se guarda como huella (no el token) y se invalida al salir", async () => {
+    const r = await S.ingresarServidor({ data: { id: "recep1", password: "Clave-Prueba-123" } });
+    expect(r.ok).toBe(true);
+    const token = h.jar.get("gb_sesion")!;
+    expect(token).toMatch(/^[a-f0-9]{64}$/);
+    expect(await sqlCrudo(`SELECT 1 FROM sesiones WHERE token = $1`, [token])).toHaveLength(0);
+    expect(await sqlCrudo(`SELECT 1 FROM sesiones WHERE token = $1`, [A.huellaToken(token)])).toHaveLength(1);
+    expect((await S.sesionServidor())?.usuario.id).toBe("recep1");
+    await S.salirServidor();
+    h.jar.set("gb_sesion", token); // aunque alguien conserve la cookie vieja
+    expect(await S.sesionServidor()).toBeNull();
+  });
+
+  it("sesiones vencidas o inactivas más de 12 horas no sirven", async () => {
+    await entrarComo("recep1");
+    const huella = A.huellaToken(h.jar.get("gb_sesion")!);
+    await sqlCrudo(`UPDATE sesiones SET visto = now() - interval '13 hours' WHERE token = $1`, [huella]);
+    expect(await S.sesionServidor()).toBeNull();
+    await entrarComo("recep1");
+    await sqlCrudo(`UPDATE sesiones SET expira = now() - interval '1 minute' WHERE token = $1`, [A.huellaToken(h.jar.get("gb_sesion")!)]);
+    expect(await S.sesionServidor()).toBeNull();
+  });
+
+  it("las sesiones viejas guardadas en claro se migran a huella sin cerrar la sesión", async () => {
+    await sqlCrudo(`INSERT INTO sesiones (token, usuario_id, expira, huella) VALUES ('token-viejo-en-claro', 'recep1', now() + interval '1 day', false)`);
+    await sqlCrudo(`UPDATE sesiones SET token = encode(sha256(convert_to(token, 'UTF8')), 'hex'), huella = true WHERE huella = false`);
+    h.jar.set("gb_sesion", "token-viejo-en-claro");
+    expect((await S.sesionServidor())?.usuario.id).toBe("recep1");
+  });
+
+  it("cambiar la contraseña cierra las sesiones de otros equipos", async () => {
+    await crearUsuario("cambia1", "Carla Cambio", "personal", "Recepción", "Vieja-Clave-123");
+    await entrarComo("cambia1");
+    const otro = h.jar.get("gb_sesion")!;
+    await entrarComo("cambia1");
+    const r = await S.cambiarClaveServidor({ data: { actual: "Vieja-Clave-123", nueva: "Nueva-Clave-456" } });
+    expect(r.ok).toBe(true);
+    expect(await S.sesionServidor()).not.toBeNull();
+    h.jar.set("gb_sesion", otro);
+    expect(await S.sesionServidor()).toBeNull();
+  });
+
+  it("un código 2FA ya usado no se puede reutilizar", async () => {
+    const secreto = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+    await crearUsuario("dosf1", "Diana Dos Pasos", "personal", "Administración", "Clave-2FA-123");
+    await sqlCrudo(`UPDATE usuarios SET totp = $1, totp_ok = true WHERE id = 'dosf1'`, [secreto]);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(59_000);
+    try {
+      const t1 = await S.ingresarServidor({ data: { id: "dosf1", password: "Clave-2FA-123" } });
+      expect(t1.ok && t1.ticket).toBeTruthy();
+      const ok = await S.verificar2faServidor({ data: { ticket: (t1 as { ticket: string }).ticket, codigo: "287082" } });
+      expect(ok.ok).toBe(true);
+      const t2 = await S.ingresarServidor({ data: { id: "dosf1", password: "Clave-2FA-123" } });
+      const repetido = await S.verificar2faServidor({ data: { ticket: (t2 as { ticket: string }).ticket, codigo: "287082" } });
+      expect(repetido.ok).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("invitaciones vencidas no permiten crear la contraseña", async () => {
+    await sqlCrudo(`INSERT INTO usuarios (id, nombre, rol, area, activo, invitacion, invitacion_expira) VALUES ('inv1','Iván Invitado','personal','Recepción',true,'tok-inv-1', now() - interval '1 day')`);
+    expect(await S.verInvitacion({ data: { id: "inv1", token: "tok-inv-1" } })).toBeNull();
+    expect((await S.aceptarInvitacionServidor({ data: { id: "inv1", token: "tok-inv-1", password: "Clave-Inv-123" } })).ok).toBe(false);
+    await sqlCrudo(`UPDATE usuarios SET invitacion_expira = now() + interval '1 day' WHERE id = 'inv1'`);
+    expect((await S.aceptarInvitacionServidor({ data: { id: "inv1", token: "tok-inv-1", password: "Clave-Inv-123" } })).ok).toBe(true);
+    // y sirve una sola vez
+    expect((await S.aceptarInvitacionServidor({ data: { id: "inv1", token: "tok-inv-1", password: "Otra-Clave-123" } })).ok).toBe(false);
+  });
+});
+
+describe("autorización y separación de datos", () => {
+  it("sin sesión no se lee ni se modifica nada", async () => {
+    expect((await S.leerColeccion({ data: { coleccion: "gb_evoluciones" } })).ok).toBe(false);
+    expect((await S.aplicarCambios({ data: { coleccion: "gb_padron", upserts: [JSON.stringify({ id: "x", nombre: "X" })], borrar: [] } })).ok).toBe(false);
+    expect((await S.guardarDatoServidor({ data: { clave: "gb_permisos", valor: "{}" } })).ok).toBe(false);
+  });
+
+  it("Recepción no ve ni escribe historia clínica ni puede cambiarse los permisos", async () => {
+    await entrarComo("recep1");
+    const r = await S.leerColeccion({ data: { coleccion: "gb_evoluciones" } });
+    expect(r.ok && r.json).toBe("[]");
+    expect((await S.aplicarCambios({ data: { coleccion: "gb_evoluciones", upserts: [JSON.stringify({ id: "ev-x", pacienteId: "p1", texto: "falsa" })], borrar: [] } })).ok).toBe(false);
+    expect((await S.aplicarCambios({ data: { coleccion: "gb_recetas", upserts: [JSON.stringify({ id: "rx-x", pacienteId: "p1" })], borrar: [] } })).ok).toBe(false);
+    const perm = await S.guardarDatoServidor({ data: { clave: "gb_permisos", valor: JSON.stringify({ Recepción: { "Historias clínicas": "editar" } }) } });
+    expect(perm.ok).toBe(false);
+  });
+
+  it("Recepción actualiza pacientes del padrón pero no puede borrarlos", async () => {
+    await entrarComo("recep1");
+    expect((await S.aplicarCambios({ data: { coleccion: "gb_padron", upserts: [JSON.stringify({ id: "pad-1", nombre: "Paciente Ficticio", dni: "900001" })], borrar: [] } })).ok).toBe(true);
+    expect((await S.aplicarCambios({ data: { coleccion: "gb_padron", upserts: [], borrar: ["pad-1"] } })).ok).toBe(false);
+    expect(await C.uno("gb_padron", "pad-1")).not.toBeNull();
+  });
+
+  it("un paciente del portal solo ve y toca lo suyo", async () => {
+    await C.guardar("gb_pacientes", { id: "pa", nombre: "Ana Ficticia", dni: "11111111", codigo: "123456", estado: "Invitado" });
+    await C.guardar("gb_pacientes", { id: "pb", nombre: "Beto Ficticio", dni: "22222222", codigo: "654321", estado: "Invitado" });
+    await C.guardar("gb_recetas", { id: "rx-a", pacienteId: "pa", paciente: "Ana Ficticia", codigo: "AAAA-1111" });
+    await C.guardar("gb_recetas", { id: "rx-b", pacienteId: "pb", paciente: "Beto Ficticio", codigo: "BBBB-2222" });
+    await C.guardar("gb_controles", { id: "ctl-b", pacienteId: "pb", valor: 120 });
+    await C.guardar("gb_documentos", { id: "doc-b", pacienteId: "pb", paciente: "Beto Ficticio", nombre: "lab.pdf", tipo: "application/pdf", acceso: "private", url: "x" });
+    expect((await S.ingresarPacienteServidor({ data: { usuario: "11111111", codigo: "123456" } })).ok).toBe(true);
+    const r = await S.leerColeccion({ data: { coleccion: "gb_recetas" } });
+    expect(r.ok && JSON.parse(r.json).map((x: { id: string }) => x.id)).toEqual(["rx-a"]);
+    const evol = await S.leerColeccion({ data: { coleccion: "gb_evoluciones" } });
+    expect(evol.ok && evol.json).toBe("[]");
+    const robo = await S.aplicarCambios({ data: { coleccion: "gb_controles", upserts: [JSON.stringify({ id: "ctl-b", pacienteId: "pa", valor: 999 })], borrar: [] } });
+    expect(robo.ok).toBe(false);
+    expect((await C.uno("gb_controles", "ctl-b"))?.["valor"]).toBe(120);
+    expect((await S.verDocumentoServidor({ data: { id: "doc-b" } })).ok).toBe(false);
+    expect((await S.aplicarCambios({ data: { coleccion: "gb_audit", upserts: [JSON.stringify({ id: "aud-pac", accion: "falso" })], borrar: [] } })).ok).toBe(false);
+  });
+
+  it("el código de invitación del portal deja de servir cuando el paciente ya tiene contraseña", async () => {
+    await C.guardar("gb_pacientes", { id: "pc", nombre: "Carla Ficticia", dni: "33333333", codigo: "111222", estado: "Activo", clave: D.hashClave("Clave-Portal-123") });
+    expect((await S.ingresarPacienteServidor({ data: { usuario: "33333333", codigo: "111222" } })).ok).toBe(false);
+    expect((await S.ingresarPacienteServidor({ data: { usuario: "33333333", codigo: "Clave-Portal-123" } })).ok).toBe(true);
+  });
+
+  it("personal asignado a una sede no ve ni toca citas de otra sede", async () => {
+    await sqlCrudo(`INSERT INTO datos (clave, valor) VALUES ('gb_sucursales', $1::jsonb) ON CONFLICT (clave) DO UPDATE SET valor = EXCLUDED.valor`, [
+      JSON.stringify([{ id: "s1", nombre: "Sede Norte", personal: ["recep1"] }, { id: "s2", nombre: "Sede Sur", personal: [] }]),
+    ]);
+    await C.guardar("gb_turnos", { id: "t-s1", doctor: "Dr. Uno", fecha: "2030-01-10", hora: "08:00", paciente: "A", estado: "Pendiente", sucursalId: "s1" });
+    await C.guardar("gb_turnos", { id: "t-s2", doctor: "Dr. Dos", fecha: "2030-01-10", hora: "09:00", paciente: "B", estado: "Pendiente", sucursalId: "s2" });
+    await entrarComo("recep1");
+    const r = await S.leerColeccion({ data: { coleccion: "gb_turnos" } });
+    const ids = r.ok ? JSON.parse(r.json).map((x: { id: string }) => x.id) : [];
+    expect(ids).toContain("t-s1");
+    expect(ids).not.toContain("t-s2");
+    const otra = await S.aplicarCambios({ data: { coleccion: "gb_turnos", upserts: [JSON.stringify({ id: "t-s2", doctor: "Dr. Dos", fecha: "2030-01-10", hora: "09:00", paciente: "B", estado: "Cancelado", sucursalId: "s2" })], borrar: [] } });
+    expect(otra.ok).toBe(false);
+    await sqlCrudo(`DELETE FROM datos WHERE clave = 'gb_sucursales'`);
+  });
+});
+
+describe("historia clínica", () => {
+  it("una evolución firmada no se modifica ni se borra; solo se agregan aclaraciones", async () => {
+    await entrarComo("alonso");
+    const ev = { id: "ev-1", pacienteId: "p1", paciente: "Paciente Ficticio", doctor: "Dr. Carlos Alonso Gómez Bolaño", fecha: "2030-01-01T10:00:00Z", nota: "Original" };
+    expect((await S.aplicarCambios({ data: { coleccion: "gb_evoluciones", upserts: [JSON.stringify(ev)], borrar: [] } })).ok).toBe(true);
+    await S.aplicarCambios({ data: { coleccion: "gb_evoluciones", upserts: [JSON.stringify({ ...ev, nota: "ALTERADA" })], borrar: [] } });
+    expect((await C.uno("gb_evoluciones", "ev-1"))?.["nota"]).toBe("Original");
+    await S.aplicarCambios({ data: { coleccion: "gb_evoluciones", upserts: [JSON.stringify({ ...ev, nota: "ALTERADA", aclaraciones: [{ id: "a1", fecha: "x", por: "y", texto: "Corrección" }] })], borrar: [] } });
+    const guardada = await C.uno("gb_evoluciones", "ev-1");
+    expect(guardada?.["nota"]).toBe("Original");
+    expect((guardada?.["aclaraciones"] as unknown[]).length).toBe(1);
+    expect((await S.aplicarCambios({ data: { coleccion: "gb_evoluciones", upserts: [], borrar: ["ev-1"] } })).ok).toBe(false);
+    expect(await C.uno("gb_evoluciones", "ev-1")).not.toBeNull();
+  });
+
+  it("una receta emitida no se cambia ni se borra: solo se anula", async () => {
+    await entrarComo("alonso");
+    const rx = { id: "rx-1", pacienteId: "p1", paciente: "Paciente Ficticio", doctor: "Dr. Carlos Alonso Gómez Bolaño", codigo: "ABCD-2345", items: [{ droga: "Losartán" }] };
+    expect((await S.aplicarCambios({ data: { coleccion: "gb_recetas", upserts: [JSON.stringify(rx)], borrar: [] } })).ok).toBe(true);
+    await S.aplicarCambios({ data: { coleccion: "gb_recetas", upserts: [JSON.stringify({ ...rx, items: [{ droga: "Otro" }], codigo: "ZZZZ-9999" })], borrar: [] } });
+    const g = await C.uno("gb_recetas", "rx-1");
+    expect((g?.["items"] as { droga: string }[])[0]!.droga).toBe("Losartán");
+    expect(g?.["codigo"]).toBe("ABCD-2345");
+    await S.aplicarCambios({ data: { coleccion: "gb_recetas", upserts: [JSON.stringify({ ...rx, anulada: { motivo: "Error de dosis" } })], borrar: [] } });
+    expect((await C.uno("gb_recetas", "rx-1"))?.["anulada"]).toBeTruthy();
+    expect((await S.aplicarCambios({ data: { coleccion: "gb_recetas", upserts: [], borrar: ["rx-1"] } })).ok).toBe(false);
+  });
+
+  it("la auditoría solo crece: ni los médicos pueden cambiarla ni borrarla", async () => {
+    await C.guardar("gb_audit", { id: "aud-1", fecha: "2030-01-01T00:00:00Z", usuario: "Sistema", accion: "Original" });
+    await entrarComo("alonso");
+    await S.aplicarCambios({ data: { coleccion: "gb_audit", upserts: [JSON.stringify({ id: "aud-1", accion: "Borrado de huellas" })], borrar: ["aud-1"] } });
+    expect((await C.uno("gb_audit", "aud-1"))?.["accion"]).toBe("Original");
+  });
+});
+
+describe("documentos", () => {
+  it("rechaza HTML, SVG y ejecutables; acepta PDF", async () => {
+    process.env.CLOUDINARY_URL = "cloudinary://123:secreto@demo";
+    await C.guardar("gb_padron", { id: "pdoc", nombre: "Paciente Documentos", dni: "900002" });
+    await entrarComo("alonso");
+    for (const [nombre, tipo] of [["informe.html", "text/html"], ["dibujo.svg", "image/svg+xml"], ["virus.exe", "application/octet-stream"], ["truco.pdf.html", "application/pdf"]]) {
+      const r = await S.firmarSubidaDocumento({ data: { nombre: nombre!, tipo: tipo!, tamano: 1000, pacienteId: "pdoc" } });
+      expect(r.ok).toBe(false);
+    }
+    const pdf = await S.firmarSubidaDocumento({ data: { nombre: "laboratorio.pdf", tipo: "application/pdf", tamano: 1000, pacienteId: "pdoc" } });
+    expect(pdf.ok).toBe(true);
+    delete process.env.CLOUDINARY_URL;
+  });
+});
+
+describe("citas", () => {
+  it("dos reservas simultáneas del mismo horario: solo una queda", async () => {
+    await entrarComo("alonso");
+    const cita = (id: string) => JSON.stringify({ id, doctor: "Dr. Carlos Alonso Gómez Bolaño", fecha: "2031-03-03", hora: "10:00", paciente: `Paciente ${id}`, estado: "Pendiente" });
+    const rs = await Promise.all([
+      S.aplicarCambios({ data: { coleccion: "gb_turnos", upserts: [cita("c1")], borrar: [] } }),
+      S.aplicarCambios({ data: { coleccion: "gb_turnos", upserts: [cita("c2")], borrar: [] } }),
+    ]);
+    expect(rs.filter((r) => r.ok)).toHaveLength(1);
+    const n = await sqlCrudo(`SELECT count(*)::int AS n FROM registros WHERE coleccion = 'gb_turnos' AND valor->>'fecha' = '2031-03-03' AND valor->>'hora' = '10:00'`);
+    expect(n[0]!.n).toBe(1);
+  });
+});

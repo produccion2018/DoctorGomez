@@ -124,7 +124,8 @@ export const sha256 = (t: string) => createHash("sha256").update(t).digest("hex"
 export async function abrirSesionPaciente(id: string, token: string) {
   const sql = await db();
   await sql`DELETE FROM sesiones_pac WHERE expira < now()`;
-  await sql`INSERT INTO sesiones_pac (token, paciente_id, expira) VALUES (${token}, ${id}, now() + interval '30 days')`;
+  // En la base se guarda solo la huella SHA-256 del token de la cookie
+  await sql`INSERT INTO sesiones_pac (token, paciente_id, expira, huella) VALUES (${sha256(token)}, ${id}, now() + interval '30 days', true)`;
   setCookie(COOKIE_PAC, token, { httpOnly: true, secure: true, sameSite: "lax", path: "/", maxAge: 30 * 24 * 3600 });
 }
 
@@ -132,7 +133,7 @@ export async function pacienteActual(): Promise<Fila | null> {
   const token = getCookie(COOKIE_PAC);
   if (!token) return null;
   const sql = await db();
-  const filas = (await sql`SELECT paciente_id FROM sesiones_pac WHERE token = ${token} AND expira > now()`) as { paciente_id: string }[];
+  const filas = (await sql`SELECT paciente_id FROM sesiones_pac WHERE token = ${sha256(token)} AND expira > now()`) as { paciente_id: string }[];
   if (!filas[0]) return null;
   const p = await uno("gb_pacientes", filas[0].paciente_id);
   return p && p["estado"] !== "Revocado" ? p : null;
@@ -142,7 +143,7 @@ export async function cerrarSesionPaciente() {
   const token = getCookie(COOKIE_PAC);
   if (token) {
     const sql = await db();
-    await sql`DELETE FROM sesiones_pac WHERE token = ${token}`;
+    await sql`DELETE FROM sesiones_pac WHERE token = ${sha256(token)}`;
   }
   deleteCookie(COOKIE_PAC, { path: "/" });
 }

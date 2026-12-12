@@ -285,6 +285,7 @@ function LoginNormal() {
   const [primera, setPrimera] = useState(false);
   const [password, setPassword] = useState("");
   const [password2, setPassword2] = useState("");
+  const [claveInicial, setClaveInicial] = useState("");
   const [show, setShow] = useState(false);
   const [loading, setLoading] = useState(false);
   const [ticket, setTicket] = useState<string | null>(null);
@@ -345,7 +346,7 @@ function LoginNormal() {
     }
     setLoading(true);
     if (primera) {
-      const creada = await crearClave(adminId, password);
+      const creada = await crearClave(adminId, password, claveInicial);
       if (!creada.ok) {
         setLoading(false);
         return void toast.error(creada.error);
@@ -549,6 +550,22 @@ function LoginNormal() {
                     className={inputClass}
                   />
                 </div>
+                <label htmlFor="clave-inicial" className="block pt-2 text-sm font-medium">Clave de recuperación de la clínica</label>
+                <div className="group relative">
+                  <Lock className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground transition-colors group-focus-within:text-primary" />
+                  <input
+                    id="clave-inicial"
+                    type="password"
+                    required
+                    autoComplete="off"
+                    data-libre="1"
+                    placeholder="La guardan los dueños de la clínica"
+                    value={claveInicial}
+                    onChange={(e) => setClaveInicial(e.target.value)}
+                    className={inputClass}
+                  />
+                </div>
+                <p className="text-xs text-muted-foreground">Solo para crear la primera contraseña: confirma que la cuenta es suya.</p>
               </div>
             )}
 

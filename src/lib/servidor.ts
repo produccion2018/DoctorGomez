@@ -20,7 +20,7 @@ const PRIVADOS_MEDICOS = ["gb_permisos", "gb_interop", "gb_facturacion", "gb_tar
 const SOLO_MEDICOS = ["gb_sitio", "gb_agenda", "gb_sucursales"] as const;
 const ADMINS_IDS = ["alonso", "alberto"];
 
-import { permiteColeccion, nivelPersona, AREA_DIRECCION, AREAS_MEDICAS, type Permisos } from "./permisos";
+import { permiteColeccion, nivelPersona, AREA_DIRECCION, AREAS_MEDICAS, tipoDocumentoSeguro, type Permisos } from "./permisos";
 const permiteModulo = (p: Permisos, area: string, modulo: string, accion: "ver" | "editar", personaId?: string) => {
   const n = nivelPersona(p, personaId, area, modulo);
   return accion === "ver" ? n !== "ninguno" : n === "editar";
@@ -145,11 +145,26 @@ export const listaIngreso = createServerFn({ method: "GET" }).handler(async () =
 });
 
 export const crearClaveServidor = createServerFn({ method: "POST" })
-  .validator((d: { id: string; password: string }) => d)
+  .validator((d: { id: string; password: string; claveInicial?: string }) => d)
   .handler(async ({ data }): Promise<Resultado> => {
     const { hashClave } = await modulo();
-    const sql = await (await acceso()).sembrarAdmins();
-    if (data.password.length < 8) return { ok: false, error: "La contraseña debe tener al menos 8 caracteres." };
+    const a = await acceso();
+    const sql = await a.sembrarAdmins();
+    if (String(data.password ?? "").length < 8) return { ok: false, error: "La contraseña debe tener al menos 8 caracteres." };
+    if (String(data.password).length > 200) return { ok: false, error: "La contraseña es demasiado larga." };
+    // Primer ingreso de un médico administrador: hay que demostrar que es de la clínica con la clave de
+    // recuperación (CLAVE_RECUPERACION). Antes cualquiera podía tomar una cuenta de médico sin contraseña.
+    const maestra = (process.env["CLAVE_RECUPERACION"] ?? "").trim().toUpperCase().replace(/\s+/g, "");
+    if (!maestra) return { ok: false, error: "Falta configurar la clave de recuperación de la clínica (CLAVE_RECUPERACION) en el servidor." };
+    const llave = `primera:${String(data.id ?? "")}`;
+    const freno = await a.bloqueado(llave);
+    if (freno) return { ok: false, error: freno };
+    if (!a.secretoIgual(String(data.claveInicial ?? "").trim().toUpperCase().replace(/\s+/g, ""), maestra)) {
+      await a.registrarFallo(llave);
+      await a.auditar("Ingreso", "Intento de crear la primera contraseña con clave incorrecta", String(data.id ?? "").slice(0, 40));
+      return { ok: false, error: (await a.bloqueado(llave)) ?? "La clave de recuperación de la clínica no es correcta." };
+    }
+    await a.limpiarFallos(llave);
     const filas = (await sql`SELECT nombre, rol, hash FROM usuarios WHERE id = ${data.id} AND activo = true`) as { nombre: string; rol: string; hash: string | null }[];
     const f = filas[0];
     if (!f || f.rol !== "medico") return { ok: false, error: "Usuario no autorizado." };
@@ -164,6 +179,8 @@ export const ingresarServidor = createServerFn({ method: "POST" })
   .handler(async ({ data }): Promise<Resultado<{ usuario?: UsuarioServidor; ticket?: string; configurar2fa?: boolean }>> => {
     const { verificarClave } = await modulo();
     const sql = await (await acceso()).sembrarAdmins();
+    if (await limitePorIP("login", 30, 15)) return { ok: false, error: "Demasiados intentos desde esta conexión. Espere unos minutos." };
+    if (String(data.password ?? "").length > 200) return { ok: false, error: "Contraseña incorrecta." };
     // El equipo (no médicos) también puede entrar con su número de documento como usuario
     const doc = String(data.documento ?? "").replace(/\D/g, "");
     const filas = (doc
@@ -207,15 +224,19 @@ export const verificar2faServidor = createServerFn({ method: "POST" })
     const { db } = await modulo();
     const a = await acceso();
     const sql = await db();
-    const filas = (await sql`SELECT u.id, u.nombre, u.rol, u.area, u.totp, u.respaldo FROM desafios d JOIN usuarios u ON u.id = d.usuario_id
-      WHERE d.token = ${a.sha(data.ticket)} AND d.expira > now() AND u.activo = true`) as { id: string; nombre: string; rol: string; area: string | null; totp: string | null; respaldo: string | null }[];
+    if (await limitePorIP("2fa", 30, 15)) return { ok: false, error: "Demasiados intentos desde esta conexión. Espere unos minutos." };
+    const filas = (await sql`SELECT u.id, u.nombre, u.rol, u.area, u.totp, u.respaldo, u.totp_paso FROM desafios d JOIN usuarios u ON u.id = d.usuario_id
+      WHERE d.token = ${a.sha(data.ticket)} AND d.expira > now() AND u.activo = true`) as { id: string; nombre: string; rol: string; area: string | null; totp: string | null; respaldo: string | null; totp_paso: string | number | null }[];
     const f = filas[0];
     if (!f || !f.totp) return { ok: false, error: "El ingreso venció. Vuelva a poner su contraseña." };
     const llave = `2fa:${f.id}`;
     const freno = await a.bloqueado(llave);
     if (freno) return { ok: false, error: freno };
-    const cod = data.codigo.trim().toUpperCase();
-    let ok = a.totpValido(f.totp, cod);
+    const cod = String(data.codigo ?? "").trim().toUpperCase().slice(0, 20);
+    // Cada código de la app sirve una sola vez (no se puede reutilizar uno ya usado o anterior)
+    const paso = a.pasoTotp(f.totp, cod);
+    let ok = paso !== null && paso > Number(f.totp_paso ?? 0);
+    if (ok) await sql`UPDATE usuarios SET totp_paso = ${paso} WHERE id = ${f.id}`;
     if (!ok && cod.includes("-")) {
       // Código de respaldo: sirve una sola vez
       const lista = JSON.parse(f.respaldo ?? "[]") as string[];
@@ -311,11 +332,14 @@ export const confirmar2faServidor = createServerFn({ method: "POST" })
     const sql = await (await modulo()).db();
     const f = (await sql`SELECT totp FROM usuarios WHERE id = ${s.usuario.id}`) as { totp: string | null }[];
     if (!f[0]?.totp) return { ok: false, error: "Vuelva a generar el código QR." };
-    if (!a.totpValido(f[0].totp, data.codigo)) return { ok: false, error: "El código no coincide. Use el que muestra la app en este momento." };
+    const paso = a.pasoTotp(f[0].totp, String(data.codigo ?? ""));
+    if (paso === null) return { ok: false, error: "El código no coincide. Use el que muestra la app en este momento." };
     const respaldo = a.codigosRespaldo();
-    await sql`UPDATE usuarios SET totp_ok = true, respaldo = ${JSON.stringify(respaldo.map(a.sha))} WHERE id = ${s.usuario.id}`;
+    await sql`UPDATE usuarios SET totp_ok = true, totp_paso = ${paso}, respaldo = ${JSON.stringify(respaldo.map(a.sha))} WHERE id = ${s.usuario.id}`;
+    // Sesión nueva al completar el segundo paso (se descarta la limitada): evita fijación de sesión
     const token = a.tokenCookie();
-    if (token) await sql`UPDATE sesiones SET limitada = false, expira = now() + interval '14 days' WHERE token = ${token}`;
+    if (token) await sql`DELETE FROM sesiones WHERE token = ${a.huellaToken(token)}`;
+    await a.abrirSesion(s.usuario.id);
     await a.auditar(s.usuario.nombre, "Verificación en dos pasos activada", "");
     return { ok: true, respaldo };
   });
@@ -392,7 +416,8 @@ export const pedirRecuperoServidor = createServerFn({ method: "POST" })
       const token = (await modulo()).tokenAleatorio();
       await sql`DELETE FROM recuperos WHERE expira < now() OR usuario_id = ${f[0].id}`;
       await sql`INSERT INTO recuperos (token, usuario_id, expira) VALUES (${a.sha(token)}, ${f[0].id}, now() + interval '1 hour')`;
-      const base = /^https:\/\/[a-z0-9-]+\.vercel\.app$/.test(data.origen) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(data.origen) ? data.origen : "https://doctor-gomez.vercel.app";
+      // El link va SIEMPRE a la dirección propia de HEGO (antes aceptaba cualquier *.vercel.app que mandara el navegador)
+      const base = a.baseApp(data.origen);
       const link = `${base}/login?recuperar=${token}`;
       const html = `<div style="font-family:Arial,sans-serif;max-width:480px;margin:auto;padding:24px;color:#0b1f4d">
         <h2 style="margin:0 0 12px">HEGO · Centro de especialidades médicas</h2>
@@ -447,7 +472,7 @@ export const salirServidor = createServerFn({ method: "POST" }).handler(async ()
   const token = a.tokenCookie();
   if (hayBase() && token) {
     const sql = await db();
-    await sql`DELETE FROM sesiones WHERE token = ${token}`;
+    await sql`DELETE FROM sesiones WHERE token = ${a.huellaToken(token)}`;
   }
   a.borrarCookie();
   return { ok: true };
@@ -463,8 +488,13 @@ export const cambiarClaveServidor = createServerFn({ method: "POST" })
     const filas = (await sql`SELECT hash FROM usuarios WHERE id = ${u.id}`) as { hash: string | null }[];
     if (!verificarClave(data.actual, filas[0]?.hash ?? null)) return { ok: false, error: "La contraseña actual no es correcta." };
     if (data.nueva.length < 8) return { ok: false, error: "La nueva contraseña debe tener al menos 8 caracteres." };
+    if (data.nueva.length > 200) return { ok: false, error: "La nueva contraseña es demasiado larga." };
     await sql`UPDATE usuarios SET hash = ${hashClave(data.nueva)} WHERE id = ${u.id}`;
-    await (await acceso()).auditar(u.nombre, "Contraseña cambiada");
+    // Cierra las sesiones abiertas en otros equipos (queda solo esta)
+    const a = await acceso();
+    const actual = a.tokenCookie();
+    await sql`DELETE FROM sesiones WHERE usuario_id = ${u.id} AND token <> ${actual ? a.huellaToken(actual) : ""}`;
+    await a.auditar(u.nombre, "Contraseña cambiada", "Se cerraron las sesiones de otros equipos");
     return { ok: true };
   });
 
@@ -529,8 +559,11 @@ export const guardarPersonalServidor = createServerFn({ method: "POST" })
         VALUES (${p.id}, ${p.nombre}, ${rol}, ${area}, ${p.documento ?? null}, ${activo}, ${archivado ? null : (p.invitacion ?? null)}, ${p.creado}, ${p.creadoPor || u.nombre}, ${p.celular ?? null}, ${p.email ?? null},
           ${archivado}, ${archivado ? (p.archivadoPor ?? u.nombre) : null}, ${archivado ? (p.motivoBaja ?? null) : null}, ${p.permisosPrevios ?? null})
         ON CONFLICT (id) DO UPDATE SET nombre = EXCLUDED.nombre, rol = EXCLUDED.rol, area = EXCLUDED.area, documento = EXCLUDED.documento,
-          activo = EXCLUDED.activo, invitacion = EXCLUDED.invitacion, celular = EXCLUDED.celular, email = COALESCE(EXCLUDED.email, usuarios.email),
+          activo = EXCLUDED.activo, invitacion = EXCLUDED.invitacion,
+          invitacion_expira = CASE WHEN EXCLUDED.invitacion IS NULL THEN NULL WHEN EXCLUDED.invitacion IS DISTINCT FROM usuarios.invitacion THEN now() + interval '7 days' ELSE usuarios.invitacion_expira END, celular = EXCLUDED.celular, email = COALESCE(EXCLUDED.email, usuarios.email),
           archivado = EXCLUDED.archivado, archivado_por = EXCLUDED.archivado_por, motivo_baja = EXCLUDED.motivo_baja, permisos_previos = EXCLUDED.permisos_previos`;
+      // Invitación nueva: vale 7 días
+      await sql`UPDATE usuarios SET invitacion_expira = now() + interval '7 days' WHERE id = ${p.id} AND invitacion IS NOT NULL AND invitacion_expira IS NULL`;
       if (!activo) await sql`DELETE FROM sesiones WHERE usuario_id = ${p.id}`;
       // Archivado = sin ningún acceso: se anula la contraseña y el 2FA (al reactivarlo crea una nueva con su link)
       if (archivado) await sql`UPDATE usuarios SET hash = NULL, totp = NULL, totp_ok = false, respaldo = NULL WHERE id = ${p.id} AND (hash IS NOT NULL OR totp IS NOT NULL)`;
@@ -573,11 +606,12 @@ export const verInvitacion = createServerFn({ method: "GET" })
   .handler(async ({ data }) => {
     const { db } = await modulo();
     const sql = await db();
-    const filas = (await sql`SELECT id, nombre, area, documento, activo, invitacion, creado, creado_por FROM usuarios WHERE id = ${data.id} AND rol <> 'medico'`) as {
+    const filas = (await sql`SELECT id, nombre, area, documento, activo, invitacion, creado, creado_por FROM usuarios
+      WHERE id = ${String(data.id ?? "")} AND rol <> 'medico' AND (invitacion_expira IS NULL OR invitacion_expira > now())`) as {
       id: string; nombre: string; area: string | null; documento: string | null; activo: boolean; invitacion: string | null; creado: string; creado_por: string | null;
     }[];
     const f = filas[0];
-    if (!f || !f.activo || !f.invitacion || f.invitacion !== data.token) return null;
+    if (!f || !f.activo || !f.invitacion || !(await acceso()).secretoIgual(String(data.token ?? ""), f.invitacion)) return null;
     return { id: f.id, nombre: f.nombre, activo: true, creado: new Date(f.creado).toISOString(), creadoPor: f.creado_por ?? "", invitacion: f.invitacion, ...(f.area ? { area: f.area } : {}), ...(f.documento ? { documento: f.documento } : {}) } as PersonalServidor;
   });
 
@@ -585,13 +619,17 @@ export const aceptarInvitacionServidor = createServerFn({ method: "POST" })
   .validator((d: { id: string; token: string; password: string }) => d)
   .handler(async ({ data }): Promise<Resultado<{ usuario: UsuarioServidor }>> => {
     const { db, hashClave } = await modulo();
-    if (data.password.length < 8) return { ok: false, error: "La contraseña debe tener al menos 8 caracteres." };
+    if (String(data.password ?? "").length < 8) return { ok: false, error: "La contraseña debe tener al menos 8 caracteres." };
+    if (String(data.password).length > 200) return { ok: false, error: "La contraseña es demasiado larga." };
+    if (await limitePorIP("invitacion", 20, 15)) return { ok: false, error: "Demasiados intentos desde esta conexión. Espere unos minutos." };
     const sql = await db();
-    const filas = (await sql`UPDATE usuarios SET hash = ${hashClave(data.password)}, invitacion = NULL
-      WHERE id = ${data.id} AND invitacion = ${data.token} AND activo = true AND rol <> 'medico'
+    // La invitación sirve una sola vez y vence a los 7 días
+    const filas = (await sql`UPDATE usuarios SET hash = ${hashClave(data.password)}, invitacion = NULL, invitacion_expira = NULL
+      WHERE id = ${String(data.id ?? "")} AND invitacion = ${String(data.token ?? "")} AND activo = true AND rol <> 'medico'
+        AND (invitacion_expira IS NULL OR invitacion_expira > now())
       RETURNING id, nombre, rol, area`) as { id: string; nombre: string; rol: string; area: string | null }[];
     const f = filas[0];
-    if (!f) return { ok: false, error: "Este link ya se usó o no es válido. Pida uno nuevo." };
+    if (!f) return { ok: false, error: "Este link ya se usó, venció (dura 7 días) o no es válido. Pida uno nuevo." };
     await (await acceso()).auditar(f.nombre, "Contraseña creada", `Invitación aceptada · ${f.area ?? ""}`);
     await (await acceso()).abrirSesion(f.id);
     return { ok: true, usuario: (await acceso()).aUsuario(f) };
@@ -679,7 +717,7 @@ async function registrarDocumento(q: NonNullable<Quien>, data: MetaDoc, d: { pac
     paciente: d.paciente,
     categoria: String(data.categoria || "Otro").slice(0, 60),
     nombre: String(data.nombre || "documento").slice(0, 140),
-    tipo: String(data.tipo || "application/octet-stream").slice(0, 120),
+    tipo: tipoDocumentoSeguro(data.tipo, data.nombre) ?? "application/octet-stream",
     tamano,
     ...(data.fechaEstudio ? { fechaEstudio: String(data.fechaEstudio).slice(0, 10) } : {}),
     ...(data.nota?.trim() ? { nota: data.nota.trim().slice(0, 500) } : {}),
@@ -710,9 +748,11 @@ export const firmarSubidaDocumento = createServerFn({ method: "POST" })
     if (!nube.configCloudinary()) return { ok: true, directo: false };
     if (!(Number(data.tamano) > 0)) return { ok: false, error: "El archivo está vacío." };
     if (Number(data.tamano) > MAX_DOC_MB * 1024 * 1024) return { ok: false, error: `El archivo supera ${MAX_DOC_MB} MB. Si es una foto, envíela con menos resolución o en PDF.` };
+    const tipoOk = tipoDocumentoSeguro(data.tipo, data.nombre);
+    if (!tipoOk) return { ok: false, error: "Ese tipo de archivo no se admite. Suba PDF, imágenes (JPG, PNG, HEIC), Word, Excel, texto, DICOM o ZIP." };
     const d = await destinoDocumento(q, data.pacienteId);
     if (!d.ok) return d;
-    return { ok: true, ...nube.firmaDocumentoPrivado(String(data.tipo || ""), String(data.nombre || "documento"), `hego/documentos/${d.pacienteId}`, (await modulo()).tokenAleatorio(8)) };
+    return { ok: true, ...nube.firmaDocumentoPrivado(tipoOk, String(data.nombre || "documento"), `hego/documentos/${d.pacienteId}`, (await modulo()).tokenAleatorio(8)) };
   });
 
 /** Paso 2 de la subida directa: confirma con la firma de Cloudinary que el archivo llegó y guarda la ficha. */
@@ -721,6 +761,7 @@ export const confirmarSubidaDocumento = createServerFn({ method: "POST" })
   .handler(async ({ data }): Promise<Resultado<{ json: string }>> => {
     const q = await quienSoy();
     if (!q) return { ok: false, error: "Su sesión venció. Vuelva a ingresar." };
+    if (!tipoDocumentoSeguro(data.tipo, data.nombre)) return { ok: false, error: "Ese tipo de archivo no se admite." };
     const d = await destinoDocumento(q, data.pacienteId);
     if (!d.ok) return d;
     const n = data.nube ?? ({} as typeof data.nube);
@@ -750,6 +791,8 @@ export const subirDocumentoServidor = createServerFn({ method: "POST" })
     if (!q) return { ok: false, error: "Su sesión venció. Vuelva a ingresar." };
     const nubeCfg = (await import("./cloudinary.server")).configCloudinary();
     if (!nubeCfg && !process.env["BLOB_READ_WRITE_TOKEN"]) return { ok: false, error: "El almacenamiento de archivos no está configurado." };
+    const tipoOk = tipoDocumentoSeguro(data.tipo, data.nombre);
+    if (!tipoOk) return { ok: false, error: "Ese tipo de archivo no se admite. Suba PDF, imágenes (JPG, PNG, HEIC), Word, Excel, texto, DICOM o ZIP." };
     const dest = await destinoDocumento(q, data.pacienteId);
     if (!dest.ok) return dest;
     const { pacienteId } = dest;
@@ -758,7 +801,7 @@ export const subirDocumentoServidor = createServerFn({ method: "POST" })
     if (buf.length > MAX_DOC_MB * 1024 * 1024) return { ok: false, error: `El archivo supera ${MAX_DOC_MB} MB. Si es una foto, envíela con menos resolución o en PDF.` };
     const limpio = String(data.nombre ?? "documento").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9.]+/g, "-").slice(-80) || "documento";
     const ruta = `documentos/${pacienteId}/${(await modulo()).tokenAleatorio(8)}-${limpio}`;
-    const tipo = String(data.tipo || "application/octet-stream").slice(0, 120);
+    const tipo = tipoOk;
     let r: { url: string } = { url: "" };
     let acceso: "private" | "cloudinary" = "private";
     let nube: import("./cloudinary.server").ArchivoNube | undefined;
@@ -796,8 +839,10 @@ export const verDocumentoServidor = createServerFn({ method: "POST" })
     if (!doc) return { ok: false, error: "El documento ya no existe." };
     if (q.tipo === "paciente" ? doc["pacienteId"] !== q.id : !(await areaPermite(q, "gb_documentos", "ver"))) return { ok: false, error: "No tiene permiso para ver este documento." };
     if (q.tipo === "staff" && !q.medico && AREAS_MEDICAS.includes(q.area) && !(await ambitoEspecialidad(c, q))(doc, "gb_documentos")) return { ok: false, error: "Este paciente no es de su especialidad." };
-    const tipoDoc = String(doc["tipo"] ?? "application/octet-stream");
+    // Documentos viejos con tipos peligrosos (HTML, SVG…) se entregan como descarga, nunca para mostrar
+    const tipoDoc = tipoDocumentoSeguro(String(doc["tipo"] ?? ""), String(doc["nombre"] ?? "")) ?? "application/octet-stream";
     const nombreDoc = String(doc["nombre"] ?? "documento");
+    await (await acceso_()).auditar(q.nombre, q.tipo === "paciente" ? "Documento consultado desde el portal" : "Documento clínico consultado", `${String(doc["paciente"] ?? "")} · ${nombreDoc}`);
     const marcarVisto = async () => {
       if (q.tipo === "staff" && doc["origen"] === "paciente" && !doc["vistoPor"]) await c.guardar("gb_documentos", { ...doc, vistoPor: q.nombre, vistoEl: new Date().toISOString() });
     };
@@ -871,6 +916,18 @@ async function quienSoy(): Promise<Quien> {
   const p = await c.pacienteActual().catch(() => null);
   if (p) return { tipo: "paciente", id: p.id, nombre: String(p["nombre"] ?? "") };
   return null;
+}
+
+/** Freno por conexión (IP): evita que se prueben contraseñas o códigos contra muchas cuentas a la vez. */
+async function limitePorIP(tipo: string, max: number, minutos: number): Promise<boolean> {
+  try {
+    const { getRequestIP } = await import("@tanstack/react-start/server");
+    const ip = getRequestIP({ xForwardedFor: true }) ?? "";
+    if (!ip) return false;
+    return await (await acceso()).excedeLimite(`ip:${tipo}:${ip}`, max, minutos);
+  } catch {
+    return false;
+  }
 }
 
 /** Permisos por área guardados por los médicos (si no hay, valen los de fábrica). */
@@ -1017,11 +1074,23 @@ export const aplicarCambios = createServerFn({ method: "POST" })
     if (!c.esColeccion(data.coleccion)) return { ok: false, error: "Colección no habilitada." };
     const q = await quienSoy();
     if (!q) return { ok: false, error: "Su sesión venció. Vuelva a ingresar." };
-    const filas = (await nombresBienEscritos(data.coleccion, data.upserts.map((x) => JSON.parse(x) as Record<string, unknown> & { id: string }))).filter((f) => typeof f.id === "string" && f.id);
+    // Límites del pedido: evita abusos y entradas malformadas (cargas masivas entran holgadas)
+    const upserts = Array.isArray(data.upserts) ? data.upserts : [];
+    const borrarIds = (Array.isArray(data.borrar) ? data.borrar : []).map(String).filter((x) => x.length > 0 && x.length <= 100);
+    if (upserts.length > 20000 || borrarIds.length > 5000) return { ok: false, error: "Demasiados cambios en un solo envío." };
+    let crudas: (Record<string, unknown> & { id: string })[];
+    try {
+      crudas = upserts.map((x) => JSON.parse(String(x)) as Record<string, unknown> & { id: string });
+    } catch {
+      return { ok: false, error: "Datos con formato inválido." };
+    }
+    data.borrar = borrarIds;
+    const filas = (await nombresBienEscritos(data.coleccion, crudas)).filter((f) => f && typeof f === "object" && typeof f.id === "string" && f.id && f.id.length <= 100);
 
-    // Auditoría: cualquiera agrega eventos, nadie los cambia ni los borra (salvo los médicos)
-    if (data.coleccion === "gb_audit" && !(q.tipo === "staff" && q.medico)) {
-      for (const f of filas) if (!(await c.uno("gb_audit", f.id))) await c.guardar("gb_audit", { ...f, usuario: q.nombre });
+    // Auditoría: solo se agregan eventos, a nombre de quien los hace. Nadie (ni los médicos) los cambia ni los borra.
+    if (data.coleccion === "gb_audit") {
+      if (q.tipo !== "staff") return { ok: false, error: "No autorizado." };
+      for (const f of filas) if (!(await c.uno("gb_audit", f.id))) await c.guardar("gb_audit", { ...f, usuario: q.nombre, fecha: new Date().toISOString() });
       return { ok: true };
     }
 
@@ -1130,11 +1199,34 @@ export const aplicarCambios = createServerFn({ method: "POST" })
         }
       }
       if (data.coleccion === "gb_recetas") {
-        // El código de verificación de una receta no se cambia una vez emitida
+        // Receta emitida (firmada): no se modifica ni se borra; solo se puede anular, una vez, con motivo
+        if (data.borrar.length) return { ok: false, error: "Las recetas emitidas no se eliminan: anúlela." };
         for (const f of filas) {
           const previo = await c.uno("gb_recetas", f.id);
-          if (previo?.["codigo"]) f["codigo"] = previo["codigo"];
-          else if (!/^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(String(f["codigo"] ?? ""))) f["codigo"] = codigoReceta();
+          if (previo) {
+            const an = f["anulada"] as { motivo?: unknown } | undefined;
+            const anular = !previo["anulada"] && an && String(an.motivo ?? "").trim();
+            for (const k of Object.keys(f)) delete f[k];
+            Object.assign(f, previo, anular ? { anulada: { motivo: String(an!.motivo).slice(0, 300), fecha: new Date().toISOString(), por: q.nombre } } : {});
+            if (anular) await (await acceso()).auditar(q.nombre, "Receta anulada", `N° ${String(previo["numero"] ?? "")} · ${String(previo["paciente"] ?? "")}`);
+            continue;
+          }
+          // Nueva: el código y el profesional los fija el servidor
+          if (!/^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(String(f["codigo"] ?? ""))) f["codigo"] = codigoReceta();
+          if (!q.medico && AREAS_MEDICAS.includes(q.area)) { f["doctor"] = q.nombre; f["doctorId"] = q.id; }
+          f["emitida"] = new Date().toISOString();
+        }
+      }
+      // Padrón: borrar pacientes solo con permiso de editar «Pacientes» (Recepción y Turnos actualizan, no borran)
+      if (data.coleccion === "gb_padron" && data.borrar.length && !q.medico && !permiteModulo(await permisosGuardados(), q.area, "Pacientes", "editar", q.id)) {
+        await (await acceso()).auditar(q.nombre, "Intento de borrar pacientes del padrón (bloqueado)", `${data.borrar.length} registro(s)`);
+        return { ok: false, error: "Su área puede actualizar datos de pacientes, pero no borrarlos." };
+      }
+      // Triage ya usado en una evolución: forma parte de la historia clínica y no se borra
+      if (data.coleccion === "gb_triage" && data.borrar.length) {
+        for (const id of data.borrar) {
+          const previo = await c.uno("gb_triage", id);
+          if (previo?.["evolucionId"]) return { ok: false, error: "Ese triage ya forma parte de una evolución médica y no se puede borrar." };
         }
       }
       if (filas.length > 20) await c.guardarVarios(data.coleccion, filas);
@@ -1355,7 +1447,8 @@ export const ingresarPacienteServidor = createServerFn({ method: "POST" })
   .validator((d: { usuario: string; codigo: string }) => d)
   .handler(async ({ data }): Promise<Resultado<{ json: string }>> => {
     const c = await colecciones();
-    const u = data.usuario.trim().toLowerCase();
+    if (await limitePorIP("portal", 30, 15)) return { ok: false, error: "Demasiados intentos desde esta conexión. Espere unos minutos." };
+    const u = String(data.usuario ?? "").trim().toLowerCase().slice(0, 160);
     const dni = u.replace(/\D/g, "");
     const lista = await c.leer("gb_pacientes");
     const p = lista.find((x) => (dni.length >= 5 && x["dni"] === dni) || (u.includes("@") && String(x["email"] ?? "").toLowerCase() === u));
@@ -1365,11 +1458,13 @@ export const ingresarPacienteServidor = createServerFn({ method: "POST" })
     const llave = `pac:${p.id}`;
     const freno = await a.bloqueado(llave);
     if (freno) return { ok: false, error: freno };
-    const cod = data.codigo.trim();
+    const cod = String(data.codigo ?? "").trim().slice(0, 200);
     const guardada = String(p["clave"] ?? "");
     const { verificarClave, hashClave } = await modulo();
-    const conClave = !!guardada && (guardada.startsWith("scrypt$") ? verificarClave(cod, guardada) : c.sha256(cod) === guardada);
-    const valida = cod === p["codigo"] || conClave;
+    const conClave = !!guardada && (guardada.startsWith("scrypt$") ? verificarClave(cod, guardada) : a.secretoIgual(c.sha256(cod), guardada));
+    // El código de invitación solo sirve mientras el paciente no tenga contraseña propia
+    const conCodigo = !guardada && !!p["codigo"] && a.secretoIgual(cod, String(p["codigo"]));
+    const valida = conCodigo || conClave;
     if (!valida) {
       await a.registrarFallo(llave);
       return { ok: false, error: (await a.bloqueado(llave)) ?? (p["clave"] ? "El código o la contraseña no son correctos." : "El código no es correcto. Revise el mensaje de la clínica.") };
@@ -1454,8 +1549,9 @@ export const ejecutarIA = createServerFn({ method: "POST" })
 export const siguienteComprobante = createServerFn({ method: "POST" })
   .validator((d: { tipo: string }) => d)
   .handler(async ({ data }): Promise<Resultado<{ numero: string }>> => {
-    const u = await (await acceso()).usuarioActual();
-    if (!u) return { ok: false, error: "Su sesión venció. Vuelva a ingresar." };
+    const q = await quienSoy();
+    if (!q || q.tipo !== "staff") return { ok: false, error: "Su sesión venció. Vuelva a ingresar." };
+    if (!(await areaPermite(q, "gb_facturas", "editar")) && !(await areaPermite(q, "gb_cobros", "editar"))) return { ok: false, error: "Su área no tiene permiso para emitir comprobantes." };
     const { db } = await modulo();
     const sql = await db();
     const filas = (await sql`SELECT valor FROM datos WHERE clave = 'gb_facturacion'`) as { valor: Record<string, unknown> }[];
@@ -1509,12 +1605,16 @@ export const invitarEquipoCorreo = createServerFn({ method: "POST" })
     if (f.hash) return { ok: false, error: "Esta persona ya creó su contraseña: no necesita invitación." };
     // El link tiene que ser el de la invitación vigente de esa persona
     let token = "";
+    let linkSeguro = "";
     try {
-      const codigo = new URL(String(data.link)).searchParams.get("invitacion") ?? "";
+      const pedido = new URL(String(data.link));
+      // El link del correo se arma siempre con la dirección propia de HEGO (no con la que mande el navegador)
+      linkSeguro = `${(await acceso()).baseApp(pedido.origin)}${pedido.pathname}${pedido.search}`;
+      const codigo = pedido.searchParams.get("invitacion") ?? "";
       token = (JSON.parse(Buffer.from(codigo, "base64").toString("utf8")) as { t?: string }).t ?? "";
     } catch { /* link inválido */ }
     if (!token || token !== f.invitacion) return { ok: false, error: "El link no es el vigente. Genere uno nuevo." };
-    const r = await (await avisos()).invitarEquipoPorCorreo(para, f.nombre, f.area ?? "Enfermería", String(data.panel ?? "panel"), String(data.link), f.documento ?? undefined);
+    const r = await (await avisos()).invitarEquipoPorCorreo(para, f.nombre, f.area ?? "Enfermería", String(data.panel ?? "panel"), linkSeguro, f.documento ?? undefined);
     if (!r.ok) return r;
     await (await acceso()).auditar(u.nombre, "Invitación al panel enviada por correo", `${f.nombre} · ${para}${r.redirigidoA ? ` (prueba: llegó a ${r.redirigidoA})` : ""}`);
     return { ok: true, para, ...(r.redirigidoA ? { prueba: r.redirigidoA } : {}) };
@@ -1524,8 +1624,10 @@ export const invitarEquipoCorreo = createServerFn({ method: "POST" })
 export const invitarPortalCorreo = createServerFn({ method: "POST" })
   .validator((d: { id: string }) => d)
   .handler(async ({ data }): Promise<Resultado<{ para: string; prueba?: string }>> => {
-    const u = await (await acceso()).usuarioActual();
-    if (!u) return { ok: false, error: "Su sesión venció. Vuelva a ingresar." };
+    const q = await quienSoy();
+    if (!q || q.tipo !== "staff") return { ok: false, error: "Su sesión venció. Vuelva a ingresar." };
+    if (!(await areaPermite(q, "gb_pacientes", "editar"))) return { ok: false, error: "Su área no tiene permiso para invitar al portal." };
+    const u = { nombre: q.nombre };
     const p = await (await colecciones()).uno("gb_pacientes", String(data.id ?? ""));
     if (!p) return { ok: false, error: "No se encontró el paciente. Recargue la página." };
     if (!p["email"]) return { ok: false, error: "Este paciente no tiene correo cargado." };
@@ -1678,7 +1780,8 @@ export const verificarReceta = createServerFn({ method: "GET" })
   .handler(async ({ data }): Promise<Resultado<{ receta: RecetaVerificada }>> => {
     const t = String(data.t ?? "").trim();
     const cod = String(data.c ?? "").trim().toUpperCase();
-    if ((!t || t.length < 16) && !/^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(cod)) return { ok: false, error: "El código no es válido." };
+    if ((!t || t.length < 16 || t.length > 64) && !/^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(cod)) return { ok: false, error: "El código no es válido." };
+    if (await limitePorIP("verificar-receta", 60, 10)) return { ok: false, error: "Demasiadas consultas desde esta conexión. Espere unos minutos." };
     const todas = await (await colecciones()).leer("gb_recetas");
     const r = todas.find((x) => (t && x["verificacion"] === t) || (!t && cod && x["codigo"] === cod));
     if (!r) return { ok: false, error: "No existe ninguna receta con ese código." };

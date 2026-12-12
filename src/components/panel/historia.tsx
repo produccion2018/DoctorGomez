@@ -2387,7 +2387,7 @@ export function DocumentosPaciente({ p, user, log, soloLectura = false, compacto
               <input type="date" value={fechaRealizado} max={new Date().toISOString().slice(0, 10)} onChange={(e) => setFechaRealizado(e.target.value)} aria-label="Fecha de realización" title="Fecha de realización" className={inp + " h-10 w-auto"} />
               <label className={`inline-flex h-10 cursor-pointer items-center gap-2 rounded-xl px-4 text-sm font-semibold text-white shadow-md transition gradient-deep ${subiendo ? "pointer-events-none opacity-70" : "hover:-translate-y-0.5"}`}>
                 {subiendo ? <Loader2 className="size-4 animate-spin" /> : <Upload className="size-4" />} {subiendo ? "Subiendo…" : "Cargar documento"}
-                <input type="file" multiple hidden onChange={(e) => { void subir(e.target.files); e.target.value = ""; }} />
+                <input type="file" multiple hidden accept="image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif,application/pdf,.pdf,.jpg,.jpeg,.png,.webp,.gif,.heic,.heif,.doc,.docx,.xls,.xlsx,.txt,.csv,.zip,.dcm" onChange={(e) => { void subir(e.target.files); e.target.value = ""; }} />
               </label>
               <span className="text-xs text-muted-foreground">PDF, fotos o cualquier archivo · hasta 15 MB</span>
             </div>

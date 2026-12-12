@@ -108,3 +108,42 @@ export function permiteColeccion(p: Permisos, area: string, coleccion: string, a
     return accion === "ver" ? n !== "ninguno" : n === "editar";
   });
 }
+
+/* ---------- Documentos del paciente: tipos de archivo permitidos ----------
+ * Lista cerrada. HTML, SVG, XML, scripts y ejecutables quedan afuera: abiertos dentro del panel
+ * podrían ejecutar código con la sesión de quien los mira.
+ */
+export const TIPOS_DOCUMENTO: Record<string, string[]> = {
+  "application/pdf": ["pdf"],
+  "image/jpeg": ["jpg", "jpeg"],
+  "image/png": ["png"],
+  "image/webp": ["webp"],
+  "image/gif": ["gif"],
+  "image/heic": ["heic"],
+  "image/heif": ["heif"],
+  "application/dicom": ["dcm", "dicom"],
+  "text/plain": ["txt"],
+  "text/csv": ["csv"],
+  "application/msword": ["doc"],
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ["docx"],
+  "application/vnd.ms-excel": ["xls"],
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ["xlsx"],
+  "application/zip": ["zip"],
+  "application/x-zip-compressed": ["zip"],
+};
+/** Tipos que el navegador puede mostrar sin riesgo (el resto se descarga). */
+export const TIPOS_PARA_MOSTRAR = ["application/pdf", "image/jpeg", "image/png", "image/webp", "image/gif", "text/plain"];
+
+/** Devuelve el tipo permitido del archivo (por tipo declarado y extensión), o null si no se admite. */
+export function tipoDocumentoSeguro(tipo: string | undefined, nombre: string | undefined): string | null {
+  const t = String(tipo ?? "").toLowerCase().split(";")[0]!.trim();
+  const ext = (String(nombre ?? "").toLowerCase().match(/\.([a-z0-9]{1,6})$/)?.[1]) ?? "";
+  if (ext && Object.values(TIPOS_DOCUMENTO).every((l) => !l.includes(ext))) return null; // extensión no admitida (html, svg, js, exe…)
+  if (t && TIPOS_DOCUMENTO[t]) return !ext || TIPOS_DOCUMENTO[t]!.includes(ext) ? t : null; // tipo y extensión deben coincidir
+  // Sin tipo declarado (o genérico): se deduce por la extensión
+  if (!t || t === "application/octet-stream") {
+    const porExt = Object.entries(TIPOS_DOCUMENTO).find(([, l]) => l.includes(ext));
+    return porExt ? porExt[0] : null;
+  }
+  return null;
+}

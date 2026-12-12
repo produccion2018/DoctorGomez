@@ -72,6 +72,16 @@ export async function db(): Promise<Sql> {
       await sql`ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS motivo_baja text`;
       await sql`ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS permisos_previos text`;
       await sql`ALTER TABLE sesiones ADD COLUMN IF NOT EXISTS limitada boolean NOT NULL DEFAULT false`;
+      // Seguridad: último paso TOTP usado (cada código sirve una vez), vencimiento de invitaciones,
+      // última actividad de la sesión (vence por inactividad) y tokens de sesión guardados como huella SHA-256
+      await sql`ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS totp_paso bigint`;
+      await sql`ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS invitacion_expira timestamptz`;
+      await sql`UPDATE usuarios SET invitacion_expira = now() + interval '7 days' WHERE invitacion IS NOT NULL AND invitacion_expira IS NULL`;
+      await sql`ALTER TABLE sesiones ADD COLUMN IF NOT EXISTS visto timestamptz`;
+      await sql`ALTER TABLE sesiones ADD COLUMN IF NOT EXISTS huella boolean NOT NULL DEFAULT false`;
+      await sql`UPDATE sesiones SET token = encode(sha256(convert_to(token, 'UTF8')), 'hex'), huella = true WHERE huella = false`;
+      await sql`ALTER TABLE sesiones_pac ADD COLUMN IF NOT EXISTS huella boolean NOT NULL DEFAULT false`;
+      await sql`UPDATE sesiones_pac SET token = encode(sha256(convert_to(token, 'UTF8')), 'hex'), huella = true WHERE huella = false`;
       // Dos citas activas nunca pueden ocupar el mismo profesional, día y hora (aunque lleguen a la vez)
       try {
         await sql`CREATE UNIQUE INDEX IF NOT EXISTS turnos_unico ON registros ((valor->>'doctor'), (valor->>'fecha'), (valor->>'hora'))

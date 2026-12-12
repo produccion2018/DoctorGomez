@@ -1,3 +1,4 @@
+import { TIPOS_PARA_MOSTRAR } from "./permisos";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import {
@@ -329,9 +330,9 @@ export function tieneClave(id: string): boolean {
   return localStorage.getItem(PW_KEY + id) !== null;
 }
 
-export async function crearClave(id: string, password: string): Promise<Result> {
+export async function crearClave(id: string, password: string, claveInicial = ""): Promise<Result> {
   if (await iniciarBackend()) {
-    const r = await crearClaveServidor({ data: { id, password } });
+    const r = await crearClaveServidor({ data: { id, password, claveInicial } });
     if (r.ok) localStorage.setItem(CONCLAVE_KEY, JSON.stringify([...leerDato<string[]>(CONCLAVE_KEY, []), id]));
     return r;
   }
@@ -1918,7 +1919,8 @@ export async function abrirDocumento(id: string): Promise<{ ok: true } | { ok: f
   }
   const bytes = Uint8Array.from(atob(r.base64), (ch) => ch.charCodeAt(0));
   const url = URL.createObjectURL(new Blob([bytes], { type: r.tipo }));
-  const muestra = /^(image\/|application\/pdf|text\/)/.test(r.tipo);
+  // Solo se muestran en pantalla tipos inofensivos; cualquier otro (HTML, SVG…) se descarga y nunca se ejecuta en el panel
+  const muestra = TIPOS_PARA_MOSTRAR.includes(r.tipo);
   if (muestra && ventana) ventana.location.href = url;
   else {
     ventana?.close();

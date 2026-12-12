@@ -1294,6 +1294,12 @@ export function activarEscrituraAsistida(): () => void {
       vocabularioClinico = Array.from(new Set([...m.MOTIVOS_CONSULTA, ...m.SINTOMAS, ...m.EXAMEN_FISICO, ...m.CONDUCTA].map((x) => String(x)))).slice(0, 400);
     }).catch(() => { vocabularioClinico = []; });
   }
+  // Limpieza: si quedó aprendido texto de campos clínicos (versiones anteriores), se borra de este equipo
+  try {
+    const h = leerHistorial();
+    const limpio = Object.fromEntries(Object.entries(h).filter(([k]) => !CLINICOS.test(k) && !NO_GUARDAR.test(k)));
+    if (Object.keys(limpio).length !== Object.keys(h).length) localStorage.setItem(KEY_PREDICTIVO, JSON.stringify(limpio));
+  } catch { /* nada */ }
   const lista = document.createElement("datalist");
   lista.id = "hego-predictivo";
   document.body.appendChild(lista);
@@ -1344,7 +1350,8 @@ export function activarEscrituraAsistida(): () => void {
     if (!(el instanceof HTMLInputElement) || !campoAsistible(el) || el.dataset["predictivo"] === "0") return;
     const k = claveCampo(el);
     const v = el.value.trim();
-    if (!k || NO_GUARDAR.test(k) || v.length < 3 || v.length > 120 || /^[\d\s.,:/-]+$/.test(v)) return;
+    // Los campos clínicos no se aprenden (es información de salud): solo sugieren el vocabulario médico fijo
+    if (!k || NO_GUARDAR.test(k) || CLINICOS.test(k) || v.length < 3 || v.length > 120 || /^[\d\s.,:/-]+$/.test(v)) return;
     const h = leerHistorial();
     h[k] = [v, ...(h[k] ?? []).filter((x) => x.toLowerCase() !== v.toLowerCase())].slice(0, 40);
     const claves = Object.keys(h);
