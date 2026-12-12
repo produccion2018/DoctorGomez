@@ -257,7 +257,7 @@ function SalaVideo() {
   const enlace = typeof window !== "undefined" ? `${window.location.origin}/video?s=${sala}&k=${clave}` : "";
   const copiar = async () => { try { await navigator.clipboard.writeText(enlace); setCopiado(true); setTimeout(() => setCopiado(false), 2000); } catch { /* sin portapapeles */ } };
   const esPersonal = !!info?.personal;
-  const quienEspera = esPersonal ? (info?.paciente ? info.paciente.split(" ")[0] : "el paciente") : "el profesional";
+  const quienEspera = esPersonal ? (info?.paciente ? `a ${info.paciente.split(" ")[0]}` : "al paciente") : "al profesional";
   const movil = typeof navigator !== "undefined" && /Android|iPhone|iPad/i.test(navigator.userAgent);
 
   if (fase === "cargando") return <Fondo><Loader2 className="size-8 animate-spin text-sky-300" /></Fondo>;
@@ -287,7 +287,7 @@ function SalaVideo() {
 
   const enLlamada = fase === "llamada";
   return (
-    <div className="fixed inset-0 overflow-hidden bg-[#050b18] text-white">
+    <div className="fixed inset-0 overflow-hidden bg-[#050b18] font-sans text-white [&_h1]:font-sans">
       {/* Video del otro participante */}
       <video ref={vRemoto} autoPlay playsInline className={`absolute inset-0 size-full object-cover transition-opacity duration-500 ${enLlamada && hayRemoto ? "opacity-100" : "opacity-0"}`} />
       <div className={`pointer-events-none absolute inset-0 bg-[radial-gradient(90%_70%_at_20%_10%,rgba(56,189,248,.25),transparent_60%),radial-gradient(70%_60%_at_90%_90%,rgba(99,102,241,.25),transparent_60%)] transition-opacity ${enLlamada && hayRemoto ? "opacity-0" : "opacity-100"}`} />
@@ -301,7 +301,7 @@ function SalaVideo() {
         {enLlamada && (
           <span className={`inline-flex items-center gap-2 rounded-full px-3 py-1 text-xs font-semibold ring-1 backdrop-blur ${estado === "conectado" ? "bg-emerald-500/15 text-emerald-200 ring-emerald-400/30" : estado === "reconectando" ? "bg-amber-500/15 text-amber-200 ring-amber-400/30" : "bg-white/10 text-white/80 ring-white/15"}`}>
             <span className={`size-2 rounded-full ${estado === "conectado" ? "bg-emerald-400" : estado === "reconectando" ? "bg-amber-400" : "animate-pulse bg-sky-300"}`} />
-            {estado === "conectado" ? mmss(segundos) : estado === "reconectando" ? "Reconectando…" : estado === "conectando" ? "Conectando…" : `Esperando a ${quienEspera}…`}
+            {estado === "conectado" ? mmss(segundos) : estado === "reconectando" ? "Reconectando…" : estado === "conectando" ? "Conectando…" : `Esperando ${quienEspera}…`}
           </span>
         )}
       </header>
@@ -319,7 +319,7 @@ function SalaVideo() {
               {enLlamada ? (
                 <>
                   <span className="flex size-12 items-center justify-center rounded-2xl bg-sky-400/15 text-sky-200"><Loader2 className="size-5 animate-spin" /></span>
-                  <h1 className="mt-4 text-xl font-semibold">{estado === "conectando" ? "Conectando la llamada…" : `Esperando a ${quienEspera}`}</h1>
+                  <h1 className="mt-4 text-xl font-semibold">{estado === "conectando" ? "Conectando la llamada…" : `Esperando ${quienEspera}`}</h1>
                   <p className="mt-1 text-sm text-white/70">{estado === "conectando" ? "Unos segundos y lo verá en pantalla." : "Ya está en la sala. Apenas entre, la llamada empieza sola."}</p>
                   {estado === "conectando" && <p className="mt-3 text-xs text-white/50">Si en 30 segundos no conecta, pruebe con datos móviles o con otra red wifi: algunas redes de empresa bloquean las videollamadas.</p>}
                 </>
@@ -379,6 +379,6 @@ function Ctrl({ on, onClick, label, children }: { on: boolean; onClick: () => vo
 
 function Fondo({ children }: { children: React.ReactNode }) {
   return (
-    <div className="flex min-h-screen items-center justify-center bg-[#050b18] bg-[radial-gradient(90%_70%_at_20%_10%,rgba(56,189,248,.22),transparent_60%),radial-gradient(70%_60%_at_90%_90%,rgba(99,102,241,.22),transparent_60%)] p-4">{children}</div>
+    <div className="flex min-h-screen items-center justify-center font-sans [&_h1]:font-sans bg-[#050b18] bg-[radial-gradient(90%_70%_at_20%_10%,rgba(56,189,248,.22),transparent_60%),radial-gradient(70%_60%_at_90%_90%,rgba(99,102,241,.22),transparent_60%)] p-4">{children}</div>
   );
 }

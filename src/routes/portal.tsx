@@ -238,6 +238,7 @@ const PREPARACION: { clave: string[]; titulo: string; icon: LucideIcon; pasos: s
 
 function preparacionPara(texto: string) {
   const t = texto.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+  if (t.includes("teleconsulta")) return undefined; // por videollamada no hay preparación de estudio
   return PREPARACION.find((p) => p.clave.some((k) => t.includes(k)));
 }
 
