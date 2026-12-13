@@ -1801,15 +1801,15 @@ export const verificarReceta = createServerFn({ method: "GET" })
 /* (WebRTC, cifrado de punta a punta); el servidor solo pasa las «señales» */
 /* para que los dos navegadores se encuentren.                             */
 /* ===================================================================== */
-const TIPOS_SENAL = ["hola", "aqui", "offer", "answer", "ice", "chau"];
-type SalaVideo = { id: string; paciente: string | null; turno_id: string | null; expira: string };
+const TIPOS_SENAL = ["hola", "aqui", "offer", "answer", "ice", "chau", "estado"];
+type SalaVideo = { id: string; paciente: string | null; turno_id: string | null; expira: string; creado_por: string };
 
 async function salaValida(sala: string, clave: string): Promise<SalaVideo | null> {
   if (!/^[a-f0-9]{16,40}$/.test(sala) || !/^[a-f0-9]{24,64}$/.test(clave)) return null;
   const { db } = await modulo();
   const sql = await db();
   const a = await acceso();
-  const f = (await sql`SELECT id, paciente, turno_id, expira, huella FROM video_salas WHERE id = ${sala} AND expira > now()`) as (SalaVideo & { huella: string })[];
+  const f = (await sql`SELECT id, paciente, turno_id, expira, creado_por, huella FROM video_salas WHERE id = ${sala} AND expira > now()`) as (SalaVideo & { huella: string })[];
   if (!f[0] || !a.secretoIgual(a.huellaToken(clave), f[0].huella)) return null;
   return f[0];
 }
@@ -1870,12 +1870,12 @@ export const enviarVideollamadaCorreo = createServerFn({ method: "POST" })
 /** Entrar a la sala: valida el enlace y devuelve los servidores de conexión. */
 export const videoEntrar = createServerFn({ method: "POST" })
   .validator((d: { sala: string; clave: string }) => d)
-  .handler(async ({ data }): Promise<Resultado<{ paciente: string; personal: string | null; ice: ReturnType<typeof servidoresIce> }>> => {
+  .handler(async ({ data }): Promise<Resultado<{ paciente: string; profesional: string; personal: string | null; ice: ReturnType<typeof servidoresIce> }>> => {
     if (await limitePorIP("video", 60, 15)) return { ok: false, error: "Demasiados intentos desde esta conexión. Espere unos minutos." };
     const s = await salaValida(String(data.sala ?? ""), String(data.clave ?? ""));
     if (!s) return { ok: false, error: "El enlace de la videollamada no es válido o ya venció. Pida uno nuevo a la clínica." };
     const q = await quienSoy();
-    return { ok: true, paciente: s.paciente ?? "", personal: q?.tipo === "staff" ? q.nombre : null, ice: servidoresIce() };
+    return { ok: true, paciente: s.paciente ?? "", profesional: s.creado_por, personal: q?.tipo === "staff" ? q.nombre : null, ice: servidoresIce() };
   });
 
 export const videoSenal = createServerFn({ method: "POST" })
