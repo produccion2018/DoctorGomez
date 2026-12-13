@@ -1894,23 +1894,39 @@ export const verificarSello = createServerFn({ method: "POST" })
     if (!sello?.huella || !sello.fecha || !sello.por) return { ok: true, estado: "sin-sello" };
     const meta = { fecha: sello.fecha, por: sello.por, usuarioId: String(sello.usuarioId ?? "") };
     const a = await acceso();
+    const detalle = `${data.coleccion.replace("gb_", "")} · ${String(reg["paciente"] ?? "")}`;
+    const noConfiable = async (alg: string, motivo: string) => {
+      await a.auditar(q.nombre, `ALERTA: firma de registro clínico no confiable (${motivo})`, detalle);
+      return { ok: true as const, estado: "no-confiable" as const, por: meta.por, fecha: meta.fecha, alg };
+    };
     let clave: string | null;
     if (sello.k === "FIRMA_CLAVE") {
       const k = process.env["FIRMA_CLAVE"] ?? "";
-      if (k.length < 32) return { ok: false, error: ERROR_FIRMA_SIN_CLAVE.replace("No se puede firmar ni emitir el registro", "No se puede verificar la firma") };
+      if (k.length < 32) {
+        await a.auditar(q.nombre, "Verificación de firma imposible: falta FIRMA_CLAVE en el servidor", detalle);
+        return { ok: false, error: ERROR_FIRMA_SIN_CLAVE.replace("No se puede firmar ni emitir el registro", "No se puede verificar la firma") };
+      }
       clave = k;
     } else if (sello.k === "DESARROLLO") {
       // Sellado fuera de producción: en producción no se acepta como firma válida
-      if (esProduccion()) return { ok: true, estado: "no-confiable", por: sello.por, fecha: sello.fecha, alg: "HMAC-SHA256 (clave de desarrollo)" };
+      if (esProduccion()) return noConfiable("HMAC-SHA256 (clave de desarrollo)", "sellado con la clave de desarrollo");
       clave = CLAVE_DESARROLLO;
     } else {
-      // Sellos anteriores a FIRMA_CLAVE: sin clave secreta no se pueden dar por buenos
-      if (sello.alg !== "HMAC-SHA256") return { ok: true, estado: "no-confiable", por: sello.por, fecha: sello.fecha, alg: sello.alg ?? "SHA-256" };
-      const candidatas = [process.env["CLAVE_RECUPERACION"], process.env["RESPALDO_CLAVE"]].filter((x): x is string => !!x);
-      let valido = false;
-      for (const c of candidatas) if (a.secretoIgual(await hmacSello(reg, meta, c), sello.huella)) valido = true;
-      await a.auditar(q.nombre, valido ? "Firma de registro clínico verificada (clave anterior)" : "ALERTA: registro clínico alterado", `${data.coleccion.replace("gb_", "")} · ${String(reg["paciente"] ?? "")}`);
-      return { ok: true, estado: valido ? "valido" : "alterado", por: sello.por, fecha: sello.fecha, alg: "HMAC-SHA256 (clave anterior)" };
+      // Sellos históricos (versión a722768, sin campo «k»): se sellaban con la primera clave presente entre
+      // FIRMA_CLAVE, CLAVE_RECUPERACION y RESPALDO_CLAVE, o con SHA-256 sin secreto si no había ninguna.
+      // Sin secreto no se puede demostrar la integridad: no confiable.
+      if (sello.alg !== "HMAC-SHA256") return noConfiable(sello.alg ?? "SHA-256", "huella sin clave secreta");
+      const historicas = (["FIRMA_CLAVE", "CLAVE_RECUPERACION", "RESPALDO_CLAVE"] as const)
+        .map((n) => ({ n, v: process.env[n] ?? "" }))
+        .filter((x) => x.v.length > 0);
+      for (const c of historicas) {
+        if (a.secretoIgual(await hmacSello(reg, meta, c.v), sello.huella)) {
+          await a.auditar(q.nombre, `Firma de registro clínico verificada (sello histórico, ${c.n})`, detalle);
+          return { ok: true, estado: "valido", por: sello.por, fecha: sello.fecha, alg: `HMAC-SHA256 (sello histórico, ${c.n})` };
+        }
+      }
+      // No coincide con ninguna clave histórica disponible: o se alteró o la clave ya no está; no se puede saber cuál, nunca se da por válido
+      return noConfiable("HMAC-SHA256 (sello histórico)", historicas.length ? "no coincide con ninguna clave histórica: posible alteración o clave cambiada" : "no hay claves históricas configuradas");
     }
     const ok = a.secretoIgual(await hmacSello(reg, meta, clave), sello.huella);
     await a.auditar(q.nombre, ok ? "Firma de registro clínico verificada" : "ALERTA: registro clínico alterado", `${data.coleccion.replace("gb_", "")} · ${String(reg["paciente"] ?? "")}`);

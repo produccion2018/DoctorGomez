@@ -640,3 +640,166 @@ describe("Firma electrónica: FIRMA_CLAVE obligatoria en producción", () => {
     expect(v.ok && v.estado).toBe("no-confiable");
   });
 });
+
+describe("Firmas históricas (sellos de la versión a722768, sin campo «k»)", () => {
+  const CLAVE = "clave-actual-ficticia-0123456789abcdefgh";
+  const NOMBRES = ["VERCEL_ENV", "FIRMA_CLAVE", "CLAVE_RECUPERACION", "RESPALDO_CLAVE"] as const;
+  const entorno = Object.fromEntries(NOMBRES.map((n) => [n, process.env[n]]));
+  const poner = (k: string, v: string | undefined) => { if (v === undefined) delete process.env[k]; else process.env[k] = v; };
+  afterEach(() => { for (const n of NOMBRES) poner(n, entorno[n]); });
+
+  // Copia fiel del sellado de a722768: HMAC con la primera clave presente (FIRMA_CLAVE, CLAVE_RECUPERACION, RESPALDO_CLAVE) o SHA-256 sin secreto
+  const FUERA = ["sello", "aclaraciones", "anulada", "verificacionVista", "impresiones"];
+  const canonico = (v: unknown): string => {
+    if (Array.isArray(v)) return `[${v.map(canonico).join(",")}]`;
+    if (v && typeof v === "object") return `{${Object.keys(v as object).filter((k) => (v as Record<string, unknown>)[k] !== undefined).sort().map((k) => `${JSON.stringify(k)}:${canonico((v as Record<string, unknown>)[k])}`).join(",")}}`;
+    return JSON.stringify(v ?? null);
+  };
+  async function selloHistorico(reg: Record<string, unknown>, clave: string | null) {
+    const { createHash, createHmac } = await import("node:crypto");
+    const meta = { fecha: "2026-12-12T15:00:00.000Z", por: "Dr. Ficticio Histórico", usuarioId: "alonso" };
+    const texto = canonico({ registro: Object.fromEntries(Object.entries(reg).filter(([k]) => !FUERA.includes(k))), ...meta });
+    const huella = clave ? createHmac("sha256", clave).update(texto).digest("hex") : createHash("sha256").update(texto).digest("hex");
+    return { alg: clave ? "HMAC-SHA256" : "SHA-256", ...meta, huella };
+  }
+  async function guardarHistorico(col: string, id: string, clave: string | null, extra: Record<string, unknown> = {}) {
+    const reg: Record<string, unknown> = { id, pacienteId: "ph", paciente: "Paciente Histórico Ficticio", fecha: "2026-12-12T10:00", motivo: "Control", nota: "Sin cambios", doctor: "Dr. Ficticio Histórico", ...extra };
+    reg["sello"] = await selloHistorico(reg, clave);
+    await sqlCrudo(`INSERT INTO registros (coleccion, id, valor) VALUES ($1, $2, $3::jsonb)`, [col, id, JSON.stringify(reg)]);
+    return reg;
+  }
+  const verificar = (col: string, id: string) => S.verificarSello({ data: { coleccion: col, id } });
+  const ultimaAuditoria = async () => (await sqlCrudo(`SELECT valor->>'accion' AS accion FROM registros WHERE coleccion = 'gb_audit' AND valor->>'detalle' LIKE '%Paciente Histórico Ficticio' ORDER BY valor->>'fecha' DESC, actualizado DESC LIMIT 1`))[0]?.["accion"] as string;
+
+  it("1. evolución histórica firmada con la antigua FIRMA_CLAVE: válida, sin tocar el registro", async () => {
+    const vieja = "firma-clave-antigua-ficticia";
+    await guardarHistorico("gb_evoluciones", "hist-fc", vieja);
+    const antes = (await sqlCrudo(`SELECT valor FROM registros WHERE id = 'hist-fc'`))[0]!["valor"];
+    poner("VERCEL_ENV", "production"); poner("FIRMA_CLAVE", vieja); poner("CLAVE_RECUPERACION", "otra-recuperacion"); poner("RESPALDO_CLAVE", undefined);
+    await entrarComo("alonso");
+    const v = await verificar("gb_evoluciones", "hist-fc");
+    expect(v.ok && v.estado).toBe("valido");
+    expect(v.ok && v.alg).toMatch(/FIRMA_CLAVE/);
+    expect(await ultimaAuditoria()).toMatch(/verificada \(sello histórico, FIRMA_CLAVE\)/);
+    // No se recalcula ni se reemplaza la huella: el registro queda idéntico
+    expect((await sqlCrudo(`SELECT valor FROM registros WHERE id = 'hist-fc'`))[0]!["valor"]).toEqual(antes);
+  });
+
+  it("2. evolución histórica firmada con CLAVE_RECUPERACION (caso real de producción: no había FIRMA_CLAVE)", async () => {
+    await guardarHistorico("gb_evoluciones", "hist-cr", "recuperacion-ficticia");
+    // Ahora ya se configuró la FIRMA_CLAVE nueva: el sello histórico sigue verificándose con la clave que realmente se usó
+    poner("VERCEL_ENV", "production"); poner("FIRMA_CLAVE", CLAVE); poner("CLAVE_RECUPERACION", "recuperacion-ficticia"); poner("RESPALDO_CLAVE", "respaldo-ficticio");
+    await entrarComo("alonso");
+    const v = await verificar("gb_evoluciones", "hist-cr");
+    expect(v.ok && v.estado).toBe("valido");
+    expect(v.ok && v.alg).toMatch(/CLAVE_RECUPERACION/);
+  });
+
+  it("3. evolución histórica firmada con RESPALDO_CLAVE", async () => {
+    await guardarHistorico("gb_evoluciones", "hist-rb", "respaldo-ficticio");
+    poner("VERCEL_ENV", "production"); poner("FIRMA_CLAVE", CLAVE); poner("CLAVE_RECUPERACION", undefined); poner("RESPALDO_CLAVE", "respaldo-ficticio");
+    await entrarComo("alonso");
+    const v = await verificar("gb_evoluciones", "hist-rb");
+    expect(v.ok && v.estado).toBe("valido");
+    expect(v.ok && v.alg).toMatch(/RESPALDO_CLAVE/);
+  });
+
+  it("4. registro histórico con SHA-256 sin secreto: no confiable (aunque el contenido coincida)", async () => {
+    await guardarHistorico("gb_evoluciones", "hist-sha", null);
+    poner("VERCEL_ENV", "production"); poner("FIRMA_CLAVE", CLAVE);
+    await entrarComo("alonso");
+    const v = await verificar("gb_evoluciones", "hist-sha");
+    expect(v.ok && v.estado).toBe("no-confiable");
+    expect(await ultimaAuditoria()).toMatch(/ALERTA: firma de registro clínico no confiable \(huella sin clave secreta\)/);
+  });
+
+  it("5. contenido modificado: alterado con la clave actual; un histórico modificado nunca queda válido y deja alerta", async () => {
+    poner("VERCEL_ENV", "production"); poner("FIRMA_CLAVE", CLAVE); poner("CLAVE_RECUPERACION", "recuperacion-ficticia");
+    await entrarComo("alonso");
+    const ev = JSON.stringify({ id: "act-mod", pacienteId: "ph", paciente: "Paciente Histórico Ficticio", fecha: "2026-12-13T09:00", motivo: "Control", nota: "Original", diagnosticos: [], signos: {} });
+    expect((await S.aplicarCambios({ data: { coleccion: "gb_evoluciones", upserts: [ev], borrar: [] } })).ok).toBe(true);
+    await sqlCrudo(`UPDATE registros SET valor = jsonb_set(valor, '{nota}', '"Modificada"') WHERE id = 'act-mod'`);
+    const v = await verificar("gb_evoluciones", "act-mod");
+    expect(v.ok && v.estado).toBe("alterado");
+    expect(await ultimaAuditoria()).toMatch(/ALERTA: registro clínico alterado/);
+    // Histórico modificado: con un sello sin «k» no se puede distinguir alteración de clave cambiada → no confiable, jamás válido
+    await guardarHistorico("gb_evoluciones", "hist-mod", "recuperacion-ficticia");
+    await sqlCrudo(`UPDATE registros SET valor = jsonb_set(valor, '{nota}', '"Modificada"') WHERE id = 'hist-mod'`);
+    const vh = await verificar("gb_evoluciones", "hist-mod");
+    expect(vh.ok && vh.estado).toBe("no-confiable");
+    expect(await ultimaAuditoria()).toMatch(/ALERTA: .*posible alteración/);
+    // Sin ninguna clave histórica configurada, tampoco se da por válido
+    poner("CLAVE_RECUPERACION", undefined); poner("RESPALDO_CLAVE", undefined); poner("FIRMA_CLAVE", undefined); poner("VERCEL_ENV", undefined);
+    await guardarHistorico("gb_evoluciones", "hist-sinclave", "clave-que-ya-no-existe");
+    const vs = await verificar("gb_evoluciones", "hist-sinclave");
+    expect(vs.ok && vs.estado).toBe("no-confiable");
+  });
+
+  it("6. registro firmado con la clave actual: se verifica correctamente (evolución y receta)", async () => {
+    poner("VERCEL_ENV", "production"); poner("FIRMA_CLAVE", CLAVE);
+    await entrarComo("alonso");
+    const ev = JSON.stringify({ id: "act-ok", pacienteId: "ph", paciente: "Paciente Histórico Ficticio", fecha: "2026-12-13T09:00", motivo: "Control", nota: "Bien", diagnosticos: [], signos: {} });
+    const rx = JSON.stringify({ id: "act-rx", numero: 11, fecha: "2026-12-13", pacienteId: "ph", paciente: "Paciente Histórico Ficticio", especialidad: "Cardiología", diagnostico: "I10", items: [{ droga: "Losartán", presentacion: "Tabletas", cantidad: "30", posologia: "1 cada 12 h" }] });
+    expect((await S.aplicarCambios({ data: { coleccion: "gb_evoluciones", upserts: [ev], borrar: [] } })).ok).toBe(true);
+    expect((await S.aplicarCambios({ data: { coleccion: "gb_recetas", upserts: [rx], borrar: [] } })).ok).toBe(true);
+    const v1 = await verificar("gb_evoluciones", "act-ok");
+    const v2 = await verificar("gb_recetas", "act-rx");
+    expect(v1.ok && v1.estado).toBe("valido");
+    expect(v2.ok && v2.estado).toBe("valido");
+    expect(await ultimaAuditoria()).toBe("Firma de registro clínico verificada");
+  });
+
+  it("7. producción sin FIRMA_CLAVE: no se emiten registros nuevos aunque existan las claves históricas", async () => {
+    poner("VERCEL_ENV", "production"); poner("FIRMA_CLAVE", undefined); poner("CLAVE_RECUPERACION", "recuperacion-ficticia"); poner("RESPALDO_CLAVE", "respaldo-ficticio");
+    await entrarComo("alonso");
+    const ev = JSON.stringify({ id: "nuevo-sin", pacienteId: "ph", paciente: "Paciente Histórico Ficticio", fecha: "2026-12-13T09:00", motivo: "Control", nota: "x", diagnosticos: [], signos: {} });
+    const r = await S.aplicarCambios({ data: { coleccion: "gb_evoluciones", upserts: [ev], borrar: [] } });
+    expect(r.ok).toBe(false);
+    expect(await C.uno("gb_evoluciones", "nuevo-sin")).toBeNull();
+    // Y un registro con sello de FIRMA_CLAVE no se puede verificar sin ella (error, nunca «válido»)
+    const v = await verificar("gb_evoluciones", "act-ok");
+    expect(v.ok).toBe(false);
+  });
+
+  it("8. clave de desarrollo en producción: nunca se acepta como firma válida, ni con la clave correcta configurada", async () => {
+    poner("VERCEL_ENV", undefined); poner("FIRMA_CLAVE", undefined);
+    await entrarComo("alonso");
+    const ev = JSON.stringify({ id: "dev-1", pacienteId: "ph", paciente: "Paciente Histórico Ficticio", fecha: "2026-12-13T09:00", motivo: "Control", nota: "x", diagnosticos: [], signos: {} });
+    expect((await S.aplicarCambios({ data: { coleccion: "gb_evoluciones", upserts: [ev], borrar: [] } })).ok).toBe(true);
+    poner("VERCEL_ENV", "production"); poner("FIRMA_CLAVE", CLAVE);
+    const v = await verificar("gb_evoluciones", "dev-1");
+    expect(v.ok && v.estado).toBe("no-confiable");
+    expect(await ultimaAuditoria()).toMatch(/clave de desarrollo/);
+    // Un sello que dice ser de desarrollo pero se hizo pasar por histórico tampoco: sin «k» y sin clave histórica que coincida → no confiable
+    await guardarHistorico("gb_evoluciones", "dev-hist", "hego-solo-desarrollo-y-pruebas-no-vale-en-produccion");
+    const vh = await verificar("gb_evoluciones", "dev-hist");
+    expect(vh.ok && vh.estado).toBe("no-confiable");
+  });
+
+  it("9. aclaraciones en una evolución histórica: se conserva el original y su sello sigue verificándose", async () => {
+    const original = await guardarHistorico("gb_evoluciones", "hist-acl", "recuperacion-ficticia");
+    poner("VERCEL_ENV", "production"); poner("FIRMA_CLAVE", CLAVE); poner("CLAVE_RECUPERACION", "recuperacion-ficticia");
+    await entrarComo("alonso");
+    await S.aplicarCambios({ data: { coleccion: "gb_evoluciones", upserts: [JSON.stringify({ ...original, nota: "Reescrita", aclaraciones: [{ id: "a1", texto: "Adenda ficticia" }] })], borrar: [] } });
+    const despues = (await C.uno("gb_evoluciones", "hist-acl"))!;
+    expect(despues["nota"]).toBe("Sin cambios");
+    expect(despues["sello"]).toEqual(original["sello"]);
+    expect((despues["aclaraciones"] as unknown[]).length).toBe(1);
+    const v = await verificar("gb_evoluciones", "hist-acl");
+    expect(v.ok && v.estado).toBe("valido");
+  });
+
+  it("10. recetas emitidas (históricas y nuevas): no se modifican ni se eliminan", async () => {
+    const rxh = await guardarHistorico("gb_recetas", "hist-rx", "recuperacion-ficticia", { numero: 7, codigo: "RX-H", items: [{ droga: "Enalapril", cantidad: "30", posologia: "1 al día" }] });
+    poner("VERCEL_ENV", "production"); poner("FIRMA_CLAVE", CLAVE); poner("CLAVE_RECUPERACION", "recuperacion-ficticia");
+    await entrarComo("alonso");
+    await S.aplicarCambios({ data: { coleccion: "gb_recetas", upserts: [JSON.stringify({ ...rxh, items: [{ droga: "Otra", cantidad: "90", posologia: "x" }] })], borrar: [] } });
+    const despues = (await C.uno("gb_recetas", "hist-rx"))!;
+    expect(despues["items"]).toEqual(rxh["items"]);
+    expect(despues["sello"]).toEqual(rxh["sello"]);
+    expect((await S.aplicarCambios({ data: { coleccion: "gb_recetas", upserts: [], borrar: ["hist-rx"] } })).ok).toBe(false);
+    expect(await C.uno("gb_recetas", "hist-rx")).not.toBeNull();
+    const v = await verificar("gb_recetas", "hist-rx");
+    expect(v.ok && v.estado).toBe("valido");
+  });
+});
