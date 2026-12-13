@@ -4,7 +4,7 @@
  * Todos los datos son ficticios.
  */
 import { PGlite } from "@electric-sql/pglite";
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => {
   const jar = new Map<string, string>();
@@ -511,5 +511,132 @@ describe("Inventario y finanzas por sede", () => {
     const iv = await S.leerColeccion({ data: { coleccion: "gb_inv_movimientos" } });
     expect(iv.ok && JSON.parse(iv.json).some((x: { id: string }) => x.id === "iv-s2")).toBe(false);
     await sqlCrudo(`DELETE FROM datos WHERE clave IN ('gb_sucursales', 'gb_permisos')`);
+  });
+});
+
+describe("Inventario: concurrencia", () => {
+  const mov = (x: Record<string, unknown>) => JSON.stringify({ productoId: "prd-c", producto: "Jeringa 5 mL", lote: "LC1", fecha: "2026-12-13", sucursalId: "s1", ...x });
+  it("dos consumos simultáneos de las últimas unidades: uno pasa y el otro se rechaza; el stock nunca queda negativo", async () => {
+    await entrarComo("alonso");
+    expect((await S.aplicarCambios({ data: { coleccion: "gb_inv_movimientos", upserts: [mov({ id: "c-ent", tipo: "Entrada", cantidad: 3 })], borrar: [] } })).ok).toBe(true);
+    const [a, b] = await Promise.all([
+      S.aplicarCambios({ data: { coleccion: "gb_inv_movimientos", upserts: [mov({ id: "c-a", tipo: "Consumo", cantidad: -3, paciente: "A" })], borrar: [] } }),
+      S.aplicarCambios({ data: { coleccion: "gb_inv_movimientos", upserts: [mov({ id: "c-b", tipo: "Consumo", cantidad: -3, paciente: "B" })], borrar: [] } }),
+    ]);
+    expect([a.ok, b.ok].filter(Boolean).length).toBe(1);
+    const rechazado = a.ok ? b : a;
+    expect(!rechazado.ok && rechazado.error).toMatch(/No hay existencias suficientes/);
+    const saldo = (await sqlCrudo(`SELECT COALESCE(SUM((valor->>'cantidad')::numeric),0)::float AS s FROM registros WHERE coleccion = 'gb_inv_movimientos' AND valor->>'productoId' = 'prd-c'`)) as { s: number }[];
+    expect(Number(saldo[0]!.s)).toBe(0);
+  });
+
+  it("muchas salidas simultáneas nunca dejan el lote en negativo, y un lote o sede distinta no se mezcla", async () => {
+    await entrarComo("alonso");
+    expect((await S.aplicarCambios({ data: { coleccion: "gb_inv_movimientos", upserts: [mov({ id: "m-ent", tipo: "Entrada", cantidad: 5, lote: "LC2" }), mov({ id: "m-ent2", tipo: "Entrada", cantidad: 50, lote: "LC2", sucursalId: "s2" })], borrar: [] } })).ok).toBe(true);
+    const res = await Promise.all(Array.from({ length: 8 }, (_, i) => S.aplicarCambios({ data: { coleccion: "gb_inv_movimientos", upserts: [mov({ id: `m-s${i}`, tipo: "Salida", cantidad: -2, lote: "LC2" })], borrar: [] } })));
+    expect(res.filter((r) => r.ok).length).toBe(2); // 5 unidades alcanzan para 2 salidas de 2
+    const saldo = (await sqlCrudo(`SELECT COALESCE(SUM((valor->>'cantidad')::numeric),0)::float AS s FROM registros WHERE coleccion = 'gb_inv_movimientos' AND valor->>'productoId' = 'prd-c' AND valor->>'lote' = 'LC2' AND valor->>'sucursalId' = 's1'`)) as { s: number }[];
+    expect(Number(saldo[0]!.s)).toBe(1);
+  });
+
+  it("un traslado es atómico: si el origen no alcanza, no se registra ni la salida ni la entrada", async () => {
+    await entrarComo("alonso");
+    expect((await S.aplicarCambios({ data: { coleccion: "gb_inv_movimientos", upserts: [mov({ id: "t-ent", tipo: "Entrada", cantidad: 1, lote: "LC3" })], borrar: [] } })).ok).toBe(true);
+    const r = await S.aplicarCambios({ data: { coleccion: "gb_inv_movimientos", upserts: [mov({ id: "t-sal", tipo: "Traslado salida", cantidad: -2, lote: "LC3", traslado: "tr1" }), mov({ id: "t-ent2", tipo: "Traslado entrada", cantidad: 2, lote: "LC3", sucursalId: "s2", traslado: "tr1" })], borrar: [] } });
+    expect(r.ok).toBe(false);
+    expect(await C.uno("gb_inv_movimientos", "t-sal")).toBeNull();
+    expect(await C.uno("gb_inv_movimientos", "t-ent2")).toBeNull();
+  });
+});
+
+describe("Firma electrónica: FIRMA_CLAVE obligatoria en producción", () => {
+  const CLAVE = "clave-de-prueba-ficticia-0123456789abcdef";
+  const entorno = { VERCEL_ENV: process.env["VERCEL_ENV"], FIRMA_CLAVE: process.env["FIRMA_CLAVE"] };
+  const poner = (k: string, v: string | undefined) => { if (v === undefined) delete process.env[k]; else process.env[k] = v; };
+  afterEach(() => { poner("VERCEL_ENV", entorno.VERCEL_ENV); poner("FIRMA_CLAVE", entorno.FIRMA_CLAVE); });
+  const ev = (id: string, x: Record<string, unknown> = {}) => JSON.stringify({ id, pacienteId: "pf", paciente: "Paciente Ficticio", fecha: "2026-12-13T09:00", motivo: "Control", nota: "Estable", diagnosticos: [], signos: {}, ...x });
+  const rx = (id: string) => JSON.stringify({ id, numero: 9, fecha: "2026-12-13", pacienteId: "pf", paciente: "Paciente Ficticio", especialidad: "Cardiología", diagnostico: "I10", items: [{ droga: "Losartán", presentacion: "Tabletas", cantidad: "30", posologia: "1 cada 12 h" }] });
+
+  it("clave ausente en producción: no se firma la evolución ni se emite la receta, y no se usa un hash sin clave", async () => {
+    poner("VERCEL_ENV", "production"); poner("FIRMA_CLAVE", undefined);
+    await entrarComo("alonso");
+    const r = await S.aplicarCambios({ data: { coleccion: "gb_evoluciones", upserts: [ev("fp-sin")], borrar: [] } });
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error).toMatch(/FIRMA_CLAVE/);
+    expect(await C.uno("gb_evoluciones", "fp-sin")).toBeNull();
+    const rr = await S.aplicarCambios({ data: { coleccion: "gb_recetas", upserts: [rx("fp-rx-sin")], borrar: [] } });
+    expect(rr.ok).toBe(false);
+    expect(await C.uno("gb_recetas", "fp-rx-sin")).toBeNull();
+    // Una clave corta tampoco sirve
+    poner("FIRMA_CLAVE", "corta");
+    expect((await S.aplicarCambios({ data: { coleccion: "gb_evoluciones", upserts: [ev("fp-corta")], borrar: [] } })).ok).toBe(false);
+  });
+
+  it("clave correcta en producción: el registro queda sellado con HMAC y FIRMA_CLAVE, y se verifica íntegro", async () => {
+    poner("VERCEL_ENV", "production"); poner("FIRMA_CLAVE", CLAVE);
+    await entrarComo("alonso");
+    expect((await S.aplicarCambios({ data: { coleccion: "gb_evoluciones", upserts: [ev("fp-ok")], borrar: [] } })).ok).toBe(true);
+    const s = (await C.uno("gb_evoluciones", "fp-ok"))?.["sello"] as { alg: string; k: string; huella: string };
+    expect(s.alg).toBe("HMAC-SHA256");
+    expect(s.k).toBe("FIRMA_CLAVE");
+    const v = await S.verificarSello({ data: { coleccion: "gb_evoluciones", id: "fp-ok" } });
+    expect(v.ok && v.estado).toBe("valido");
+    expect((await S.aplicarCambios({ data: { coleccion: "gb_recetas", upserts: [rx("fp-rx-ok")], borrar: [] } })).ok).toBe(true);
+    expect((await S.verificarSello({ data: { coleccion: "gb_recetas", id: "fp-rx-ok" } })).ok).toBe(true);
+    const vr = await S.verificarSello({ data: { coleccion: "gb_recetas", id: "fp-rx-ok" } });
+    expect(vr.ok && vr.estado).toBe("valido");
+    // Con otra clave el sello no coincide: la clave secreta es parte de la firma
+    poner("FIRMA_CLAVE", "otra-clave-distinta-0123456789abcdefgh");
+    const v2 = await S.verificarSello({ data: { coleccion: "gb_evoluciones", id: "fp-ok" } });
+    expect(v2.ok && v2.estado).toBe("alterado");
+  });
+
+  it("registro alterado en la base (texto o autor): la verificación lo detecta", async () => {
+    poner("VERCEL_ENV", "production"); poner("FIRMA_CLAVE", CLAVE);
+    await entrarComo("alonso");
+    expect((await S.aplicarCambios({ data: { coleccion: "gb_evoluciones", upserts: [ev("fp-alt"), ev("fp-alt2")], borrar: [] } })).ok).toBe(true);
+    await sqlCrudo(`UPDATE registros SET valor = jsonb_set(valor, '{nota}', '"Cambiado a escondidas"') WHERE coleccion = 'gb_evoluciones' AND id = 'fp-alt'`);
+    const v = await S.verificarSello({ data: { coleccion: "gb_evoluciones", id: "fp-alt" } });
+    expect(v.ok && v.estado).toBe("alterado");
+    await sqlCrudo(`UPDATE registros SET valor = jsonb_set(valor, '{doctor}', '"Otro Médico"') WHERE coleccion = 'gb_evoluciones' AND id = 'fp-alt2'`);
+    const v2 = await S.verificarSello({ data: { coleccion: "gb_evoluciones", id: "fp-alt2" } });
+    expect(v2.ok && v2.estado).toBe("alterado");
+  });
+
+  it("una evolución firmada no se modifica (solo aclaraciones como adenda) y nada firmado se elimina", async () => {
+    poner("VERCEL_ENV", "production"); poner("FIRMA_CLAVE", CLAVE);
+    await entrarComo("alonso");
+    expect((await S.aplicarCambios({ data: { coleccion: "gb_evoluciones", upserts: [ev("fp-inm")], borrar: [] } })).ok).toBe(true);
+    const original = (await C.uno("gb_evoluciones", "fp-inm"))!;
+    // Intento de cambiar el texto y el diagnóstico de la evolución firmada
+    await S.aplicarCambios({ data: { coleccion: "gb_evoluciones", upserts: [JSON.stringify({ ...original, nota: "Reescrita", diagnosticos: ["X"] })], borrar: [] } });
+    const despues = (await C.uno("gb_evoluciones", "fp-inm"))!;
+    expect(despues["nota"]).toBe("Estable");
+    expect(despues["diagnosticos"]).toEqual([]);
+    // La aclaración se agrega aparte y no rompe el sello
+    await S.aplicarCambios({ data: { coleccion: "gb_evoluciones", upserts: [JSON.stringify({ ...original, aclaraciones: [{ id: "ad1", texto: "Adenda: control en 1 mes" }] })], borrar: [] } });
+    const conAdenda = (await C.uno("gb_evoluciones", "fp-inm"))!;
+    expect((conAdenda["aclaraciones"] as unknown[]).length).toBe(1);
+    expect(conAdenda["nota"]).toBe("Estable");
+    const v = await S.verificarSello({ data: { coleccion: "gb_evoluciones", id: "fp-inm" } });
+    expect(v.ok && v.estado).toBe("valido");
+    // Eliminar: rechazado para evoluciones y recetas
+    expect((await S.aplicarCambios({ data: { coleccion: "gb_evoluciones", upserts: [], borrar: ["fp-inm"] } })).ok).toBe(false);
+    expect(await C.uno("gb_evoluciones", "fp-inm")).not.toBeNull();
+    expect((await S.aplicarCambios({ data: { coleccion: "gb_recetas", upserts: [rx("fp-rx-del")], borrar: [] } })).ok).toBe(true);
+    expect((await S.aplicarCambios({ data: { coleccion: "gb_recetas", upserts: [], borrar: ["fp-rx-del"] } })).ok).toBe(false);
+    expect(await C.uno("gb_recetas", "fp-rx-del")).not.toBeNull();
+  });
+
+  it("un sello hecho fuera de producción (clave de desarrollo) no vale como firma en producción", async () => {
+    poner("VERCEL_ENV", undefined); poner("FIRMA_CLAVE", undefined);
+    await entrarComo("alonso");
+    expect((await S.aplicarCambios({ data: { coleccion: "gb_evoluciones", upserts: [ev("fp-dev")], borrar: [] } })).ok).toBe(true);
+    const s = (await C.uno("gb_evoluciones", "fp-dev"))?.["sello"] as { alg: string; k: string };
+    expect(s.alg).toBe("HMAC-SHA256"); // nunca un hash sin clave
+    expect(s.k).toBe("DESARROLLO");
+    poner("VERCEL_ENV", "production"); poner("FIRMA_CLAVE", CLAVE);
+    const v = await S.verificarSello({ data: { coleccion: "gb_evoluciones", id: "fp-dev" } });
+    expect(v.ok && v.estado).toBe("no-confiable");
   });
 });

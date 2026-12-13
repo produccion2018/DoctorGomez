@@ -993,6 +993,7 @@ export function FichaHC({
     if (!r.ok) return void toast.error(r.error);
     if (r.estado === "valido") toast.success(`Firma verificada: ${r.por} · ${new Date(r.fecha!).toLocaleString("es-CO")}. El registro no tuvo cambios desde que se firmó.`);
     else if (r.estado === "alterado") toast.error("ALERTA: el contenido de este registro no coincide con lo que se firmó. Quedó registrado en la auditoría.");
+    else if (r.estado === "no-confiable") toast.warning(`Este registro tiene un sello que no se puede garantizar (${r.alg ?? "sin clave secreta"}). Está protegido contra cambios en el sistema, pero su firma no es verificable.`);
     else toast("Registro firmado antes de que existiera el sello electrónico: está protegido contra cambios, pero no tiene sello para verificar.");
   };
   const puedeAclarar = (e: Evolucion) => !soloLectura && (e.doctor === user.nombre || user.rol === "medico");

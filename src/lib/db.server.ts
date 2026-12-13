@@ -131,6 +131,9 @@ export async function db(): Promise<Sql> {
         creado timestamptz NOT NULL DEFAULT now()
       )`;
       await sql`CREATE INDEX IF NOT EXISTS video_senales_sala ON video_senales (sala, id)`;
+      // Corta una transacción con un mensaje propio (lo usa el inventario para no dejar existencias negativas)
+      await sql`CREATE OR REPLACE FUNCTION hego_exigir(cond boolean, msg text) RETURNS boolean LANGUAGE plpgsql AS $$
+        BEGIN IF cond IS NOT TRUE THEN RAISE EXCEPTION USING MESSAGE = msg, ERRCODE = 'P0001'; END IF; RETURN true; END $$`;
       // Identidad del paciente de la sala (huella del documento) y participantes con pase propio
       await sql`ALTER TABLE video_salas ADD COLUMN IF NOT EXISTS huella_doc text`;
       await sql`ALTER TABLE video_salas ADD COLUMN IF NOT EXISTS paciente_id text`;

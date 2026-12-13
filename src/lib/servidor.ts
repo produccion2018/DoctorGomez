@@ -1162,7 +1162,12 @@ export const aplicarCambios = createServerFn({ method: "POST" })
             // Nueva evolución: la firma quien tiene la sesión (no se puede firmar a nombre de otro) y se sella
             f["doctor"] = q.nombre;
             delete f["aclaraciones"];
-            f["sello"] = await sellarRegistro(f, q);
+            const sello = await sellarRegistro(f, q);
+            if (!sello) {
+              await (await acceso()).auditar(q.nombre, "Firma bloqueada: falta FIRMA_CLAVE", `Evolución de ${String(f["paciente"] ?? "")} no guardada`);
+              return { ok: false, error: ERROR_FIRMA_SIN_CLAVE };
+            }
+            f["sello"] = sello;
             await (await acceso()).auditar(q.nombre, "Evolución firmada", `${String(f["paciente"] ?? "")}`);
             continue;
           }
@@ -1225,16 +1230,10 @@ export const aplicarCambios = createServerFn({ method: "POST" })
           f["registrado"] = new Date().toISOString();
           nuevos.push(f);
         }
-        // No se puede sacar más de lo que hay en ese lote y esa sede
-        if (nuevos.some((f) => Number(f["cantidad"]) < 0)) {
-          const todos = await c.leer("gb_inv_movimientos");
-          const principal = (await sucursalesGuardadas())[0]?.id ?? "valledupar";
-          const saldo = new Map<string, number>();
-          const k = (f: Record<string, unknown>) => `${String(f["productoId"])}|${String(f["sucursalId"] || principal)}|${String(f["lote"] || "SIN LOTE")}`;
-          for (const m of [...todos, ...nuevos]) saldo.set(k(m), (saldo.get(k(m)) ?? 0) + Number(m["cantidad"] || 0));
-          for (const f of nuevos) if ((saldo.get(k(f)) ?? 0) < -1e-9) return { ok: false, error: `No hay existencias suficientes de ${String(f["producto"] ?? "ese producto")} (lote ${String(f["lote"] ?? "")}) en esa sede.` };
-        }
-        for (const f of nuevos) await c.guardar("gb_inv_movimientos", f);
+        // Validar existencias y registrar en una sola transacción con bloqueo por producto + sede + lote
+        const principal = (await sucursalesGuardadas())[0]?.id ?? "valledupar";
+        const r = await c.guardarMovimientosInventario(nuevos, principal);
+        if (!r.ok) return { ok: false, error: `No hay existencias suficientes de ${r.producto || "ese producto"} (lote ${r.lote}) en esa sede.` };
         return { ok: true };
       }
       if (data.coleccion === "gb_recetas") {
@@ -1242,10 +1241,6 @@ export const aplicarCambios = createServerFn({ method: "POST" })
         if (data.borrar.length) return { ok: false, error: "Las recetas emitidas no se eliminan: anúlela." };
         for (const f of filas) {
           const previo = await c.uno("gb_recetas", f.id);
-          if (!previo) {
-            f["doctor"] = q.nombre;
-            f["sello"] = await sellarRegistro(f, q);
-          }
           if (previo) {
             const an = f["anulada"] as { motivo?: unknown } | undefined;
             const anular = !previo["anulada"] && an && String(an.motivo ?? "").trim();
@@ -1254,10 +1249,18 @@ export const aplicarCambios = createServerFn({ method: "POST" })
             if (anular) await (await acceso()).auditar(q.nombre, "Receta anulada", `N° ${String(previo["numero"] ?? "")} · ${String(previo["paciente"] ?? "")}`);
             continue;
           }
-          // Nueva: el código y el profesional los fija el servidor
+          // Nueva: el código, el profesional y la hora los fija el servidor; el sello se calcula al final, sobre la receta tal como se guarda
           if (!/^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(String(f["codigo"] ?? ""))) f["codigo"] = codigoReceta();
-          if (!q.medico && AREAS_MEDICAS.includes(q.area)) { f["doctor"] = q.nombre; f["doctorId"] = q.id; }
+          f["doctor"] = q.nombre;
+          if (!q.medico && AREAS_MEDICAS.includes(q.area)) f["doctorId"] = q.id;
           f["emitida"] = new Date().toISOString();
+          delete f["sello"];
+          const sello = await sellarRegistro(f, q);
+          if (!sello) {
+            await (await acceso()).auditar(q.nombre, "Firma bloqueada: falta FIRMA_CLAVE", `Receta de ${String(f["paciente"] ?? "")} no emitida`);
+            return { ok: false, error: ERROR_FIRMA_SIN_CLAVE };
+          }
+          f["sello"] = sello;
         }
       }
       // Padrón: borrar pacientes solo con permiso de editar «Pacientes» (Recepción y Turnos actualizan, no borran)
@@ -1841,48 +1844,77 @@ export const verificarReceta = createServerFn({ method: "GET" })
 /* ===================================================================== */
 /* Sello de firma electrónica de registros clínicos                        */
 /* Al firmar una evolución o emitir una receta, el servidor calcula un      */
-/* HMAC-SHA256 del contenido con una clave que solo tiene el servidor.     */
-/* Cualquier cambio posterior del texto, del autor o de la fecha hace que  */
-/* la verificación falle. No es una firma digital con certificado          */
+/* HMAC-SHA256 del contenido con FIRMA_CLAVE, una clave que solo tiene el  */
+/* servidor. Cualquier cambio posterior del texto, del autor o de la fecha */
+/* hace que la verificación falle. No es una firma digital con certificado */
 /* (Ley 527 de 1999): es una firma electrónica con integridad verificable. */
+/* En producción, sin FIRMA_CLAVE (mínimo 32 caracteres) no se firma ni se */
+/* emite nada: nunca se usa un hash sin clave como alternativa.            */
 /* ===================================================================== */
 const CAMPOS_FUERA_DEL_SELLO = ["sello", "aclaraciones", "anulada", "verificacionVista", "impresiones"];
+const CLAVE_DESARROLLO = "hego-solo-desarrollo-y-pruebas-no-vale-en-produccion";
+export const ERROR_FIRMA_SIN_CLAVE = "La firma electrónica no está configurada en el servidor (falta FIRMA_CLAVE, de al menos 32 caracteres). No se puede firmar ni emitir el registro hasta que la configure el administrador.";
 function canonico(v: unknown): string {
   if (Array.isArray(v)) return `[${v.map(canonico).join(",")}]`;
   if (v && typeof v === "object") return `{${Object.keys(v as object).filter((k) => (v as Record<string, unknown>)[k] !== undefined).sort().map((k) => `${JSON.stringify(k)}:${canonico((v as Record<string, unknown>)[k])}`).join(",")}}`;
   return JSON.stringify(v ?? null);
 }
-function claveSello(): string | null {
-  return process.env["FIRMA_CLAVE"] || process.env["CLAVE_RECUPERACION"] || process.env["RESPALDO_CLAVE"] || null;
+const esProduccion = () => process.env["VERCEL_ENV"] === "production" || process.env["NODE_ENV"] === "production";
+/** Clave con la que se sella hoy. En producción solo FIRMA_CLAVE; fuera de producción, una clave de desarrollo marcada como tal. */
+function claveFirma(): { clave: string; origen: "FIRMA_CLAVE" | "DESARROLLO" } | null {
+  const k = process.env["FIRMA_CLAVE"] ?? "";
+  if (k.length >= 32) return { clave: k, origen: "FIRMA_CLAVE" };
+  if (esProduccion()) return null;
+  return { clave: CLAVE_DESARROLLO, origen: "DESARROLLO" };
 }
-async function huellaSello(reg: Record<string, unknown>, meta: { fecha: string; por: string; usuarioId: string }) {
-  const { createHash, createHmac } = await import("node:crypto");
+async function hmacSello(reg: Record<string, unknown>, meta: { fecha: string; por: string; usuarioId: string }, clave: string) {
+  const { createHmac } = await import("node:crypto");
   const copia = Object.fromEntries(Object.entries(reg).filter(([k]) => !CAMPOS_FUERA_DEL_SELLO.includes(k)));
-  const texto = canonico({ registro: copia, ...meta });
-  const k = claveSello();
-  return k ? createHmac("sha256", k).update(texto).digest("hex") : createHash("sha256").update(texto).digest("hex");
+  return createHmac("sha256", clave).update(canonico({ registro: copia, ...meta })).digest("hex");
 }
+/** Sella un registro nuevo. Devuelve null si no hay clave válida (producción sin FIRMA_CLAVE): el registro no se guarda. */
 async function sellarRegistro(reg: Record<string, unknown>, q: NonNullable<Quien>) {
+  const k = claveFirma();
+  if (!k) return null;
   const meta = { fecha: new Date().toISOString(), por: q.nombre, usuarioId: q.id };
-  return { alg: claveSello() ? "HMAC-SHA256" : "SHA-256", ...meta, huella: await huellaSello(reg, meta) };
+  return { alg: "HMAC-SHA256", k: k.origen, ...meta, huella: await hmacSello(reg, meta, k.clave) };
 }
 
 /** Verifica que una evolución o receta no se haya alterado desde que se firmó. */
 export const verificarSello = createServerFn({ method: "POST" })
   .validator((d: { coleccion: string; id: string }) => d)
-  .handler(async ({ data }): Promise<Resultado<{ estado: "valido" | "alterado" | "sin-sello"; por?: string; fecha?: string; alg?: string }>> => {
+  .handler(async ({ data }): Promise<Resultado<{ estado: "valido" | "alterado" | "sin-sello" | "no-confiable"; por?: string; fecha?: string; alg?: string }>> => {
     const q = await quienSoy();
     if (!q || q.tipo !== "staff") return { ok: false, error: "Su sesión venció. Vuelva a ingresar." };
     if (!["gb_evoluciones", "gb_recetas"].includes(data.coleccion)) return { ok: false, error: "Ese registro no lleva firma." };
     if (!q.medico && !(await areaPermite(q, data.coleccion, "ver"))) return { ok: false, error: "No tiene permiso para ver ese registro." };
     const reg = await (await colecciones()).uno(data.coleccion as "gb_evoluciones", String(data.id ?? ""));
     if (!reg) return { ok: false, error: "No se encontró el registro." };
-    const sello = reg["sello"] as { alg?: string; fecha?: string; por?: string; usuarioId?: string; huella?: string } | undefined;
+    const sello = reg["sello"] as { alg?: string; k?: string; fecha?: string; por?: string; usuarioId?: string; huella?: string } | undefined;
     if (!sello?.huella || !sello.fecha || !sello.por) return { ok: true, estado: "sin-sello" };
-    const calc = await huellaSello(reg, { fecha: sello.fecha, por: sello.por, usuarioId: String(sello.usuarioId ?? "") });
-    const ok = (await acceso()).secretoIgual(calc, sello.huella);
-    await (await acceso()).auditar(q.nombre, ok ? "Firma de registro clínico verificada" : "ALERTA: registro clínico alterado", `${data.coleccion.replace("gb_", "")} · ${String(reg["paciente"] ?? "")}`);
-    return { ok: true, estado: ok ? "valido" : "alterado", por: sello.por, fecha: sello.fecha, ...(sello.alg ? { alg: sello.alg } : {}) };
+    const meta = { fecha: sello.fecha, por: sello.por, usuarioId: String(sello.usuarioId ?? "") };
+    const a = await acceso();
+    let clave: string | null;
+    if (sello.k === "FIRMA_CLAVE") {
+      const k = process.env["FIRMA_CLAVE"] ?? "";
+      if (k.length < 32) return { ok: false, error: ERROR_FIRMA_SIN_CLAVE.replace("No se puede firmar ni emitir el registro", "No se puede verificar la firma") };
+      clave = k;
+    } else if (sello.k === "DESARROLLO") {
+      // Sellado fuera de producción: en producción no se acepta como firma válida
+      if (esProduccion()) return { ok: true, estado: "no-confiable", por: sello.por, fecha: sello.fecha, alg: "HMAC-SHA256 (clave de desarrollo)" };
+      clave = CLAVE_DESARROLLO;
+    } else {
+      // Sellos anteriores a FIRMA_CLAVE: sin clave secreta no se pueden dar por buenos
+      if (sello.alg !== "HMAC-SHA256") return { ok: true, estado: "no-confiable", por: sello.por, fecha: sello.fecha, alg: sello.alg ?? "SHA-256" };
+      const candidatas = [process.env["CLAVE_RECUPERACION"], process.env["RESPALDO_CLAVE"]].filter((x): x is string => !!x);
+      let valido = false;
+      for (const c of candidatas) if (a.secretoIgual(await hmacSello(reg, meta, c), sello.huella)) valido = true;
+      await a.auditar(q.nombre, valido ? "Firma de registro clínico verificada (clave anterior)" : "ALERTA: registro clínico alterado", `${data.coleccion.replace("gb_", "")} · ${String(reg["paciente"] ?? "")}`);
+      return { ok: true, estado: valido ? "valido" : "alterado", por: sello.por, fecha: sello.fecha, alg: "HMAC-SHA256 (clave anterior)" };
+    }
+    const ok = a.secretoIgual(await hmacSello(reg, meta, clave), sello.huella);
+    await a.auditar(q.nombre, ok ? "Firma de registro clínico verificada" : "ALERTA: registro clínico alterado", `${data.coleccion.replace("gb_", "")} · ${String(reg["paciente"] ?? "")}`);
+    return { ok: true, estado: ok ? "valido" : "alterado", por: sello.por, fecha: sello.fecha, alg: sello.k === "DESARROLLO" ? "HMAC-SHA256 (clave de desarrollo)" : "HMAC-SHA256" };
   });
 
 /* ===================================================================== */

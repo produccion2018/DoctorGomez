@@ -85,6 +85,50 @@ export async function guardarCitaUnica(fila: Fila): Promise<boolean> {
   return filas.length > 0;
 }
 
+/**
+ * Registra movimientos de inventario de forma atómica.
+ * En una sola transacción: bloquea cada combinación producto + sede + lote (en orden fijo, sin bloqueos cruzados),
+ * comprueba con los datos ya confirmados que la salida no deja el lote en negativo y recién entonces inserta.
+ * Si dos operaciones quieren las últimas unidades a la vez, la segunda espera el bloqueo, ve el saldo actualizado
+ * y se rechaza. Si un movimiento del lote falla (por ejemplo, la salida de un traslado), no se guarda ninguno.
+ * Los movimientos ya registrados no se modifican.
+ */
+export const ERROR_SIN_STOCK = "HEGO_SIN_STOCK";
+export async function guardarMovimientosInventario(filas: Fila[], principal: string): Promise<{ ok: true } | { ok: false; producto: string; lote: string }> {
+  if (!filas.length) return { ok: true };
+  const sql = await db();
+  const sede = (f: Fila) => String(f["sucursalId"] || principal);
+  const lote = (f: Fila) => String(f["lote"] || "SIN LOTE");
+  const llave = (f: Fila) => `inv|${String(f["productoId"])}|${sede(f)}|${lote(f)}`;
+  const llaves = [...new Set(filas.map(llave))].sort();
+  const consultas = [
+    ...llaves.map((k) => sql`SELECT pg_advisory_xact_lock(hashtext(${k}))`),
+    ...filas.flatMap((f) => {
+      const cant = Number(f["cantidad"]);
+      const control = cant < 0
+        ? [sql`SELECT hego_exigir(
+            (SELECT COALESCE(SUM((valor->>'cantidad')::numeric), 0) FROM registros
+              WHERE coleccion = 'gb_inv_movimientos' AND id <> ${f.id}
+                AND valor->>'productoId' = ${String(f["productoId"])}
+                AND COALESCE(NULLIF(valor->>'sucursalId', ''), ${principal}) = ${sede(f)}
+                AND COALESCE(NULLIF(valor->>'lote', ''), 'SIN LOTE') = ${lote(f)}) + ${cant}::numeric >= 0,
+            ${`${ERROR_SIN_STOCK}|${String(f["producto"] ?? "")}|${lote(f)}`})`]
+        : [];
+      return [...control, sql`INSERT INTO registros (coleccion, id, valor, actualizado) VALUES ('gb_inv_movimientos', ${f.id}, ${JSON.stringify(f)}::jsonb, now()) ON CONFLICT (coleccion, id) DO NOTHING`];
+    }),
+  ];
+  try {
+    await sql.transaction(consultas);
+    return { ok: true };
+  } catch (e) {
+    const m = String((e as Error)?.message ?? "");
+    const i = m.indexOf(ERROR_SIN_STOCK);
+    if (i < 0) throw e;
+    const [, producto = "", l = ""] = m.slice(i).split("|");
+    return { ok: false, producto, lote: l.trim() };
+  }
+}
+
 /** Guarda muchas filas en una sola consulta (cargas masivas: listados de EPS, padrones). */
 export async function guardarVarios(col: Coleccion, filas: Fila[]) {
   if (!filas.length) return;
