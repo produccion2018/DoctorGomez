@@ -20,8 +20,10 @@ export type Mov = { id: string; fecha: string; concepto: string; tipo: "Ingreso"
   /** Medio de pago; si es efectivo de una caja, quién lo sacó (se descuenta en su cierre de caja). */
   metodo?: string; caja?: string;
   /** Proveedor o tercero, número de factura o soporte, y quién lo registró. */
-  tercero?: string; soporte?: string; por?: string };
-export type Tab = "resumen" | "recepcion" | "turnos" | "triage" | "padron" | "historia" | "recetas" | "laboratorio" | "horarios" | "pacientes" | "finanzas" | "facturacion" | "analitica" | "automatizaciones" | "permisos" | "asistente" | "auditoria" | "sitio" | "comunicacion" | "ministerio" | "estudios" | "rrhh";
+  tercero?: string; soporte?: string; por?: string;
+  /** Sede del movimiento (sin sede = la principal). */
+  sucursalId?: string };
+export type Tab = "resumen" | "recepcion" | "turnos" | "triage" | "padron" | "historia" | "recetas" | "laboratorio" | "horarios" | "pacientes" | "finanzas" | "facturacion" | "analitica" | "automatizaciones" | "permisos" | "asistente" | "auditoria" | "sitio" | "comunicacion" | "ministerio" | "estudios" | "rrhh" | "inventario";
 export type LogFn = (accion: string, detalle?: string) => void;
 export type Tono = "azul" | "ambar" | "verde" | "violeta" | "rojo";
 

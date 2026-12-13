@@ -4,11 +4,11 @@ import { Electro, InstalarApp } from "@/components/site/PublicLayout";
 import fondoRinonesPanel from "@/assets/fondo-rinones.jpg";
 import fondoCorazonPanel from "@/assets/fondo-corazon.jpg";
 import type { LucideIcon } from "lucide-react";
-import { Landmark, Globe, Activity, PenLine, Zap, X, Menu, Bot, CalendarDays, Check, ChevronDown, ClipboardList, Clock, Droplets, ExternalLink, FileText, FlaskConical, HeartPulse, KeyRound, LayoutDashboard, LogIn, LogOut, Plus, Receipt, Search, ShieldCheck, Syringe, TrendingUp, Users, CheckCircle2, MessagesSquare, Wallet, MapPin, UserCog , ConciergeBell } from "lucide-react";
+import { Landmark, Globe, Activity, PenLine, Zap, X, Menu, Bot, CalendarDays, Check, ChevronDown, ClipboardList, Clock, Droplets, ExternalLink, FileText, FlaskConical, HeartPulse, KeyRound, LayoutDashboard, LogIn, LogOut, Plus, Receipt, Search, ShieldCheck, Syringe, TrendingUp, Users, CheckCircle2, MessagesSquare, Wallet, MapPin, UserCog, ConciergeBell, Boxes } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { ThemeToggle } from "@/components/theme-provider";
-import { falta2fa, auditar, cerrarSesion, leerAuditoria, sesionActual, sincronizarPersonal, validarSesion, refrescarTodo, hora12, useDato, leerDato, agendaDe, horariosDelDia, proximosDias, resumenAgenda, KEY_AUT, KEY_SUCURSALES, sucursalesDe, sucursalesDePersona, type Sucursal, ahoraClinica, yaPaso, GRACIA_CITA_MIN, nombrePropio, limpiarDoc, KEY_TRIAGE, KEY_NOTAS_ENF, type NotaEnfermeria, type Triage, type NivelTriage, isoDe, type Autorizacion, type Evento, type SessionUser } from "@/lib/auth-local";
+import { EVT_SESION_PERDIDA, falta2fa, auditar, cerrarSesion, leerAuditoria, sesionActual, sincronizarPersonal, validarSesion, refrescarTodo, hora12, useDato, leerDato, agendaDe, horariosDelDia, proximosDias, resumenAgenda, KEY_AUT, KEY_SUCURSALES, sucursalesDe, sucursalesDePersona, type Sucursal, ahoraClinica, yaPaso, GRACIA_CITA_MIN, nombrePropio, limpiarDoc, KEY_TRIAGE, KEY_NOTAS_ENF, type NotaEnfermeria, type Triage, type NivelTriage, isoDe, type Autorizacion, type Evento, type SessionUser } from "@/lib/auth-local";
 import { DOCTORS, ESPECIALIDADES, fotoDoctor, iconoEspecialidad } from "@/data/clinic";
 import logoClinica from "@/assets/logo.png";
 import { SEED_PERMISOS, nivelPersona, type Permisos } from "@/lib/permisos";
@@ -16,6 +16,7 @@ import { HorariosTab, TurnosLectura, TurnosTab } from "@/components/panel/agenda
 import { activarEscrituraAsistida, Avatar, CANALES, COLOR_NOTA, Campo, Estado, FocoTurnos, KEY_MENSAJES, LogFn, Mensaje, Modal, Mov, Seccion, SedeCtx, SedeVista, Tab, Tono, Turno, Vacio, VistaFact, VistaFin, abrirIA, cruceCita, diaLocal, esAreaMedica, fechaCorta, fechaLarga, fotoDe, iniciales, inp, leerVistos, nombreCorto, nombrePanelDe, norm, puede, puedeVerCanal, uid, useAgendasSede, usePacientesClinica } from "@/components/panel/comun";
 import { ComunicacionTab } from "@/components/panel/comunicacion";
 import { RRHHTab } from "@/components/panel/rrhh";
+import { InventarioTab } from "@/components/panel/inventario";
 import { TriageTab } from "@/components/panel/enfermeria";
 import { EstudiosTab } from "@/components/panel/estudios";
 import { FacturacionTab, FinanzasTab } from "@/components/panel/finanzas";
@@ -58,6 +59,7 @@ const MODULO_TAB: Partial<Record<string, Tab>> = {
   Finanzas: "finanzas",
   Facturación: "facturacion",
   "Recursos Humanos": "rrhh",
+  Inventario: "inventario",
   Reportes: "analitica",
   "Asistente IA": "asistente",
   Automatizaciones: "automatizaciones",
@@ -154,6 +156,7 @@ const GRUPOS_NAV: { grupo: string; items: ItemNav[] }[] = [
           { id: "datos", label: "Datos de facturación" },
         ],
       },
+      { id: "inventario", label: "Inventario y farmacia", icon: Boxes, tono: "text-teal-300" },
     ],
   },
   {
@@ -198,6 +201,7 @@ const TITULOS: Record<Tab, [string, string]> = {
   auditoria: ["Auditoría", "Registro de todas las acciones realizadas en el panel."],
   sitio: ["Sitio web", "Datos de contacto, horario de la clínica y música de espera que se ven en la web."],
   rrhh: ["Recursos Humanos y Nómina", "Legajos del personal, contratos y liquidación mensual de la nómina."],
+  inventario: ["Inventario y farmacia", "Medicamentos e insumos por sede, lotes, vencimientos, consumos y traslados."],
 };
 
 /* ---------- Panel principal ---------- */
@@ -240,8 +244,14 @@ function Panel() {
   );
 
   const [movsTodos, setMovsDato] = useDato<Mov[]>("gb_movs", []);
-  const movs = useMemo(() => movsTodos.filter((m) => !esEjemploMov(m)), [movsTodos]);
-  const setMovs = useCallback((v: SetStateAction<Mov[]>) => setMovsDato((p) => (typeof v === "function" ? (v as (x: Mov[]) => Mov[])(p.filter((m) => !esEjemploMov(m))) : v)), [setMovsDato]);
+  // Movimientos de caja y finanzas por sede: con una sede elegida se ven y se cargan los de esa sede
+  const movs = useMemo(() => movsTodos.filter((m) => !esEjemploMov(m) && (!vistaSede || (m.sucursalId || principalSede) === vistaSede)), [movsTodos, vistaSede, principalSede]);
+  const setMovs = useCallback((v: SetStateAction<Mov[]>) => setMovsDato((p) => {
+    const limpios = p.filter((m) => !esEjemploMov(m));
+    const antes = new Set(limpios.map((m) => m.id));
+    const out = typeof v === "function" ? (v as (x: Mov[]) => Mov[])(limpios) : v;
+    return vistaSede ? out.map((m) => (antes.has(m.id) || m.sucursalId ? m : { ...m, sucursalId: vistaSede })) : out;
+  }), [setMovsDato, vistaSede]);
   const [permisos, setPermisosDato] = useDato<Permisos>("gb_permisos", SEED_PERMISOS);
   const setPermisos = useCallback((v: SetStateAction<Permisos>) => setPermisosDato((p) => (typeof v === "function" ? (v as (x: Permisos) => Permisos)(p) : v)), [setPermisosDato]);
   const [auditGuardada] = useDato<Evento[]>("gb_audit", []);
@@ -272,6 +282,13 @@ function Panel() {
       if (v.rol === "medico" || v.area === "Dirección general") void sincronizarPersonal();
       void refrescarTodo();
     });
+  }, [navigate]);
+
+  // Sesión vencida o revocada mientras se usaba el panel: los datos locales ya se borraron, volver al ingreso
+  useEffect(() => {
+    const f = () => { toast.error("Su sesión venció. Vuelva a ingresar."); navigate({ to: "/login" }); };
+    window.addEventListener(EVT_SESION_PERDIDA, f);
+    return () => window.removeEventListener(EVT_SESION_PERDIDA, f);
   }, [navigate]);
 
   // Quita los turnos de ejemplo que pudieran haber quedado guardados
@@ -794,6 +811,7 @@ function Panel() {
         {tabVisible === "sitio" && <SitioTab log={log} />}
         {tabVisible === "comunicacion" && <ComunicacionTab user={user} log={log} />}
         {tabVisible === "rrhh" && <RRHHTab user={user} log={log} soloLectura={soloLectura("rrhh")} />}
+        {tabVisible === "inventario" && <InventarioTab user={user} log={log} soloLectura={soloLectura("inventario")} turnos={turnos} />}
         {tabVisible === "ministerio" && <MinisterioTab user={user} log={log} turnos={turnos} abrirPaciente={(id) => abrirPaciente("padron", id)} />}
         {seguridad && <MiSeguridad user={user} onCerrar={() => setSeguridad(false)} />}
         {(user.rol === "medico" || user.area === "Dirección general") && <AsistenteVoz user={user} log={log} />}
@@ -827,6 +845,7 @@ const FONDOS: Record<Tab, { a: string; b: string; c: string }> = {
   comunicacion: { a: "14,165,233", b: "139,92,246", c: "16,185,129" },
   ministerio: { a: "245,158,11", b: "234,88,12", c: "59,130,246" },
   rrhh: { a: "245,158,11", b: "13,148,136", c: "56,132,246" },
+  inventario: { a: "20,184,166", b: "56,132,246", c: "139,92,246" },
 };
 
 function FondoModulo({ tab }: { tab: Tab }) {

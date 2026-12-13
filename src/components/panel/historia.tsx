@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type Dispatch, type FormEvent, type ReactNode, type SetStateAction } from "react";
 import { createPortal } from "react-dom";
-import { buscarMedicamentosInvima, type PrincipioInvima, type ProductoInvima } from "@/lib/servidor";
+import { buscarMedicamentosInvima, verificarSello, type PrincipioInvima, type ProductoInvima } from "@/lib/servidor";
 import { Loader2, Printer, Upload, Activity, AlertTriangle, Scale, Thermometer, X, ArrowRight, ArrowUpRight, CalendarCheck, Check, ChevronDown, ClipboardList, Download, Droplets, Eye, FileText, FlaskConical, HeartPulse, Lock, NotebookPen, Pill, Plus, ScanLine, Search, ShieldCheck, Stethoscope, Syringe, Trash2, Users, ChevronRight, Ruler, Paperclip, UserRound, Send, Clock, Scissors, MessageSquarePlus, ChevronLeft as ChevronLeftIc, UserCheck as UserCheckIc, UserX as UserXIc } from "lucide-react";
 import { buscarExamenes } from "@/data/examenes";
 import { MOTIVOS_CONSULTA, SINTOMAS, EXAMEN_FISICO, CONDUCTA, FRECUENCIAS, DURACIONES, VIAS, sugerirFrase, completarFrase, frasesDe, horariosDeFrecuencia, ESTUDIOS_DIAGNOSTICOS, type TipoOrden } from "@/data/sugerencias";
@@ -987,6 +987,14 @@ export function FichaHC({
   const nacHC = regHC?.nacimiento ?? p.ficha?.nacimiento;
   const [, setEvolsTodas] = useDato<Evolucion[]>(KEY_EVOLUCIONES, []);
   const [aclarando, setAclarando] = useState<{ id: string; texto: string } | null>(null);
+  /** Comprueba en el servidor que el registro no se alteró desde que se firmó. */
+  const verificarFirma = async (coleccion: "gb_evoluciones" | "gb_recetas", id: string) => {
+    const r = await verificarSello({ data: { coleccion, id } }).catch((x: Error) => ({ ok: false as const, error: x.message }));
+    if (!r.ok) return void toast.error(r.error);
+    if (r.estado === "valido") toast.success(`Firma verificada: ${r.por} · ${new Date(r.fecha!).toLocaleString("es-CO")}. El registro no tuvo cambios desde que se firmó.`);
+    else if (r.estado === "alterado") toast.error("ALERTA: el contenido de este registro no coincide con lo que se firmó. Quedó registrado en la auditoría.");
+    else toast("Registro firmado antes de que existiera el sello electrónico: está protegido contra cambios, pero no tiene sello para verificar.");
+  };
   const puedeAclarar = (e: Evolucion) => !soloLectura && (e.doctor === user.nombre || user.rol === "medico");
   const guardarAclaracion = () => {
     if (!aclarando || !aclarando.texto.trim()) return;
@@ -1348,7 +1356,7 @@ export function FichaHC({
                         <span className="text-xs text-muted-foreground">{horaDeIso(e.fecha)} · {e.doctor}</span>
                         <div className="ml-auto flex items-center gap-1">
                           <button onClick={() => imprimirHtml(htmlEvolucion(p, e))} className="rounded-lg px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-card hover:text-foreground">Imprimir</button>
-                          <span className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] font-semibold text-indigo-700 dark:text-indigo-300" title="Firmada: no se puede modificar ni eliminar"><Lock className="size-3" /> Firmada</span>
+                          <button onClick={() => void verificarFirma("gb_evoluciones", e.id)} className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] font-semibold text-indigo-700 hover:bg-indigo-100/70 dark:text-indigo-300 dark:hover:bg-white/10" title={(e as Evolucion & { sello?: unknown }).sello ? "Firma electrónica con sello de integridad: tóquela para verificar que nada cambió" : "Firmada: no se puede modificar ni eliminar"}>{(e as Evolucion & { sello?: unknown }).sello ? <ShieldCheck className="size-3" /> : <Lock className="size-3" />} Firmada</button>
                           {puedeAclarar(e) && (
                             <button onClick={() => setAclarando({ id: e.id, texto: "" })} className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-card hover:text-foreground"><MessageSquarePlus className="size-3.5" /> Aclaración</button>
                           )}

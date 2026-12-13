@@ -6,7 +6,7 @@ import {
   cambiarClaveServidor,
   crearClaveServidor,
   estadoBackend,
-  guardarDatoServidor,
+  guardarDatoServidor as guardarDatoServidorRaw,
   guardarPersonalServidor,
   eliminarPersonalServidor,
   ingresarServidor,
@@ -20,13 +20,13 @@ import {
   restablecer2faServidor,
   pedirRecuperoServidor,
   usarRecuperoServidor,
-  leerDatos,
+  leerDatos as leerDatosRaw,
   listaIngreso,
   listarPersonalServidor,
   salirServidor,
   sesionServidor,
-  leerColeccion,
-  aplicarCambios,
+  leerColeccion as leerColeccionRaw,
+  aplicarCambios as aplicarCambiosRaw,
   horariosOcupados,
   invitarPortalCorreo,
   invitarEquipoCorreo,
@@ -43,6 +43,39 @@ import {
   salirPacienteServidor,
   type PersonalServidor,
 } from "./servidor";
+
+/* ---------- Sesión perdida ----------
+ * Si el servidor responde que la sesión venció o ya no existe (cierre por inactividad, cambio de clave,
+ * acceso revocado), se borra en el acto la copia local de pacientes e historias y se avisa a la pantalla
+ * para que vuelva al ingreso. Así no quedan datos clínicos en el navegador sin una sesión válida.
+ */
+export const EVT_SESION_PERDIDA = "gb-sesion-perdida";
+const esSinSesion = (e: unknown) => typeof e === "string" && (e === "Sin sesión." || e.startsWith("Su sesión venció"));
+let perdiendo = false;
+export function perderSesion() {
+  if (typeof window === "undefined" || perdiendo) return;
+  perdiendo = true;
+  const eraPaciente = !!localStorage.getItem("gb_sesion_paciente") && !localStorage.getItem(SESSION_KEY);
+  localStorage.removeItem(SESSION_KEY);
+  localStorage.removeItem(FALTA2FA_KEY);
+  localStorage.removeItem("gb_sesion_paciente");
+  borrarDatosLocales();
+  window.dispatchEvent(new CustomEvent(EVT_SESION_PERDIDA, { detail: eraPaciente ? "paciente" : "personal" }));
+  setTimeout(() => (perdiendo = false), 4000);
+}
+/** Envuelve una función del servidor: si responde «sin sesión», limpia el navegador. */
+function vigilada<A, R>(fn: (a: A) => Promise<R>): (a: A) => Promise<R> {
+  return async (a: A) => {
+    const r = await fn(a);
+    const x = r as unknown as { ok?: boolean; error?: unknown };
+    if (x && x.ok === false && esSinSesion(x.error) && (localStorage.getItem(SESSION_KEY) || localStorage.getItem("gb_sesion_paciente"))) perderSesion();
+    return r;
+  };
+}
+const leerColeccion = vigilada(leerColeccionRaw);
+const aplicarCambios = vigilada(aplicarCambiosRaw);
+const leerDatos = vigilada(leerDatosRaw);
+const guardarDatoServidor = vigilada(guardarDatoServidorRaw);
 
 const SESSION_KEY = "gb_session";
 const AUDIT_KEY = "gb_audit";
@@ -532,7 +565,7 @@ const COLECCIONES = [
   "gb_controles", "gb_medicacion", "gb_autorizaciones",
   "gb_facturas", "gb_cobros", "gb_equipo", "gb_cierres", "gb_movs",
   "gb_audit", "gb_mensajes", "gb_documentos", "gb_mdpa", "gb_estudios_dx",
-  "gb_empleados", "gb_nomina", "gb_nomina_param", "gb_prestaciones", "gb_derivaciones", "gb_ingresos",
+  "gb_empleados", "gb_nomina", "gb_nomina_param", "gb_prestaciones", "gb_inv_productos", "gb_inv_movimientos", "gb_inv_proveedores", "gb_derivaciones", "gb_ingresos",
 ];
 type ConId = { id: string };
 const hayQuien = () => !!sesionActual() || !!localStorage.getItem("gb_sesion_paciente");

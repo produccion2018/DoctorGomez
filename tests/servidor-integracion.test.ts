@@ -318,40 +318,198 @@ describe("citas", () => {
 });
 
 describe("Teleconsulta (videollamada)", () => {
-  it("el médico crea la sala, el paciente entra con el enlace y se pasan las señales", async () => {
+  const crear = async (documento = "98765432") => {
     await entrarComo("alonso");
-    const r = await S.crearVideollamada({ data: { paciente: "Paciente Ficticio", fecha: "2030-01-01" } });
-    expect(r.ok).toBe(true);
-    if (!r.ok) return;
-    expect(r.url).toContain(`/video?s=${r.sala}&k=${r.clave}`);
-    // El paciente no tiene sesión: entra solo con el enlace
+    const r = await S.crearVideollamada({ data: { paciente: "Paciente Ficticio", fecha: "2030-01-01", documento, pacienteId: "pvid" } });
+    if (!r.ok) throw new Error(r.error);
     h.jar.clear();
-    const e = await S.videoEntrar({ data: { sala: r.sala, clave: r.clave } });
-    expect(e.ok).toBe(true);
-    if (e.ok) { expect(e.paciente).toBe("Paciente Ficticio"); expect(e.personal).toBeNull(); expect(e.ice.length).toBeGreaterThan(0); }
-    // Clave equivocada: rechazada
-    expect((await S.videoEntrar({ data: { sala: r.sala, clave: "0".repeat(32) } })).ok).toBe(false);
-    expect((await S.videoSenal({ data: { sala: r.sala, clave: "0".repeat(32), de: "pacienteaaa", tipo: "hola" } })).ok).toBe(false);
-    // Señales
-    const ini = await S.videoLeer({ data: { sala: r.sala, clave: r.clave, de: "medicobbbb", desde: 0 } });
-    expect(ini.ok).toBe(true);
+    return r;
+  };
+
+  it("el paciente entra solo con el enlace + su documento; con documento equivocado no", async () => {
+    const r = await crear();
+    expect(r.url).toContain(`/video?s=${r.sala}&k=${r.clave}`);
+    const info = await S.videoSala({ data: { sala: r.sala, clave: r.clave } });
+    expect(info.ok && info.pideDocumento).toBe(true);
+    expect((await S.videoSala({ data: { sala: r.sala, clave: "0".repeat(32) } })).ok).toBe(false);
+    const sinDoc = await S.videoEntrar({ data: { sala: r.sala, clave: r.clave, de: "pacienteaaa" } });
+    expect(!sinDoc.ok && sinDoc.error).toBe("DOCUMENTO");
+    const malo = await S.videoEntrar({ data: { sala: r.sala, clave: r.clave, de: "pacienteaaa", documento: "11111111" } });
+    expect(malo.ok).toBe(false);
+    const bueno = await S.videoEntrar({ data: { sala: r.sala, clave: r.clave, de: "pacienteaaa", documento: "98.765.432" } });
+    expect(bueno.ok).toBe(true);
+    if (bueno.ok) { expect(bueno.personal).toBeNull(); expect(bueno.pase).toMatch(/^[a-f0-9]{32}$/); expect(bueno.ice.length).toBeGreaterThan(0); }
+  });
+
+  it("el paciente con su sesión del portal entra sin escribir el documento", async () => {
+    await C.guardar("gb_pacientes", { id: "pvid", nombre: "Paciente Ficticio", dni: "98765432", codigo: "246810", estado: "Invitado" });
+    const r = await crear();
+    expect((await S.ingresarPacienteServidor({ data: { usuario: "98765432", codigo: "246810" } })).ok).toBe(true);
+    const info = await S.videoSala({ data: { sala: r.sala, clave: r.clave } });
+    expect(info.ok && info.pideDocumento).toBe(false);
+    expect((await S.videoEntrar({ data: { sala: r.sala, clave: r.clave, de: "pacienteppp" } })).ok).toBe(true);
+  });
+
+  it("no entra un segundo paciente mientras hay uno conectado; el personal sí entra", async () => {
+    const r = await crear();
+    expect((await S.videoEntrar({ data: { sala: r.sala, clave: r.clave, de: "pacienteaaa", documento: "98765432" } })).ok).toBe(true);
+    const otro = await S.videoEntrar({ data: { sala: r.sala, clave: r.clave, de: "intrusobbbb", documento: "98765432" } });
+    expect(otro.ok).toBe(false);
+    if (!otro.ok) expect(otro.error).toMatch(/Ya hay un paciente/);
+    await entrarComo("alonso");
+    const med = await S.videoEntrar({ data: { sala: r.sala, clave: r.clave, de: "medicocccc" } });
+    expect(med.ok && med.personal).toBeTruthy();
+  });
+
+  it("las señales exigen el pase propio y solo llegan a su destinatario", async () => {
+    const r = await crear();
+    const p = await S.videoEntrar({ data: { sala: r.sala, clave: r.clave, de: "pacienteaaa", documento: "98765432" } });
+    await entrarComo("alonso");
+    const m = await S.videoEntrar({ data: { sala: r.sala, clave: r.clave, de: "medicobbbb" } });
+    h.jar.clear();
+    if (!p.ok || !m.ok) throw new Error("no entraron");
+    const base = { sala: r.sala, clave: r.clave };
+    // Sin pase, con pase ajeno o inventado: rechazado
+    expect((await S.videoSenal({ data: { ...base, de: "pacienteaaa", pase: "", tipo: "hola" } })).ok).toBe(false);
+    expect((await S.videoSenal({ data: { ...base, de: "pacienteaaa", pase: m.pase, tipo: "hola" } })).ok).toBe(false);
+    expect((await S.videoLeer({ data: { ...base, de: "espiaxxxxx", pase: "a".repeat(32), desde: 0 } })).ok).toBe(false);
+    const ini = await S.videoLeer({ data: { ...base, de: "medicobbbb", pase: m.pase, desde: 0 } });
     const desde = ini.ok ? Math.max(0, ...ini.senales.map((x) => x.id)) : 0;
-    expect((await S.videoSenal({ data: { sala: r.sala, clave: r.clave, de: "pacienteaaa", tipo: "hola" } })).ok).toBe(true);
-    expect((await S.videoSenal({ data: { sala: r.sala, clave: r.clave, de: "pacienteaaa", para: "medicobbbb", tipo: "offer", datos: JSON.stringify({ type: "offer", sdp: "v=0" }) } })).ok).toBe(true);
-    expect((await S.videoSenal({ data: { sala: r.sala, clave: r.clave, de: "pacienteaaa", para: "otropeer01", tipo: "ice", datos: "{}" } })).ok).toBe(true);
-    expect((await S.videoSenal({ data: { sala: r.sala, clave: r.clave, de: "pacienteaaa", tipo: "malo" } })).ok).toBe(false);
-    const l = await S.videoLeer({ data: { sala: r.sala, clave: r.clave, de: "medicobbbb", desde } });
-    expect(l.ok).toBe(true);
-    if (l.ok) {
-      expect(l.senales.map((x) => x.tipo)).toEqual(["hola", "offer"]); // la señal para otro participante no le llega
-      expect(JSON.parse(l.senales[1]!.datos!)).toEqual({ type: "offer", sdp: "v=0" });
-    }
-    // El propio emisor no recibe sus señales
-    const yo = await S.videoLeer({ data: { sala: r.sala, clave: r.clave, de: "pacienteaaa", desde } });
+    expect((await S.videoSenal({ data: { ...base, de: "pacienteaaa", pase: p.pase, tipo: "hola" } })).ok).toBe(true);
+    expect((await S.videoSenal({ data: { ...base, de: "pacienteaaa", pase: p.pase, para: "medicobbbb", tipo: "offer", datos: JSON.stringify({ type: "offer", sdp: "v=0" }) } })).ok).toBe(true);
+    expect((await S.videoSenal({ data: { ...base, de: "pacienteaaa", pase: p.pase, tipo: "malo" } })).ok).toBe(false);
+    const l = await S.videoLeer({ data: { ...base, de: "medicobbbb", pase: m.pase, desde } });
+    expect(l.ok && l.senales.map((x) => x.tipo)).toEqual(["hola", "offer"]);
+    if (l.ok) expect(JSON.parse(l.senales[1]!.datos!)).toEqual({ type: "offer", sdp: "v=0" });
+    const yo = await S.videoLeer({ data: { ...base, de: "pacienteaaa", pase: p.pase, desde } });
     expect(yo.ok && yo.senales.filter((x) => x.tipo !== "marca").length).toBe(0);
   });
-  it("solo el personal con sesión puede crear salas", async () => {
+
+  it("el profesional cierra la sala y el enlace deja de servir; solo el personal crea o cierra", async () => {
     h.jar.clear();
     expect((await S.crearVideollamada({ data: {} })).ok).toBe(false);
+    const r = await crear();
+    expect((await S.videoCerrar({ data: { sala: r.sala, clave: r.clave } })).ok).toBe(false);
+    await entrarComo("alonso");
+    expect((await S.videoCerrar({ data: { sala: r.sala, clave: r.clave } })).ok).toBe(true);
+    h.jar.clear();
+    expect((await S.videoSala({ data: { sala: r.sala, clave: r.clave } })).ok).toBe(false);
+    // Enlaces vencidos tampoco sirven
+    const r2 = await crear();
+    await sqlCrudo(`UPDATE video_salas SET expira = now() - interval '1 minute' WHERE id = $1`, [r2.sala]);
+    expect((await S.videoEntrar({ data: { sala: r2.sala, clave: r2.clave, de: "pacienteaaa", documento: "98765432" } })).ok).toBe(false);
+  });
+});
+
+describe("Estudios diagnósticos en el portal", () => {
+  it("el paciente ve sus estudios informados; nunca los sin informar, anulados ni los de otros", async () => {
+    await C.guardar("gb_pacientes", { id: "pdx", nombre: "Dora Ficticia", dni: "44444444", codigo: "135790", estado: "Invitado" });
+    const base = { tipo: "ECG", fecha: "2026-12-01", paciente: "Dora Ficticia", datos: {}, cargadoPor: "Dr. X", creado: "2026-12-01", auditoria: [{ fecha: "x", por: "Dr. X", accion: "cargó" }] };
+    await C.guardar("gb_estudios_dx", { id: "dx-ok", pacienteId: "pdx", informe: "Normal", informadoPor: { nombre: "Dr. X", fecha: "2026-12-02" }, ...base });
+    await C.guardar("gb_estudios_dx", { id: "dx-sin", pacienteId: "pdx", ...base });
+    await C.guardar("gb_estudios_dx", { id: "dx-anul", pacienteId: "pdx", informe: "x", informadoPor: { nombre: "Dr. X", fecha: "2026-12-02" }, anulado: { por: "Dr. X", fecha: "x", motivo: "error" }, ...base });
+    await C.guardar("gb_estudios_dx", { id: "dx-otro", pacienteId: "otro", informe: "x", informadoPor: { nombre: "Dr. X", fecha: "2026-12-02" }, ...base });
+    expect((await S.ingresarPacienteServidor({ data: { usuario: "44444444", codigo: "135790" } })).ok).toBe(true);
+    const r = await S.leerColeccion({ data: { coleccion: "gb_estudios_dx" } });
+    expect(r.ok).toBe(true);
+    const filas = r.ok ? (JSON.parse(r.json) as Record<string, unknown>[]) : [];
+    expect(filas.map((x) => x["id"])).toEqual(["dx-ok"]);
+    expect(filas[0]?.["auditoria"]).toBeUndefined();
+    expect((await S.aplicarCambios({ data: { coleccion: "gb_estudios_dx", upserts: [JSON.stringify({ id: "dx-ok", pacienteId: "pdx", informe: "cambiado" })], borrar: [] } })).ok).toBe(false);
+  });
+});
+
+describe("Sesión del portal del paciente", () => {
+  it("vence tras 7 días sin uso y al cambiar la contraseña se cierran las otras sesiones", async () => {
+    await C.guardar("gb_pacientes", { id: "pses", nombre: "Sara Ficticia", dni: "55555555", codigo: "112233", estado: "Invitado" });
+    expect((await S.ingresarPacienteServidor({ data: { usuario: "55555555", codigo: "112233" } })).ok).toBe(true);
+    const tokenA = h.jar.get("gb_sesion_pac") ?? [...h.jar.entries()].find(([k]) => k.includes("pac"))?.[1];
+    expect(tokenA).toBeTruthy();
+    expect((await S.leerColeccion({ data: { coleccion: "gb_recetas" } })).ok).toBe(true);
+    // Inactiva 8 días: ya no sirve
+    await sqlCrudo(`UPDATE sesiones_pac SET visto = now() - interval '8 days'`);
+    expect((await S.leerColeccion({ data: { coleccion: "gb_recetas" } })).ok).toBe(false);
+    // Dos dispositivos; cambia la contraseña en uno → el otro queda afuera
+    h.jar.clear();
+    expect((await S.ingresarPacienteServidor({ data: { usuario: "55555555", codigo: "112233" } })).ok).toBe(true);
+    const cookies1 = new Map(h.jar);
+    h.jar.clear();
+    expect((await S.ingresarPacienteServidor({ data: { usuario: "55555555", codigo: "112233" } })).ok).toBe(true);
+    expect((await S.cambiarClavePaciente({ data: { clave: "Nueva-Clave-Portal-1" } })).ok).toBe(true);
+    expect((await S.leerColeccion({ data: { coleccion: "gb_recetas" } })).ok).toBe(true);
+    h.jar.clear();
+    for (const [k, v] of cookies1) h.jar.set(k, v);
+    expect((await S.leerColeccion({ data: { coleccion: "gb_recetas" } })).ok).toBe(false);
+  });
+});
+
+describe("Firma electrónica de registros clínicos", () => {
+  it("la evolución queda firmada por quien tiene la sesión, con sello verificable; si se altera, la verificación lo detecta", async () => {
+    await entrarComo("alonso");
+    const yo = (await S.sesionServidor())!.usuario.nombre;
+    const ev = { id: "ev-sello", pacienteId: "px", paciente: "Paciente Ficticio", fecha: "2026-12-12T10:00", doctor: "Otro Médico Falso", motivo: "Control", nota: "Estable", diagnosticos: [], signos: {} };
+    expect((await S.aplicarCambios({ data: { coleccion: "gb_evoluciones", upserts: [JSON.stringify(ev)], borrar: [] } })).ok).toBe(true);
+    const guardada = await C.uno("gb_evoluciones", "ev-sello");
+    expect(guardada?.["doctor"]).toBe(yo);
+    expect((guardada?.["sello"] as { huella?: string })?.huella).toMatch(/^[a-f0-9]{64}$/);
+    const v1 = await S.verificarSello({ data: { coleccion: "gb_evoluciones", id: "ev-sello" } });
+    expect(v1.ok && v1.estado).toBe("valido");
+    // Aclaración: queda a nombre de quien la escribe aunque intente poner otro
+    const acl = { ...guardada, aclaraciones: [{ id: "a1", texto: "Corrijo dosis", por: "Alguien Falso", fecha: "2000-01-01" }] };
+    expect((await S.aplicarCambios({ data: { coleccion: "gb_evoluciones", upserts: [JSON.stringify(acl)], borrar: [] } })).ok).toBe(true);
+    const conAcl = await C.uno("gb_evoluciones", "ev-sello");
+    const a = (conAcl?.["aclaraciones"] as { por: string; fecha: string }[])[0]!;
+    expect(a.por).toBe(yo);
+    expect(a.fecha.startsWith("2000")).toBe(false);
+    // La aclaración no rompe el sello; cambiar el texto en la base sí
+    expect((await S.verificarSello({ data: { coleccion: "gb_evoluciones", id: "ev-sello" } })).ok).toBe(true);
+    const v2 = await S.verificarSello({ data: { coleccion: "gb_evoluciones", id: "ev-sello" } });
+    expect(v2.ok && v2.estado).toBe("valido");
+    await sqlCrudo(`UPDATE registros SET valor = jsonb_set(valor, '{nota}', '"Texto cambiado a escondidas"') WHERE coleccion = 'gb_evoluciones' AND id = 'ev-sello'`);
+    const v3 = await S.verificarSello({ data: { coleccion: "gb_evoluciones", id: "ev-sello" } });
+    expect(v3.ok && v3.estado).toBe("alterado");
+  });
+});
+
+describe("Inventario y finanzas por sede", () => {
+  const mov = (x: Record<string, unknown>) => JSON.stringify({ productoId: "prd-1", producto: "Gasa estéril", lote: "L1", fecha: "2026-12-12", por: "Falso", ...x });
+  it("los movimientos no se editan ni se borran, quedan a nombre de quien los registra y no se saca más de lo que hay", async () => {
+    await entrarComo("alonso");
+    const yo = (await S.sesionServidor())!.usuario.nombre;
+    expect((await S.aplicarCambios({ data: { coleccion: "gb_inv_movimientos", upserts: [mov({ id: "m1", tipo: "Entrada", cantidad: 10, sucursalId: "s1" })], borrar: [] } })).ok).toBe(true);
+    expect((await C.uno("gb_inv_movimientos", "m1"))?.["por"]).toBe(yo);
+    // Salida mayor a lo disponible: rechazada
+    const mucho = await S.aplicarCambios({ data: { coleccion: "gb_inv_movimientos", upserts: [mov({ id: "m2", tipo: "Consumo", cantidad: -11, sucursalId: "s1" })], borrar: [] } });
+    expect(mucho.ok).toBe(false);
+    // De otra sede no se puede sacar
+    expect((await S.aplicarCambios({ data: { coleccion: "gb_inv_movimientos", upserts: [mov({ id: "m3", tipo: "Salida", cantidad: -1, sucursalId: "s2" })], borrar: [] } })).ok).toBe(false);
+    expect((await S.aplicarCambios({ data: { coleccion: "gb_inv_movimientos", upserts: [mov({ id: "m4", tipo: "Consumo", cantidad: -4, sucursalId: "s1" })], borrar: [] } })).ok).toBe(true);
+    // Una salida con signo positivo o un tipo inventado: rechazados
+    expect((await S.aplicarCambios({ data: { coleccion: "gb_inv_movimientos", upserts: [mov({ id: "m5", tipo: "Salida", cantidad: 2, sucursalId: "s1" })], borrar: [] } })).ok).toBe(false);
+    expect((await S.aplicarCambios({ data: { coleccion: "gb_inv_movimientos", upserts: [mov({ id: "m6", tipo: "Regalo", cantidad: 2, sucursalId: "s1" })], borrar: [] } })).ok).toBe(false);
+    // Reescribir un movimiento o borrarlo: no cambia nada
+    await S.aplicarCambios({ data: { coleccion: "gb_inv_movimientos", upserts: [mov({ id: "m1", tipo: "Entrada", cantidad: 1000, sucursalId: "s1" })], borrar: [] } });
+    expect((await C.uno("gb_inv_movimientos", "m1"))?.["cantidad"]).toBe(10);
+    expect((await S.aplicarCambios({ data: { coleccion: "gb_inv_movimientos", upserts: [], borrar: ["m1"] } })).ok).toBe(false);
+  });
+
+  it("personal de una sede no ve el inventario ni los movimientos de caja de otra", async () => {
+    await sqlCrudo(`INSERT INTO datos (clave, valor) VALUES ('gb_sucursales', $1::jsonb) ON CONFLICT (clave) DO UPDATE SET valor = EXCLUDED.valor`, [
+      JSON.stringify([{ id: "s1", nombre: "Sede Norte", personal: ["fin1"] }, { id: "s2", nombre: "Sede Sur", personal: [] }]),
+    ]);
+    await crearUsuario("fin1", "Fina Finanzas", "personal", "Dirección general");
+    await sqlCrudo(`UPDATE usuarios SET area = 'Administración' WHERE id = 'fin1'`);
+    await sqlCrudo(`INSERT INTO datos (clave, valor) VALUES ('gb_permisos', $1::jsonb) ON CONFLICT (clave) DO UPDATE SET valor = EXCLUDED.valor`, [JSON.stringify({ "Administración": { Finanzas: "editar", Inventario: "editar" } })]);
+    await C.guardar("gb_movs", { id: "mv-s1", fecha: "2026-12-12", concepto: "Caja Norte", tipo: "Ingreso", monto: 1, sucursalId: "s1" });
+    await C.guardar("gb_movs", { id: "mv-s2", fecha: "2026-12-12", concepto: "Caja Sur", tipo: "Ingreso", monto: 1, sucursalId: "s2" });
+    await C.guardar("gb_inv_movimientos", { id: "iv-s2", productoId: "p", producto: "X", lote: "L", tipo: "Entrada", cantidad: 5, sucursalId: "s2", fecha: "2026-12-12", por: "x" });
+    await entrarComo("fin1");
+    const m = await S.leerColeccion({ data: { coleccion: "gb_movs" } });
+    const ids = m.ok ? JSON.parse(m.json).map((x: { id: string }) => x.id) : [];
+    expect(ids).toContain("mv-s1");
+    expect(ids).not.toContain("mv-s2");
+    const iv = await S.leerColeccion({ data: { coleccion: "gb_inv_movimientos" } });
+    expect(iv.ok && JSON.parse(iv.json).some((x: { id: string }) => x.id === "iv-s2")).toBe(false);
+    await sqlCrudo(`DELETE FROM datos WHERE clave IN ('gb_sucursales', 'gb_permisos')`);
   });
 });

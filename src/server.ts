@@ -92,7 +92,7 @@ async function anotarError(error: unknown, ruta?: string) {
 
 /** Cabeceras de seguridad en todas las respuestas. Las zonas privadas (panel, portal, ingreso)
  *  además no se pueden mostrar dentro de otra página (evita clickjacking) ni quedan en caché. */
-const RUTAS_PRIVADAS = /^\/(panel|portal|login|confirmar)(\/|$)/;
+const RUTAS_PRIVADAS = /^\/(panel|portal|login|confirmar|video|verificar)(\/|$)/;
 function conSeguridad(response: Response, ruta: string): Response {
   try {
     const h = new Headers(response.headers);
@@ -106,6 +106,8 @@ function conSeguridad(response: Response, ruta: string): Response {
       h.set("Content-Security-Policy", "frame-ancestors 'self'");
       if ((h.get("content-type") ?? "").includes("text/html")) h.set("Cache-Control", "no-store");
       h.set("X-Robots-Tag", "noindex, nofollow");
+      // La teleconsulta lleva la clave en la dirección: nunca se envía como «Referer» a otros sitios
+      if (/^\/video(\/|$)/.test(ruta)) h.set("Referrer-Policy", "no-referrer");
     }
     return new Response(response.body, { status: response.status, statusText: response.statusText, headers: h });
   } catch {

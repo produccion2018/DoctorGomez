@@ -81,6 +81,7 @@ export async function db(): Promise<Sql> {
       await sql`ALTER TABLE sesiones ADD COLUMN IF NOT EXISTS huella boolean NOT NULL DEFAULT false`;
       await sql`UPDATE sesiones SET token = encode(sha256(convert_to(token, 'UTF8')), 'hex'), huella = true WHERE huella = false`;
       await sql`ALTER TABLE sesiones_pac ADD COLUMN IF NOT EXISTS huella boolean NOT NULL DEFAULT false`;
+      await sql`ALTER TABLE sesiones_pac ADD COLUMN IF NOT EXISTS visto timestamptz`;
       await sql`UPDATE sesiones_pac SET token = encode(sha256(convert_to(token, 'UTF8')), 'hex'), huella = true WHERE huella = false`;
       // Dos citas activas nunca pueden ocupar el mismo profesional, día y hora (aunque lleguen a la vez)
       try {
@@ -130,6 +131,18 @@ export async function db(): Promise<Sql> {
         creado timestamptz NOT NULL DEFAULT now()
       )`;
       await sql`CREATE INDEX IF NOT EXISTS video_senales_sala ON video_senales (sala, id)`;
+      // Identidad del paciente de la sala (huella del documento) y participantes con pase propio
+      await sql`ALTER TABLE video_salas ADD COLUMN IF NOT EXISTS huella_doc text`;
+      await sql`ALTER TABLE video_salas ADD COLUMN IF NOT EXISTS paciente_id text`;
+      await sql`CREATE TABLE IF NOT EXISTS video_participantes (
+        sala text NOT NULL REFERENCES video_salas(id) ON DELETE CASCADE,
+        de text NOT NULL,
+        rol text NOT NULL,
+        nombre text,
+        huella_pase text NOT NULL,
+        visto timestamptz NOT NULL DEFAULT now(),
+        PRIMARY KEY (sala, de)
+      )`;
       await sql`CREATE TABLE IF NOT EXISTS auditoria (
         id bigserial PRIMARY KEY,
         fecha timestamptz NOT NULL DEFAULT now(),

@@ -8,7 +8,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import {
   AlertTriangle, Camera, CameraOff, Copy, Expand, Loader2, Lock, MessageCircle, Mic, MicOff, MonitorUp, PhoneOff, RefreshCw, Settings2, ShieldCheck, Shrink, SwitchCamera, Video, WifiOff, Check,
 } from "lucide-react";
-import { videoEntrar, videoLeer, videoSenal } from "@/lib/servidor";
+import { videoCerrar, videoEntrar, videoLeer, videoSala, videoSenal } from "@/lib/servidor";
 import { DOCTORS, fotoDoctor } from "@/data/clinic";
 import logoClinica from "@/assets/logo.png";
 
@@ -22,7 +22,7 @@ type Fase = "cargando" | "invalida" | "sala" | "llamada" | "fin";
 type Estado = "esperando" | "conectando" | "conectado" | "reconectando";
 type Ice = { urls: string | string[]; username?: string; credential?: string }[];
 type Senal = { id: number; de: string; para: string | null; tipo: string; datos: string | null };
-type Info = { paciente: string; profesional: string; personal: string | null; ice: Ice };
+type Info = { paciente: string; profesional: string; personal: string | null; pideDocumento: boolean };
 
 const idAleatorio = () => Array.from(crypto.getRandomValues(new Uint8Array(8)), (x) => (x % 36).toString(36)).join("") + Date.now().toString(36).slice(-4);
 const mmss = (s: number) => `${s >= 3600 ? `${Math.floor(s / 3600)}:` : ""}${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
@@ -66,8 +66,14 @@ function SalaVideo() {
   const [vertical, setVertical] = useState(false);
   const [completa, setCompleta] = useState(false);
   const [controlesVisibles, setControlesVisibles] = useState(true);
+  const [documento, setDocumento] = useState("");
+  const [entrando, setEntrando] = useState(false);
+  const [errEntrar, setErrEntrar] = useState("");
+  const [cerrada, setCerrada] = useState(false);
 
   const yo = useRef(idAleatorio());
+  const pase = useRef("");
+  const ice = useRef<Ice>([{ urls: "stun:stun.l.google.com:19302" }]);
   const otro = useRef<string | null>(null);
   const pc = useRef<RTCPeerConnection | null>(null);
   const local = useRef<MediaStream | null>(null);
@@ -84,12 +90,12 @@ function SalaVideo() {
   const ocultar = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const enviar = useCallback((tipo: string, para?: string | null, datos?: unknown) =>
-    videoSenal({ data: { sala, clave, de: yo.current, tipo, ...(para ? { para } : {}), ...(datos !== undefined ? { datos: JSON.stringify(datos) } : {}) } }).catch(() => undefined), [sala, clave]);
+    videoSenal({ data: { sala, clave, de: yo.current, pase: pase.current, tipo, ...(para ? { para } : {}), ...(datos !== undefined ? { datos: JSON.stringify(datos) } : {}) } }).catch(() => undefined), [sala, clave]);
 
   useEffect(() => {
     if (!sala || !clave) { setError("El enlace está incompleto. Ábralo de nuevo desde el mensaje que le enviaron."); setFase("invalida"); return; }
-    videoEntrar({ data: { sala, clave } })
-      .then((r) => { if (r.ok) { setInfo({ paciente: r.paciente, profesional: r.profesional, personal: r.personal, ice: r.ice as Ice }); setFase("sala"); } else { setError(r.error); setFase("invalida"); } })
+    videoSala({ data: { sala, clave } })
+      .then((r) => { if (r.ok) { setInfo({ paciente: r.paciente, profesional: r.profesional, personal: r.personal, pideDocumento: r.pideDocumento }); setFase("sala"); } else { setError(r.error); setFase("invalida"); } })
       .catch(() => { setError("No nos pudimos conectar con la clínica. Revise su internet y vuelva a intentar."); setFase("invalida"); });
   }, [sala, clave]);
 
@@ -153,7 +159,7 @@ function SalaVideo() {
 
   const nuevaPc = (para: string) => {
     cerrarPc();
-    const p = new RTCPeerConnection({ iceServers: info?.ice ?? [{ urls: "stun:stun.l.google.com:19302" }] });
+    const p = new RTCPeerConnection({ iceServers: ice.current });
     local.current?.getTracks().forEach((t) => p.addTrack(t, local.current!));
     if (!local.current?.getAudioTracks().length) p.addTransceiver("audio", { direction: "recvonly" });
     if (!local.current?.getVideoTracks().length) p.addTransceiver("video", { direction: "recvonly" });
@@ -229,7 +235,8 @@ function SalaVideo() {
     const vuelta = async () => {
       if (!activo.current) return;
       try {
-        const r = await videoLeer({ data: { sala, clave, de: yo.current, desde: desde.current } });
+        const r = await videoLeer({ data: { sala, clave, de: yo.current, pase: pase.current, desde: desde.current } });
+        if (!r.ok && r.error.startsWith("No está autorizado")) { activo.current = false; cerrarPc(); local.current?.getTracks().forEach((x) => x.stop()); setError("La teleconsulta terminó o el enlace ya no es válido."); setFase("invalida"); return; }
         if (r.ok) for (const m of r.senales) { desde.current = Math.max(desde.current, m.id); if (m.tipo !== "marca") await procesar(m).catch(() => undefined); }
       } catch { /* sin internet un momento */ }
       if (++latido % 12 === 0 && (!pc.current || pc.current.connectionState !== "connected")) void enviar("hola");
@@ -276,7 +283,24 @@ function SalaVideo() {
   useEffect(() => { const f = () => setCompleta(!!document.fullscreenElement); document.addEventListener("fullscreenchange", f); return () => document.removeEventListener("fullscreenchange", f); }, []);
 
   const avisarEstado = (e: { mic: boolean; cam: boolean }) => { estadoPropio.current = e; if (otro.current) void enviar("estado", otro.current, e); };
-  const entrar = () => { void vRemoto.current?.play().catch(() => undefined); setFase("llamada"); };
+  const entrar = async () => {
+    void vRemoto.current?.play().catch(() => undefined);
+    setErrEntrar("");
+    if (info?.pideDocumento && documento.replace(/\D/g, "").length < 5) { setErrEntrar("Escriba su número de documento para confirmar que es usted."); return; }
+    setEntrando(true);
+    const r = await videoEntrar({ data: { sala, clave, de: yo.current, documento: documento.replace(/\D/g, "") } }).catch(() => ({ ok: false as const, error: "No nos pudimos conectar con la clínica. Revise su internet." }));
+    setEntrando(false);
+    if (!r.ok) {
+      if (r.error === "DOCUMENTO") { setInfo((i) => (i ? { ...i, pideDocumento: true } : i)); setErrEntrar("Escriba su número de documento para confirmar que es usted."); }
+      else setErrEntrar(r.error);
+      return;
+    }
+    pase.current = r.pase;
+    ice.current = r.ice as Ice;
+    desde.current = 0;
+    setFase("llamada");
+  };
+  const cerrarSala = async () => { const r = await videoCerrar({ data: { sala, clave } }).catch(() => null); if (r?.ok) setCerrada(true); };
   const colgar = () => {
     activo.current = false;
     void enviar("chau");
@@ -353,6 +377,9 @@ function SalaVideo() {
           <button onClick={() => { setSegundos(0); setFase("sala"); }} className="inline-flex h-11 items-center gap-2 rounded-2xl bg-white/[.08] px-5 text-sm font-semibold text-white ring-1 ring-white/15 transition hover:bg-white/15"><RefreshCw className="size-4" /> Volver a entrar</button>
           <Link to={esPersonal ? "/panel" : "/portal"} className="inline-flex h-11 items-center rounded-2xl bg-white px-5 text-sm font-semibold text-[#0b1d4a] transition hover:bg-sky-50">{esPersonal ? "Volver al panel" : "Ir a mi portal"}</Link>
         </div>
+        {esPersonal && (cerrada
+          ? <p className="mt-5 text-xs text-emerald-200/80">La sala quedó cerrada: el enlace ya no funciona para nadie.</p>
+          : <button onClick={() => void cerrarSala()} className="mt-5 text-xs font-semibold text-white/55 underline underline-offset-2 hover:text-white">Cerrar la sala (el enlace deja de funcionar)</button>)}
       </Tarjeta>
     </Fondo>
   );
@@ -462,7 +489,14 @@ function SalaVideo() {
                       {dispositivos.mics.length > 0 && <Selector icono={<Mic className="size-4" />} valor={elegidos.mic ?? local.current?.getAudioTracks()[0]?.getSettings().deviceId ?? ""} opciones={dispositivos.mics} onCambio={(id) => cambiarDispositivo("mic", id)} />}
                     </div>
                   )}
-                  <button onClick={entrar} disabled={!listo && !errMedia} className="group mt-6 flex h-14 w-full items-center justify-center gap-2.5 rounded-2xl bg-gradient-to-r from-sky-400 to-blue-500 text-base font-semibold text-white shadow-[0_18px_40px_-14px_rgba(56,189,248,.8)] transition hover:brightness-110 disabled:opacity-50"><Video className="size-5" /> Entrar a la consulta</button>
+                  {info?.pideDocumento && (
+                    <label className="mt-5 block">
+                      <span className="text-xs font-semibold text-white/70">Para su seguridad, escriba su número de documento</span>
+                      <input inputMode="numeric" autoComplete="off" value={documento} onChange={(e) => setDocumento(e.target.value.replace(/[^\d]/g, "").slice(0, 15))} onKeyDown={(e) => { if (e.key === "Enter") void entrar(); }} placeholder="Número de cédula" className="mt-1.5 h-12 w-full rounded-2xl bg-white/[.07] px-4 text-base tracking-wide text-white ring-1 ring-white/15 outline-none placeholder:text-white/35 focus:ring-2 focus:ring-sky-400" />
+                    </label>
+                  )}
+                  {errEntrar && <p className="mt-3 flex gap-2 rounded-2xl bg-rose-500/10 p-3 text-sm text-rose-100 ring-1 ring-rose-400/25"><AlertTriangle className="mt-0.5 size-4 shrink-0" /> {errEntrar}</p>}
+                  <button onClick={() => void entrar()} disabled={(!listo && !errMedia) || entrando} className="group mt-6 flex h-14 w-full items-center justify-center gap-2.5 rounded-2xl bg-gradient-to-r from-sky-400 to-blue-500 text-base font-semibold text-white shadow-[0_18px_40px_-14px_rgba(56,189,248,.8)] transition hover:brightness-110 disabled:opacity-50">{entrando ? <Loader2 className="size-5 animate-spin" /> : <Video className="size-5" />} Entrar a la consulta</button>
                   <p className="mt-3 flex items-center justify-center gap-1.5 text-[11px] text-white/45"><ShieldCheck className="size-3.5" /> Nadie más puede ver ni escuchar esta llamada</p>
                 </div>
               )}

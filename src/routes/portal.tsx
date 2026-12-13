@@ -111,7 +111,7 @@ import {
   fijarCierres,
   type DatosSitio,
   sitioDe,
-  leerDato, ocupadosServidor, salirPortal,
+  leerDato, ocupadosServidor, salirPortal, EVT_SESION_PERDIDA,
   KEY_DOCUMENTOS, CATEGORIAS_DOC, subirDocumento, abrirDocumento, borrarDocumento, type DocumentoPaciente, KEY_RECETAS, type Receta } from "@/lib/auth-local";
 import heroDoctors from "@/assets/hero-doctors.jpg";
 
@@ -251,6 +251,12 @@ function Portal() {
   // Todos los campos de texto: predictivo, mayúscula inicial y corrector ortográfico
   useEffect(() => activarEscrituraAsistida(), []);
   const [sesion, setSesion] = useState<string | null>(null);
+  // Si el servidor da la sesión por vencida, ya se borraron los datos locales: volver al ingreso
+  useEffect(() => {
+    const f = () => { setSesion(null); toast.error("Su sesión venció. Vuelva a ingresar."); };
+    window.addEventListener(EVT_SESION_PERDIDA, f);
+    return () => window.removeEventListener(EVT_SESION_PERDIDA, f);
+  }, []);
   const [vista, setVista] = useState<string | null>(null);
   const [pacientes] = useDato<PacientePortal[]>(KEY_PACIENTES, []);
 
@@ -680,8 +686,12 @@ function unificarEstudios(clinica: Estudio[], dx: EstudioDx[], docs: DocumentoPa
   });
   // Estudios de la historia clínica: solo los informados por el médico y no anulados.
   const b: ItemEstudio[] = dx
-    .filter((e) => !e.anulado && e.informadoPor && e.informe?.trim() && (e.tipo === "ECG" || e.tipo === "Ecocardiograma"))
-    .map((e) => ({ id: `dx-${e.id}`, cat: e.tipo === "ECG" ? "ecg" : "imagen", tipo: e.tipo === "ECG" ? "Electrocardiograma" : "Ecocardiograma", titulo: e.tipo === "ECG" ? "Informe de electrocardiograma" : "Informe de ecocardiograma", fecha: e.fecha, publicado: e.informadoPor!.fecha, informe: e.informe!, informadoPor: e.informadoPor!.nombre }));
+    .filter((e) => !e.anulado && e.informadoPor && e.informe?.trim())
+    .map((e) => {
+      const nombre = e.tipo === "ECG" ? "Electrocardiograma" : String(e.tipo);
+      const cat: CatEstudio = e.tipo === "ECG" ? "ecg" : e.tipo === "Ecocardiograma" ? "imagen" : "otro";
+      return { id: `dx-${e.id}`, cat, tipo: nombre, titulo: `Informe de ${nombre.toLowerCase().startsWith("mapa") ? nombre : nombre.toLowerCase()}`, fecha: e.fecha, publicado: e.informadoPor!.fecha, informe: e.informe!, informadoPor: e.informadoPor!.nombre, ...(e.documentoId ? { documentoId: e.documentoId } : {}) };
+    });
   // Informes y documentos escaneados que cargó la clínica
   const c: ItemEstudio[] = docs
     .filter((d) => d.origen === "clinica")

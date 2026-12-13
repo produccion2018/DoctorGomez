@@ -10,10 +10,10 @@ export const COLECCIONES = [
   "gb_controles", "gb_medicacion", "gb_autorizaciones",
   "gb_facturas", "gb_cobros", "gb_equipo", "gb_cierres", "gb_movs", "gb_mensajes",
   "gb_audit", "gb_documentos", "gb_mdpa", "gb_estudios_dx",
-  "gb_empleados", "gb_nomina", "gb_nomina_param", "gb_prestaciones", "gb_derivaciones", "gb_ingresos",
+  "gb_empleados", "gb_nomina", "gb_nomina_param", "gb_prestaciones", "gb_inv_productos", "gb_inv_movimientos", "gb_inv_proveedores", "gb_derivaciones", "gb_ingresos",
 ] as const;
 /** Colecciones donde el paciente ve solo sus registros. */
-export const DEL_PACIENTE: readonly string[] = ["gb_turnos", "gb_estudios", "gb_controles", "gb_medicacion", "gb_autorizaciones", "gb_cobros", "gb_recetas", "gb_laboratorio", "gb_documentos", "gb_mdpa"];
+export const DEL_PACIENTE: readonly string[] = ["gb_turnos", "gb_estudios", "gb_controles", "gb_medicacion", "gb_autorizaciones", "gb_cobros", "gb_recetas", "gb_laboratorio", "gb_documentos", "gb_mdpa", "gb_estudios_dx"];
 /** Colecciones que el paciente puede editar (solo lo suyo). */
 export const EDITA_PACIENTE: readonly string[] = ["gb_controles", "gb_medicacion", "gb_autorizaciones", "gb_mdpa"];
 export type Coleccion = (typeof COLECCIONES)[number];
@@ -133,10 +133,19 @@ export async function pacienteActual(): Promise<Fila | null> {
   const token = getCookie(COOKIE_PAC);
   if (!token) return null;
   const sql = await db();
-  const filas = (await sql`SELECT paciente_id FROM sesiones_pac WHERE token = ${sha256(token)} AND expira > now()`) as { paciente_id: string }[];
+  // Vence a los 30 días o tras 7 días sin usar el portal (datos de salud: no queda abierta indefinidamente)
+  const filas = (await sql`SELECT paciente_id, visto FROM sesiones_pac WHERE token = ${sha256(token)} AND expira > now() AND coalesce(visto, now()) > now() - interval '7 days'`) as { paciente_id: string; visto: string | null }[];
   if (!filas[0]) return null;
+  if (!filas[0].visto || Date.now() - new Date(filas[0].visto).getTime() > 5 * 60_000) await sql`UPDATE sesiones_pac SET visto = now() WHERE token = ${sha256(token)}`;
   const p = await uno("gb_pacientes", filas[0].paciente_id);
   return p && p["estado"] !== "Revocado" ? p : null;
+}
+
+/** Cierra las demás sesiones del paciente (al cambiar la contraseña). */
+export async function cerrarOtrasSesionesPaciente(id: string) {
+  const token = getCookie(COOKIE_PAC);
+  const sql = await db();
+  await sql`DELETE FROM sesiones_pac WHERE paciente_id = ${id} AND token <> ${token ? sha256(token) : ""}`;
 }
 
 export async function cerrarSesionPaciente() {

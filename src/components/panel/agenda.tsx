@@ -302,7 +302,7 @@ function AgendaDia({ turnos, setTurnos, log, onCargaManual, irHorarios }: { turn
     if (t.video) { window.open(t.video.url.replace(/^https?:\/\/[^/]+/, location.origin), "_blank", "noopener"); return; }
     if (!(await preguntar({ titulo: `¿Crear una teleconsulta para ${t.paciente}?`, texto: `Se genera un enlace privado de videollamada para la cita del ${fechaCorta(t.fecha)} a las ${hora12(t.hora)}. El paciente lo ve en su portal y usted puede enviárselo por WhatsApp o correo.`, aceptar: "Crear y abrir" }))) return;
     setCreandoVideo(t.id);
-    const r = await crearVideollamada({ data: { turnoId: t.id, paciente: t.paciente, fecha: t.fecha } }).catch((e: Error) => ({ ok: false as const, error: e.message }));
+    const r = await crearVideollamada({ data: { turnoId: t.id, paciente: t.paciente, fecha: t.fecha, ...(t.dni ? { documento: t.dni } : {}), ...(t.pacienteId ? { pacienteId: t.pacienteId } : {}) } }).catch((e: Error) => ({ ok: false as const, error: e.message }));
     setCreandoVideo(null);
     if (!r.ok) return void toast.error(r.error);
     const url = `${location.origin}/video?s=${r.sala}&k=${r.clave}`;

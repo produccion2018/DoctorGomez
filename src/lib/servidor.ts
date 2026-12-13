@@ -1033,6 +1033,8 @@ export const leerColeccion = createServerFn({ method: "GET" })
       if (data.coleccion === "gb_pacientes") filas = filas.filter((p) => p.id === q.id);
       else if (c.DEL_PACIENTE.includes(data.coleccion)) filas = filas.filter((t) => t["pacienteId"] === q.id);
       else filas = [];
+      // Estudios diagnósticos (MAPA, Holter, eco…): el paciente los ve recién cuando el médico los informó, nunca los anulados
+      if (data.coleccion === "gb_estudios_dx") filas = filas.filter((e) => e["informadoPor"] && !e["anulado"]).map(({ auditoria: _a, ...e }) => e);
     }
     filas = sinDocs(filas);
     if (typeof data.pagina === "number" && data.pagina >= 0) {
@@ -1156,9 +1158,17 @@ export const aplicarCambios = createServerFn({ method: "POST" })
         type Acl = { id: string } & Record<string, unknown>;
         for (const f of filas) {
           const previo = await c.uno("gb_evoluciones", f.id);
-          if (!previo) continue;
+          if (!previo) {
+            // Nueva evolución: la firma quien tiene la sesión (no se puede firmar a nombre de otro) y se sella
+            f["doctor"] = q.nombre;
+            delete f["aclaraciones"];
+            f["sello"] = await sellarRegistro(f, q);
+            await (await acceso()).auditar(q.nombre, "Evolución firmada", `${String(f["paciente"] ?? "")}`);
+            continue;
+          }
           const antes = (previo["aclaraciones"] as Acl[] | undefined) ?? [];
-          const nuevas = ((f["aclaraciones"] as Acl[] | undefined) ?? []).filter((a) => !antes.some((x) => x.id === a.id));
+          // Las aclaraciones nuevas quedan a nombre de quien las escribe, con la hora del servidor
+          const nuevas = ((f["aclaraciones"] as Acl[] | undefined) ?? []).filter((a) => a && typeof a.id === "string" && !antes.some((x) => x.id === a.id)).map((a) => ({ id: String(a.id).slice(0, 60), texto: String(a["texto"] ?? "").slice(0, 4000), por: q.nombre, fecha: new Date().toISOString() }));
           for (const k of Object.keys(f)) delete f[k];
           Object.assign(f, previo, nuevas.length || antes.length ? { aclaraciones: [...antes, ...nuevas] } : {});
           if (nuevas.length) await (await acceso()).auditar(q.nombre, "Aclaración en evolución firmada", `${String(previo["paciente"] ?? "")} · ${String(previo["doctor"] ?? "")}`);
@@ -1199,11 +1209,43 @@ export const aplicarCambios = createServerFn({ method: "POST" })
           else delete f["clave"];
         }
       }
+      if (data.coleccion === "gb_inv_movimientos") {
+        // Inventario: los movimientos no se editan ni se borran (las existencias salen de sumarlos); quedan a nombre de quien los registra
+        if (data.borrar.length) return { ok: false, error: "Los movimientos de inventario no se eliminan: registre un ajuste." };
+        const TIPOS_INV = ["Entrada", "Salida", "Consumo", "Ajuste", "Baja", "Traslado salida", "Traslado entrada"];
+        const SALEN = ["Salida", "Consumo", "Baja", "Traslado salida"];
+        const nuevos: typeof filas = [];
+        for (const f of filas) {
+          if (await c.uno("gb_inv_movimientos", f.id)) continue; // ya registrado: no se cambia
+          const cant = Number(f["cantidad"]);
+          if (!TIPOS_INV.includes(String(f["tipo"])) || !Number.isFinite(cant) || cant === 0 || !f["productoId"]) return { ok: false, error: "Movimiento de inventario inválido." };
+          if (SALEN.includes(String(f["tipo"])) && cant > 0) return { ok: false, error: "Una salida debe restar existencias." };
+          if (["Entrada", "Traslado entrada"].includes(String(f["tipo"])) && cant < 0) return { ok: false, error: "Una entrada debe sumar existencias." };
+          f["por"] = q.nombre;
+          f["registrado"] = new Date().toISOString();
+          nuevos.push(f);
+        }
+        // No se puede sacar más de lo que hay en ese lote y esa sede
+        if (nuevos.some((f) => Number(f["cantidad"]) < 0)) {
+          const todos = await c.leer("gb_inv_movimientos");
+          const principal = (await sucursalesGuardadas())[0]?.id ?? "valledupar";
+          const saldo = new Map<string, number>();
+          const k = (f: Record<string, unknown>) => `${String(f["productoId"])}|${String(f["sucursalId"] || principal)}|${String(f["lote"] || "SIN LOTE")}`;
+          for (const m of [...todos, ...nuevos]) saldo.set(k(m), (saldo.get(k(m)) ?? 0) + Number(m["cantidad"] || 0));
+          for (const f of nuevos) if ((saldo.get(k(f)) ?? 0) < -1e-9) return { ok: false, error: `No hay existencias suficientes de ${String(f["producto"] ?? "ese producto")} (lote ${String(f["lote"] ?? "")}) en esa sede.` };
+        }
+        for (const f of nuevos) await c.guardar("gb_inv_movimientos", f);
+        return { ok: true };
+      }
       if (data.coleccion === "gb_recetas") {
         // Receta emitida (firmada): no se modifica ni se borra; solo se puede anular, una vez, con motivo
         if (data.borrar.length) return { ok: false, error: "Las recetas emitidas no se eliminan: anúlela." };
         for (const f of filas) {
           const previo = await c.uno("gb_recetas", f.id);
+          if (!previo) {
+            f["doctor"] = q.nombre;
+            f["sello"] = await sellarRegistro(f, q);
+          }
           if (previo) {
             const an = f["anulada"] as { motivo?: unknown } | undefined;
             const anular = !previo["anulada"] && an && String(an.motivo ?? "").trim();
@@ -1346,7 +1388,7 @@ async function yaTieneCitaEseDia(doctor: string, fecha: string, quien: { dni?: s
 
 /** Guarda una cita y traduce el choque con el índice único en un mensaje claro. */
 /** Colecciones que se separan por sede. */
-const POR_SEDE = ["gb_turnos", "gb_cobros", "gb_cierres"];
+const POR_SEDE = ["gb_turnos", "gb_cobros", "gb_cierres", "gb_movs", "gb_inv_movimientos"];
 /** Sedes que puede ver una persona del equipo: null = todas (médicos, Dirección y quien no está asignado a ninguna). */
 async function sedesDe(q: NonNullable<Quien>): Promise<{ ids: string[]; principal: string } | null> {
   if (q.tipo !== "staff" || q.medico || q.area === AREA_DIRECCION) return null;
@@ -1493,7 +1535,8 @@ export const cambiarClavePaciente = createServerFn({ method: "POST" })
     const previo = await c.uno("gb_pacientes", q.id);
     if (!previo) return { ok: false, error: "No autorizado." };
     await c.guardar("gb_pacientes", { ...previo, clave: (await modulo()).hashClave(nueva) });
-    await (await acceso()).auditar(q.nombre, "Contraseña del portal cambiada", "Desde el portal");
+    await c.cerrarOtrasSesionesPaciente(q.id); // si alguien más tenía la sesión abierta, queda afuera
+    await (await acceso()).auditar(q.nombre, "Contraseña del portal cambiada", "Desde el portal · se cerraron las otras sesiones");
     return { ok: true };
   });
 
@@ -1796,22 +1839,86 @@ export const verificarReceta = createServerFn({ method: "GET" })
 
 
 /* ===================================================================== */
+/* Sello de firma electrónica de registros clínicos                        */
+/* Al firmar una evolución o emitir una receta, el servidor calcula un      */
+/* HMAC-SHA256 del contenido con una clave que solo tiene el servidor.     */
+/* Cualquier cambio posterior del texto, del autor o de la fecha hace que  */
+/* la verificación falle. No es una firma digital con certificado          */
+/* (Ley 527 de 1999): es una firma electrónica con integridad verificable. */
+/* ===================================================================== */
+const CAMPOS_FUERA_DEL_SELLO = ["sello", "aclaraciones", "anulada", "verificacionVista", "impresiones"];
+function canonico(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(canonico).join(",")}]`;
+  if (v && typeof v === "object") return `{${Object.keys(v as object).filter((k) => (v as Record<string, unknown>)[k] !== undefined).sort().map((k) => `${JSON.stringify(k)}:${canonico((v as Record<string, unknown>)[k])}`).join(",")}}`;
+  return JSON.stringify(v ?? null);
+}
+function claveSello(): string | null {
+  return process.env["FIRMA_CLAVE"] || process.env["CLAVE_RECUPERACION"] || process.env["RESPALDO_CLAVE"] || null;
+}
+async function huellaSello(reg: Record<string, unknown>, meta: { fecha: string; por: string; usuarioId: string }) {
+  const { createHash, createHmac } = await import("node:crypto");
+  const copia = Object.fromEntries(Object.entries(reg).filter(([k]) => !CAMPOS_FUERA_DEL_SELLO.includes(k)));
+  const texto = canonico({ registro: copia, ...meta });
+  const k = claveSello();
+  return k ? createHmac("sha256", k).update(texto).digest("hex") : createHash("sha256").update(texto).digest("hex");
+}
+async function sellarRegistro(reg: Record<string, unknown>, q: NonNullable<Quien>) {
+  const meta = { fecha: new Date().toISOString(), por: q.nombre, usuarioId: q.id };
+  return { alg: claveSello() ? "HMAC-SHA256" : "SHA-256", ...meta, huella: await huellaSello(reg, meta) };
+}
+
+/** Verifica que una evolución o receta no se haya alterado desde que se firmó. */
+export const verificarSello = createServerFn({ method: "POST" })
+  .validator((d: { coleccion: string; id: string }) => d)
+  .handler(async ({ data }): Promise<Resultado<{ estado: "valido" | "alterado" | "sin-sello"; por?: string; fecha?: string; alg?: string }>> => {
+    const q = await quienSoy();
+    if (!q || q.tipo !== "staff") return { ok: false, error: "Su sesión venció. Vuelva a ingresar." };
+    if (!["gb_evoluciones", "gb_recetas"].includes(data.coleccion)) return { ok: false, error: "Ese registro no lleva firma." };
+    if (!q.medico && !(await areaPermite(q, data.coleccion, "ver"))) return { ok: false, error: "No tiene permiso para ver ese registro." };
+    const reg = await (await colecciones()).uno(data.coleccion as "gb_evoluciones", String(data.id ?? ""));
+    if (!reg) return { ok: false, error: "No se encontró el registro." };
+    const sello = reg["sello"] as { alg?: string; fecha?: string; por?: string; usuarioId?: string; huella?: string } | undefined;
+    if (!sello?.huella || !sello.fecha || !sello.por) return { ok: true, estado: "sin-sello" };
+    const calc = await huellaSello(reg, { fecha: sello.fecha, por: sello.por, usuarioId: String(sello.usuarioId ?? "") });
+    const ok = (await acceso()).secretoIgual(calc, sello.huella);
+    await (await acceso()).auditar(q.nombre, ok ? "Firma de registro clínico verificada" : "ALERTA: registro clínico alterado", `${data.coleccion.replace("gb_", "")} · ${String(reg["paciente"] ?? "")}`);
+    return { ok: true, estado: ok ? "valido" : "alterado", por: sello.por, fecha: sello.fecha, ...(sello.alg ? { alg: sello.alg } : {}) };
+  });
+
+/* ===================================================================== */
 /* Videollamadas (teleconsulta)                                            */
 /* La imagen y el audio viajan directo entre el médico y el paciente       */
 /* (WebRTC, cifrado de punta a punta); el servidor solo pasa las «señales» */
 /* para que los dos navegadores se encuentren.                             */
+/* Acceso: enlace secreto que vence + (paciente) su número de documento o  */
+/* su sesión del portal + (personal) sesión con permiso. Como máximo un    */
+/* paciente y un profesional a la vez; cada uno con un pase propio.        */
 /* ===================================================================== */
 const TIPOS_SENAL = ["hola", "aqui", "offer", "answer", "ice", "chau", "estado"];
-type SalaVideo = { id: string; paciente: string | null; turno_id: string | null; expira: string; creado_por: string };
+type SalaVideo = { id: string; paciente: string | null; turno_id: string | null; expira: string; creado_por: string; huella_doc: string | null; paciente_id: string | null };
+const soloDigitosV = (x: unknown) => String(x ?? "").replace(/\D/g, "");
+const peerValido = (x: unknown) => /^[a-z0-9]{6,32}$/.test(String(x ?? ""));
 
 async function salaValida(sala: string, clave: string): Promise<SalaVideo | null> {
   if (!/^[a-f0-9]{16,40}$/.test(sala) || !/^[a-f0-9]{24,64}$/.test(clave)) return null;
   const { db } = await modulo();
   const sql = await db();
   const a = await acceso();
-  const f = (await sql`SELECT id, paciente, turno_id, expira, creado_por, huella FROM video_salas WHERE id = ${sala} AND expira > now()`) as (SalaVideo & { huella: string })[];
+  const f = (await sql`SELECT id, paciente, turno_id, expira, creado_por, huella_doc, paciente_id, huella FROM video_salas WHERE id = ${sala} AND expira > now()`) as (SalaVideo & { huella: string })[];
   if (!f[0] || !a.secretoIgual(a.huellaToken(clave), f[0].huella)) return null;
   return f[0];
+}
+/** Sala válida y participante con su pase vigente (lo da videoEntrar). */
+async function participanteValido(sala: string, clave: string, de: string, pase: string): Promise<SalaVideo | null> {
+  if (!peerValido(de) || !/^[a-f0-9]{24,64}$/.test(String(pase ?? ""))) return null;
+  const s = await salaValida(sala, clave);
+  if (!s) return null;
+  const { db } = await modulo();
+  const sql = await db();
+  const a = await acceso();
+  const f = (await sql`SELECT huella_pase FROM video_participantes WHERE sala = ${s.id} AND de = ${de}`) as { huella_pase: string }[];
+  if (!f[0] || !a.secretoIgual(a.huellaToken(pase), f[0].huella_pase)) return null;
+  return s;
 }
 /** Servidores para que los navegadores se encuentren (STUN públicos; TURN propio si se configura en Vercel). */
 function servidoresIce() {
@@ -1823,7 +1930,7 @@ function servidoresIce() {
 
 /** El personal crea la sala de una teleconsulta (opcionalmente ligada a una cita). Devuelve el enlace. */
 export const crearVideollamada = createServerFn({ method: "POST" })
-  .validator((d: { turnoId?: string; paciente?: string; fecha?: string }) => d)
+  .validator((d: { turnoId?: string; paciente?: string; fecha?: string; documento?: string; pacienteId?: string }) => d)
   .handler(async ({ data }): Promise<Resultado<{ sala: string; clave: string; url: string }>> => {
     const q = await quienSoy();
     if (!q || q.tipo !== "staff") return { ok: false, error: "Su sesión venció. Vuelva a ingresar." };
@@ -1837,11 +1944,19 @@ export const crearVideollamada = createServerFn({ method: "POST" })
     const fecha = /^\d{4}-\d{2}-\d{2}$/.test(String(data.fecha ?? "")) ? String(data.fecha) : null;
     const paciente = String(data.paciente ?? "").slice(0, 120) || null;
     const turno = String(data.turnoId ?? "").slice(0, 80) || null;
-    await sql`INSERT INTO video_salas (id, huella, turno_id, paciente, creado_por, expira)
+    // El documento del paciente: al entrar sin sesión del portal, se le pide para confirmar que es él
+    let doc = soloDigitosV(data.documento);
+    let pacienteId = String(data.pacienteId ?? "").slice(0, 80) || null;
+    if (turno) {
+      const t = await (await colecciones()).uno("gb_turnos", turno);
+      if (t) { doc = doc || soloDigitosV(t["dni"]); pacienteId = pacienteId || (t["pacienteId"] ? String(t["pacienteId"]) : null); }
+    }
+    const huellaDoc = doc.length >= 5 ? a.huellaToken(`doc:${doc}`) : null;
+    await sql`INSERT INTO video_salas (id, huella, turno_id, paciente, creado_por, expira, huella_doc, paciente_id)
       VALUES (${sala}, ${a.huellaToken(clave)}, ${turno}, ${paciente}, ${q.nombre},
-        GREATEST(now() + interval '24 hours', COALESCE(${fecha}::date + interval '2 days', now())))`;
+        GREATEST(now() + interval '24 hours', COALESCE(${fecha}::date + interval '2 days', now())), ${huellaDoc}, ${pacienteId})`;
     await sql`DELETE FROM video_salas WHERE expira < now() - interval '7 days'`;
-    await a.auditar(q.nombre, "Teleconsulta creada", `${paciente ?? "Sin paciente"}${fecha ? ` · ${fecha}` : ""}`);
+    await a.auditar(q.nombre, "Teleconsulta creada", `${paciente ?? "Sin paciente"}${fecha ? ` · ${fecha}` : ""}${huellaDoc ? " · con verificación de documento" : ""}`);
     return { ok: true, sala, clave, url: `${a.baseApp()}/video?s=${sala}&k=${clave}` };
   });
 
@@ -1859,7 +1974,7 @@ export const enviarVideollamadaCorreo = createServerFn({ method: "POST" })
       <h2 style="color:#1E3A8A;margin:0 0 8px">Su teleconsulta en HEGO</h2>
       <p>Hola ${e(String(data.paciente).split(" ")[0])}, este es el enlace para su consulta por videollamada${data.doctor ? ` con ${e(data.doctor)}` : ""}${data.cuando ? ` el <b>${e(data.cuando)}</b>` : ""}.</p>
       <p style="margin:24px 0"><a href="${url}" style="background:#1E3A8A;color:#fff;padding:12px 22px;border-radius:12px;text-decoration:none;font-weight:600">Entrar a la videollamada</a></p>
-      <p style="font-size:13px;color:#475569">Use el celular o un computador con cámara. Al entrar, permita el uso de la cámara y el micrófono. No necesita instalar nada.</p>
+      <p style="font-size:13px;color:#475569">Use el celular o un computador con cámara. Al entrar le pediremos su número de documento y que permita el uso de la cámara y el micrófono. No necesita instalar nada.</p>
       <p style="font-size:12px;color:#94a3b8">Este enlace es personal: no lo comparta.</p></div>`;
     const r = await (await avisos()).enviarCorreoDetalle([String(data.para ?? "")], "Enlace de su teleconsulta · HEGO", html);
     if (!r.ok) return r;
@@ -1867,50 +1982,120 @@ export const enviarVideollamadaCorreo = createServerFn({ method: "POST" })
     return { ok: true, para: String(data.para), ...(r.redirigidoA ? { prueba: r.redirigidoA } : {}) };
   });
 
-/** Entrar a la sala: valida el enlace y devuelve los servidores de conexión. */
-export const videoEntrar = createServerFn({ method: "POST" })
+/** Datos de la sala para la pantalla previa (no da acceso a la llamada). */
+export const videoSala = createServerFn({ method: "POST" })
   .validator((d: { sala: string; clave: string }) => d)
-  .handler(async ({ data }): Promise<Resultado<{ paciente: string; profesional: string; personal: string | null; ice: ReturnType<typeof servidoresIce> }>> => {
+  .handler(async ({ data }): Promise<Resultado<{ paciente: string; profesional: string; personal: string | null; pideDocumento: boolean }>> => {
     if (await limitePorIP("video", 60, 15)) return { ok: false, error: "Demasiados intentos desde esta conexión. Espere unos minutos." };
     const s = await salaValida(String(data.sala ?? ""), String(data.clave ?? ""));
     if (!s) return { ok: false, error: "El enlace de la videollamada no es válido o ya venció. Pida uno nuevo a la clínica." };
     const q = await quienSoy();
-    return { ok: true, paciente: s.paciente ?? "", profesional: s.creado_por, personal: q?.tipo === "staff" ? q.nombre : null, ice: servidoresIce() };
+    const personal = q?.tipo === "staff" ? q.nombre : null;
+    const esSuPaciente = q?.tipo === "paciente" && !!s.paciente_id && q.id === s.paciente_id;
+    return { ok: true, paciente: s.paciente ?? "", profesional: s.creado_por, personal, pideDocumento: !personal && !esSuPaciente && !!s.huella_doc };
+  });
+
+/** Entrar a la llamada: confirma quién es (personal con sesión, paciente con su sesión o su documento), controla que no haya otro en su lugar y le da un pase. */
+export const videoEntrar = createServerFn({ method: "POST" })
+  .validator((d: { sala: string; clave: string; de?: string; documento?: string }) => d)
+  .handler(async ({ data }): Promise<Resultado<{ paciente: string; profesional: string; personal: string | null; pase: string; ice: ReturnType<typeof servidoresIce> }>> => {
+    if (await limitePorIP("video", 60, 15)) return { ok: false, error: "Demasiados intentos desde esta conexión. Espere unos minutos." };
+    const s = await salaValida(String(data.sala ?? ""), String(data.clave ?? ""));
+    if (!s) return { ok: false, error: "El enlace de la videollamada no es válido o ya venció. Pida uno nuevo a la clínica." };
+    const de = String(data.de ?? "");
+    if (!peerValido(de)) return { ok: false, error: "Vuelva a abrir el enlace." };
+    const q = await quienSoy();
+    const a = await acceso();
+    const personal = q?.tipo === "staff" ? q.nombre : null;
+    if (q?.tipo === "staff" && !q.medico && !(await areaPermite(q, "gb_turnos", "ver")) && !(await areaPermite(q, "gb_evoluciones", "ver"))) return { ok: false, error: "Su área no tiene acceso a teleconsultas." };
+    const rol = personal ? "profesional" : "paciente";
+    if (!personal) {
+      const esSuPaciente = q?.tipo === "paciente" && !!s.paciente_id && q.id === s.paciente_id;
+      if (!esSuPaciente && s.huella_doc) {
+        const doc = soloDigitosV(data.documento);
+        if (!doc) return { ok: false, error: "DOCUMENTO" };
+        if (await limitePorIP("video-doc", 8, 15)) return { ok: false, error: "Demasiados intentos con un documento equivocado. Espere 15 minutos o pida ayuda a la clínica." };
+        if (!a.secretoIgual(a.huellaToken(`doc:${doc}`), s.huella_doc)) {
+          await a.auditar("Teleconsulta", "Intento de entrada con documento equivocado", s.paciente ?? s.id);
+          return { ok: false, error: "Ese número de documento no corresponde a esta teleconsulta." };
+        }
+      }
+    }
+    const { db, tokenAleatorio } = await modulo();
+    const sql = await db();
+    // Un paciente y un profesional a la vez: si ya hay alguien activo en ese lugar, no entra otro
+    const ocupado = (await sql`SELECT de, nombre FROM video_participantes WHERE sala = ${s.id} AND rol = ${rol} AND de <> ${de} AND visto > now() - interval '25 seconds'`) as { de: string; nombre: string | null }[];
+    if (ocupado.length) return { ok: false, error: rol === "paciente" ? "Ya hay un paciente conectado en esta teleconsulta. Si es usted en otro dispositivo, cierre esa ventana y vuelva a intentar en unos segundos." : `Ya hay un profesional conectado (${ocupado[0]!.nombre ?? "otro dispositivo"}). Cierre esa ventana y vuelva a intentar en unos segundos.` };
+    const pase = tokenAleatorio(16);
+    const nombre = personal ?? (s.paciente || "Paciente");
+    await sql`DELETE FROM video_participantes WHERE sala = ${s.id} AND rol = ${rol} AND visto < now() - interval '25 seconds'`;
+    await sql`INSERT INTO video_participantes (sala, de, rol, nombre, huella_pase) VALUES (${s.id}, ${de}, ${rol}, ${nombre}, ${a.huellaToken(pase)})
+      ON CONFLICT (sala, de) DO UPDATE SET huella_pase = EXCLUDED.huella_pase, rol = EXCLUDED.rol, nombre = EXCLUDED.nombre, visto = now()`;
+    await a.auditar(nombre, rol === "paciente" ? "Paciente entró a la teleconsulta" : "Profesional entró a la teleconsulta", `${s.paciente ?? "Sin paciente"} · creada por ${s.creado_por}`);
+    return { ok: true, paciente: s.paciente ?? "", profesional: s.creado_por, personal, pase, ice: servidoresIce() };
   });
 
 export const videoSenal = createServerFn({ method: "POST" })
-  .validator((d: { sala: string; clave: string; de: string; para?: string; tipo: string; datos?: string }) => d)
+  .validator((d: { sala: string; clave: string; de: string; pase: string; para?: string; tipo: string; datos?: string }) => d)
   .handler(async ({ data }): Promise<Resultado> => {
     if (!TIPOS_SENAL.includes(String(data.tipo))) return { ok: false, error: "Señal no válida." };
-    if (!/^[a-z0-9]{6,32}$/.test(String(data.de ?? "")) || (data.para && !/^[a-z0-9]{6,32}$/.test(String(data.para)))) return { ok: false, error: "Participante no válido." };
+    if (data.para && !peerValido(data.para)) return { ok: false, error: "Participante no válido." };
     const datos = data.datos == null ? null : String(data.datos);
     if (datos && datos.length > 40_000) return { ok: false, error: "Señal demasiado grande." };
     if (datos) { try { JSON.parse(datos); } catch { return { ok: false, error: "Señal no válida." }; } }
-    const s = await salaValida(String(data.sala ?? ""), String(data.clave ?? ""));
-    if (!s) return { ok: false, error: "La videollamada ya no está disponible." };
+    const s = await participanteValido(String(data.sala ?? ""), String(data.clave ?? ""), String(data.de ?? ""), String(data.pase ?? ""));
+    if (!s) return { ok: false, error: "No está autorizado en esta videollamada." };
     const { db } = await modulo();
     const sql = await db();
+    // Freno ante abusos: una llamada normal usa unas decenas de señales por minuto
+    const n = (await sql`SELECT count(*)::int AS n FROM video_senales WHERE sala = ${s.id} AND de = ${data.de} AND creado > now() - interval '1 minute'`) as { n: number }[];
+    if ((n[0]?.n ?? 0) > 400) return { ok: false, error: "Demasiadas señales. Espere un momento." };
+    // Solo se le puede escribir a otro participante de la misma sala
+    if (data.para) {
+      const ok = (await sql`SELECT 1 FROM video_participantes WHERE sala = ${s.id} AND de = ${data.para}`) as unknown[];
+      if (!ok.length) return { ok: true };
+    }
     await sql`INSERT INTO video_senales (sala, de, para, tipo, datos) VALUES (${s.id}, ${data.de}, ${data.para ?? null}, ${data.tipo}, ${datos}::jsonb)`;
+    if (data.tipo === "chau") await sql`DELETE FROM video_participantes WHERE sala = ${s.id} AND de = ${data.de}`;
     if (Math.random() < 0.05) await sql`DELETE FROM video_senales WHERE creado < now() - interval '6 hours'`;
     return { ok: true };
   });
 
 export const videoLeer = createServerFn({ method: "POST" })
-  .validator((d: { sala: string; clave: string; de: string; desde: number }) => d)
+  .validator((d: { sala: string; clave: string; de: string; pase: string; desde: number }) => d)
   .handler(async ({ data }): Promise<Resultado<{ senales: { id: number; de: string; para: string | null; tipo: string; datos: string | null }[] }>> => {
-    const s = await salaValida(String(data.sala ?? ""), String(data.clave ?? ""));
-    if (!s) return { ok: false, error: "La videollamada ya no está disponible." };
+    const yo = String(data.de ?? "");
+    const s = await participanteValido(String(data.sala ?? ""), String(data.clave ?? ""), yo, String(data.pase ?? ""));
+    if (!s) return { ok: false, error: "No está autorizado en esta videollamada." };
     const { db } = await modulo();
     const sql = await db();
+    await sql`UPDATE video_participantes SET visto = now() WHERE sala = ${s.id} AND de = ${yo}`;
     const desde = Math.max(0, Math.floor(Number(data.desde) || 0));
-    const yo = String(data.de ?? "");
     // Al entrar (desde = 0) solo interesan las señales recientes, no las de llamadas viejas
     const filas = (await sql`SELECT id, de, para, tipo, datos::text AS datos FROM video_senales
       WHERE sala = ${s.id} AND id > ${desde} AND de <> ${yo} AND (para IS NULL OR para = ${yo})
         AND (${desde} > 0 OR creado > now() - interval '2 minutes')
       ORDER BY id LIMIT 200`) as { id: string | number; de: string; para: string | null; tipo: string; datos: string | null }[];
-    const ultimo = desde > 0 ? [] : ((await sql`SELECT COALESCE(MAX(id), 0) AS m FROM video_senales WHERE sala = ${s.id}`) as { m: string | number }[]);
     const senales = filas.map((f) => ({ ...f, id: Number(f.id) }));
-    if (desde === 0 && !senales.length) return { ok: true, senales: [{ id: Number(ultimo[0]?.m ?? 0), de: "", para: null, tipo: "marca", datos: null }] };
+    if (desde === 0 && !senales.length) {
+      const ultimo = (await sql`SELECT COALESCE(MAX(id), 0) AS m FROM video_senales WHERE sala = ${s.id}`) as { m: string | number }[];
+      return { ok: true, senales: [{ id: Number(ultimo[0]?.m ?? 0), de: "", para: null, tipo: "marca", datos: null }] };
+    }
     return { ok: true, senales };
+  });
+
+/** El profesional cierra la sala: el enlace deja de funcionar para todos. */
+export const videoCerrar = createServerFn({ method: "POST" })
+  .validator((d: { sala: string; clave: string }) => d)
+  .handler(async ({ data }): Promise<Resultado> => {
+    const q = await quienSoy();
+    if (!q || q.tipo !== "staff") return { ok: false, error: "Solo el personal puede cerrar la sala." };
+    const s = await salaValida(String(data.sala ?? ""), String(data.clave ?? ""));
+    if (!s) return { ok: true };
+    const { db } = await modulo();
+    const sql = await db();
+    await sql`UPDATE video_salas SET expira = now() WHERE id = ${s.id}`;
+    await sql`DELETE FROM video_participantes WHERE sala = ${s.id}`;
+    await (await acceso()).auditar(q.nombre, "Teleconsulta cerrada", s.paciente ?? s.id);
+    return { ok: true };
   });
