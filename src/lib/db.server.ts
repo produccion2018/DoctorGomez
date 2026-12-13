@@ -132,8 +132,18 @@ export async function db(): Promise<Sql> {
       )`;
       await sql`CREATE INDEX IF NOT EXISTS video_senales_sala ON video_senales (sala, id)`;
       // Corta una transacción con un mensaje propio (lo usa el inventario para no dejar existencias negativas)
-      await sql`CREATE OR REPLACE FUNCTION hego_exigir(cond boolean, msg text) RETURNS boolean LANGUAGE plpgsql AS $$
-        BEGIN IF cond IS NOT TRUE THEN RAISE EXCEPTION USING MESSAGE = msg, ERRCODE = 'P0001'; END IF; RETURN true; END $$`;
+      // Se crea solo si falta: dos arranques simultáneos que la crean a la vez chocan en el catálogo (23505) y eso no es un error
+      try {
+        await sql`DO $do$ BEGIN
+          IF to_regprocedure('hego_exigir(boolean,text)') IS NULL THEN
+            CREATE FUNCTION hego_exigir(cond boolean, msg text) RETURNS boolean LANGUAGE plpgsql AS $f$
+              BEGIN IF cond IS NOT TRUE THEN RAISE EXCEPTION USING MESSAGE = msg, ERRCODE = 'P0001'; END IF; RETURN true; END $f$;
+          END IF;
+        END $do$`;
+      } catch (e) {
+        const msg = String((e as { code?: string; message?: string })?.code ?? "") + " " + String((e as Error)?.message ?? "");
+        if (!/23505|42723|already exists|duplicate key/.test(msg)) throw e;
+      }
       // Identidad del paciente de la sala (huella del documento) y participantes con pase propio
       await sql`ALTER TABLE video_salas ADD COLUMN IF NOT EXISTS huella_doc text`;
       await sql`ALTER TABLE video_salas ADD COLUMN IF NOT EXISTS paciente_id text`;
