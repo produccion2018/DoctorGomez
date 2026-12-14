@@ -4,7 +4,7 @@ import type { LucideIcon } from "lucide-react";
 import { Activity, Accessibility, Apple, Baby, Bone, Brain, BrainCircuit, Dna, Ear, HandHeart, Hospital, PersonStanding, Ribbon, Smile, Sparkle, Venus, Wind, X, ArrowRight, Building2, CalendarDays, Check, ChevronDown, Clock, ConciergeBell, Droplets, Eye, FlaskConical, Headphones, HeartPulse, NotebookPen, Pill, Receipt, ScanLine, Server, Stethoscope, Syringe, UserCog, Crown, Megaphone, MessagesSquare } from "lucide-react";
 import { type TipoMuestra, EXAMENES, buscarExamenes, normExamen } from "@/data/examenes";
 import { buscarMedicamentos, type Medicamento as MedCatalogo } from "@/data/medicamentos";
-import { type ExamenLab, ADMINS, profesionalesAgenda, hora12, bloquesDe, horasDeBloque, useDato, leerDato, agendaDe, KEY_AGENDA, KEY_PACIENTES, SUCURSAL_PRINCIPAL, agendaEnSucursal, type Sucursal, KEY_PAPELERA, type ItemPapelera, nombrePropio, limpiarDoc, clasificarPresion, KEY_PADRON, type PacienteClinica, type Receta, type PedidoLab, type EstadoLab, type Factura, type NotaEnfermeria, type Triage, type Evolucion, isoDe, type Agendas, type PacientePortal, type Evento, type SessionUser } from "@/lib/auth-local";
+import { type ExamenLab, type ConfigLab, ID_CONFIG_LAB, ADMINS, profesionalesAgenda, hora12, bloquesDe, horasDeBloque, useDato, leerDato, agendaDe, KEY_AGENDA, KEY_PACIENTES, SUCURSAL_PRINCIPAL, agendaEnSucursal, type Sucursal, KEY_PAPELERA, type ItemPapelera, nombrePropio, limpiarDoc, clasificarPresion, KEY_PADRON, type PacienteClinica, type Receta, type PedidoLab, type EstadoLab, type Factura, type NotaEnfermeria, type Triage, type Evolucion, isoDe, type Agendas, type PacientePortal, type Evento, type SessionUser } from "@/lib/auth-local";
 import { DOCTORS, ESPECIALIDADES } from "@/data/clinic";
 import { ESPECIALIDADES_CONSULTA, sugerirFrase } from "@/data/sugerencias";
 import fotoAlberto from "@/assets/doctor-alberto.jpg";
@@ -1051,6 +1051,7 @@ export const rangoTxt = (d: Determinacion) =>
   d.min !== undefined && d.max !== undefined ? `Normal ${d.min}–${d.max} ${d.unidad}` : d.max !== undefined ? `Normal hasta ${d.max} ${d.unidad}` : d.min !== undefined ? `Normal desde ${d.min} ${d.unidad}` : d.unidad;
 
 export const ESTADO_LAB: Record<EstadoLab, string> = {
+  Borrador: "bg-slate-100 text-slate-600 ring-slate-200",
   Pedido: "bg-amber-100 text-amber-800 ring-amber-200",
   "En proceso": "bg-sky-100 text-sky-800 ring-sky-200",
   Resultado: "bg-emerald-100 text-emerald-800 ring-emerald-200",
@@ -1391,12 +1392,13 @@ export function activarEscrituraAsistida(): () => void {
  * Se arma con lo que ya usaba la clínica (determinaciones con rangos + catálogo de exámenes de Colombia).
  * Es el punto de partida: desde Laboratorio → Catálogo se agregan, editan y desactivan prácticas sin tocar el código. */
 const CATEGORIA_DE_GRUPO: Record<string, string> = {
-  "Hematología": "Hematología", "Glucosa y diabetes": "Bioquímica", "Función renal y electrolitos": "Bioquímica", "Perfil lipídico": "Bioquímica",
-  "Hígado y páncreas": "Bioquímica", "Corazón y músculo": "Bioquímica", "Gases y medio interno": "Bioquímica", "Niveles de medicamentos": "Estudios especiales",
-  "Inflamación e infección": "Bioquímica", "Hierro y vitaminas": "Bioquímica", "Coagulación": "Coagulación", "Tiroides y hormonas": "Hormonas",
-  "Marcadores tumorales": "Estudios especiales", "Inmunología y reumatología": "Inmunología", "Serologías e infecciosas": "Serología",
-  "Orina": "Orina", "Materia fecal": "Parasitología", "Cultivos y microbiología": "Microbiología", "Otras muestras": "Otras prácticas",
+  "Hematología": "Hematología", "Glucosa y diabetes": "Química sanguínea", "Función renal y electrolitos": "Función renal", "Perfil lipídico": "Química sanguínea",
+  "Hígado y páncreas": "Función hepática", "Corazón y músculo": "Cardiología", "Gases y medio interno": "Bioquímica clínica", "Niveles de medicamentos": "Toxicología",
+  "Inflamación e infección": "Bioquímica clínica", "Hierro y vitaminas": "Bioquímica clínica", "Coagulación": "Coagulación y hemostasia", "Tiroides y hormonas": "Endocrinología",
+  "Marcadores tumorales": "Marcadores tumorales", "Inmunología y reumatología": "Inmunología", "Serologías e infecciosas": "Serología",
+  "Orina": "Uroanálisis", "Materia fecal": "Parasitología", "Cultivos y microbiología": "Microbiología", "Otras muestras": "Estudios especializados",
 };
+const CATEGORIA_DE_PANEL: Record<string, string> = { hemograma: "Hematología", renal: "Función renal", iono: "Función renal", orina: "Uroanálisis", fosfo: "Función renal", lipidos: "Química sanguínea", cardiaco: "Cardiología", glucemia: "Química sanguínea", tiroides: "Endocrinología", hepatico: "Función hepática", hierro: "Bioquímica clínica", inflamacion: "Bioquímica clínica" };
 /** Valores críticos de partida (se ajustan en Laboratorio → Configuración). */
 export const CRITICOS_BASE: Record<string, { critMin?: number; critMax?: number }> = {
   potasio: { critMin: 2.8, critMax: 6.2 }, sodio: { critMin: 120, critMax: 160 }, glucemia: { critMin: 50, critMax: 400 }, hemoglobina: { critMin: 7, critMax: 20 },
@@ -1420,17 +1422,30 @@ export function catalogoLabBase(): ExamenLab[] {
     if (out.some((x) => x.id === d.id)) continue;
     const ex = (EQUIVALE[d.id] ? EXAMENES.find((e) => e.nombre === EQUIVALE[d.id]) : undefined) ?? buscarExamenes(d.nombre, { max: 1 })[0];
     if (ex) usados.add(normExamen(ex.nombre));
-    const cat = ex ? (CATEGORIA_DE_GRUPO[ex.grupo] ?? "Bioquímica") : p.id === "hemograma" ? "Hematología" : "Bioquímica";
+    const cat = d.id === "inr" ? "Coagulación y hemostasia" : ex ? (CATEGORIA_DE_GRUPO[ex.grupo] ?? "Bioquímica clínica") : (CATEGORIA_DE_PANEL[p.id] ?? "Bioquímica clínica");
     out.push(JSON.parse(JSON.stringify({ id: d.id, nombre: d.nombre, codigo: codigo(cat), categoria: cat, muestra: ex?.muestra ?? "Sangre", tipoResultado: "numerico", unidad: d.unidad, min: d.min, max: d.max, ...CRITICOS_BASE[d.id], sin: ex ? [ex.nombre, ...ex.sin] : [], tiempo: "24 horas", activo: true })) as ExamenLab);
   }
   for (const e of EXAMENES) {
     if (usados.has(normExamen(e.nombre))) continue;
-    const cat = CATEGORIA_DE_GRUPO[e.grupo] ?? "Otras prácticas";
+    const cat = CATEGORIA_DE_GRUPO[e.grupo] ?? "Estudios especializados";
     const id = slugLab(e.nombre);
     if (out.some((x) => x.id === id)) continue;
-    out.push(JSON.parse(JSON.stringify({ id, nombre: e.nombre, codigo: codigo(cat), categoria: e.remision ? "Estudios especiales" : cat, muestra: e.muestra, tipoResultado: tipoPorGrupo(e.grupo, e.nombre), sin: e.sin, tiempo: e.remision ? "3 a 8 días (laboratorio de referencia)" : "24 a 48 horas", indicaciones: e.nota, activo: true })) as ExamenLab);
+    out.push(JSON.parse(JSON.stringify({ id, nombre: e.nombre, codigo: codigo(cat), categoria: cat, muestra: e.muestra, tipoResultado: tipoPorGrupo(e.grupo, e.nombre), sin: e.sin, tiempo: e.remision ? "3 a 8 días (laboratorio de referencia)" : "24 a 48 horas", indicaciones: e.nota, externo: e.remision || undefined, activo: true })) as ExamenLab);
   }
   catalogoBaseMemo = out;
+  return out;
+}
+/** Datos del paciente que cambian el intervalo de referencia. */
+export type PacRango = { sexo?: string | undefined; edad?: number | undefined };
+/** Intervalo que corresponde al paciente: el específico por sexo y edad si existe; si no, el general. */
+export function rangoPara<T extends Pick<ExamenLab, "min" | "max" | "ref" | "rangos" | "unidad" | "critMin" | "critMax">>(e: T, pac?: PacRango): T {
+  const r = (e.rangos ?? []).find((x) => (!x.sexo || x.sexo === pac?.sexo) && (x.edadMin === undefined || (pac?.edad ?? -1) >= x.edadMin) && (x.edadMax === undefined || (pac?.edad ?? 999) <= x.edadMax));
+  if (!r) return e;
+  const out = { ...e } as T & Record<string, unknown>;
+  delete out["min"]; delete out["max"];
+  if (r.min !== undefined) out.min = r.min;
+  if (r.max !== undefined) out.max = r.max;
+  if (r.texto) out.ref = r.texto; else delete out["ref"];
   return out;
 }
 /** Marca de un resultado numérico frente al catálogo: crítico, alto, bajo u ok. */
@@ -1460,4 +1475,60 @@ export function buscarEnCatalogo(cat: ExamenLab[], q: string, max = 10): ExamenL
     return cod.startsWith(t) ? 1 : 0;
   };
   return cat.filter((e) => e.activo).map((e) => ({ e, p: puntaje(e) })).filter((x) => x.p > 0).sort((a, b) => b.p - a.p || a.e.nombre.localeCompare(b.e.nombre)).slice(0, max).map((x) => x.e);
+}
+
+/** Edad cumplida a partir de la fecha de nacimiento (AAAA-MM-DD). */
+export function edadAnios(nac?: string): number | undefined {
+  if (!nac || !/^\d{4}-\d{2}-\d{2}/.test(nac)) return undefined;
+  const n = new Date(`${nac.slice(0, 10)}T12:00:00`);
+  const h = new Date();
+  let e = h.getFullYear() - n.getFullYear();
+  if (h.getMonth() < n.getMonth() || (h.getMonth() === n.getMonth() && h.getDate() < n.getDate())) e--;
+  return e >= 0 && e < 130 ? e : undefined;
+}
+/** Configuración de partida del laboratorio (se cambia desde Catálogo → Configuración). */
+export function configLabBase(): ConfigLab {
+  const cat = catalogoLabBase();
+  const nombreEn = (n: string) => cat.find((e) => normExamen(e.nombre) === normExamen(n) || (e.sin ?? []).some((x) => normExamen(x) === normExamen(n)))?.nombre;
+  const perfil = (id: string, nombre: string, ex: string[]) => ({ id, nombre, examenes: [...new Set(ex.map(nombreEn).filter((x): x is string => !!x))] });
+  return {
+    id: ID_CONFIG_LAB,
+    modalidad: "propio",
+    tat: { Rutina: 24, Preferente: 12, Urgente: 2, Inmediata: 1 },
+    escalarMin: 30,
+    procedencias: ["Consulta externa", "Medicina interna", "Cardiología", "Orden médica externa"],
+    categoriasInactivas: [],
+    laboratoriosExternos: [],
+    perfiles: [
+      perfil("cardiovascular", "Perfil cardiovascular", ["Colesterol total", "HDL", "LDL", "Triglicéridos", "Glucemia", "Creatinina", "Proteína C reactiva (PCR)"]),
+      perfil("metabolico", "Perfil metabólico", ["Glucemia", "Urea", "Creatinina", "Sodio", "Potasio", "Cloro", "Calcio"]),
+      perfil("lipidico", "Perfil lipídico", ["Colesterol total", "HDL", "LDL", "Triglicéridos"]),
+      perfil("icc", "Perfil de insuficiencia cardíaca", ["NT-proBNP", "Creatinina", "Sodio", "Potasio", "Hemoglobina"]),
+      perfil("renal", "Perfil renal", ["Urea", "Creatinina", "Filtrado glomerular (eGFR)", "Ácido úrico", "Sodio", "Potasio", "Uroanálisis"]),
+      perfil("hepatico", "Perfil hepático", ["AST (TGO)", "ALT (TGP)", "Bilirrubina total", "Fosfatasa alcalina", "Albúmina"]),
+      perfil("tiroideo", "Perfil tiroideo", ["TSH", "T4 libre"]),
+      perfil("anemia", "Perfil de anemia", ["Hemograma completo", "Ferritina", "Hierro sérico", "Vitamina B12", "Reticulocitos"]),
+      perfil("diabetes", "Perfil de diabetes mellitus", ["Glucemia", "Hemoglobina glicosilada", "Creatinina", "Albúmina/creatinina (RAC)"]),
+      perfil("prequirurgico", "Perfil prequirúrgico", ["Hemograma completo", "INR", "Tiempo parcial de tromboplastina (TPT)", "Glucemia", "Creatinina"]),
+      perfil("coagulacion", "Perfil de coagulación", ["INR", "Tiempo parcial de tromboplastina (TPT)", "Fibrinógeno"]),
+      perfil("hta", "Perfil de hipertensión arterial", ["Creatinina", "Potasio", "Sodio", "Uroanálisis", "Albúmina/creatinina (RAC)", "Glucemia", "Colesterol total"]),
+      perfil("preventivo", "Perfil de control preventivo", ["Hemograma completo", "Glucemia", "Colesterol total", "Triglicéridos", "Creatinina", "Uroanálisis"]),
+    ],
+  };
+}
+
+/* ---------- Código de barras Code 128 (B) en SVG: lo leen los escáneres comunes y las impresoras térmicas ---------- */
+const C128 = ["212222","222122","222221","121223","121322","131222","122213","122312","132212","221213","221312","231212","112232","122132","122231","113222","123122","123221","223211","221132","221231","213212","223112","312131","311222","321122","321221","312212","322112","322211","212123","212321","232121","111323","131123","131321","112313","132113","132311","211313","231113","231311","112133","112331","132131","113123","113321","133121","313121","211331","231131","213113","213311","213131","311123","311321","331121","312113","312311","332111","314111","221411","431111","111224","111422","121124","121421","141122","141221","112214","112412","122114","122411","142112","142211","241211","221114","413111","241112","134111","111242","121142","121241","114212","124112","124211","411212","421112","421211","212141","214121","412121","111143","111341","131141","114113","114311","411113","411311","113141","114131","311141","411131","211412","211214","211232","2331112"];
+export function codigoBarrasSvg(texto: string, alto = 46): string {
+  const t = texto.replace(/[^\x20-\x7E]/g, "");
+  const codigos = [104, ...[...t].map((ch) => ch.charCodeAt(0) - 32)];
+  const suma = codigos.reduce((a, c, i) => a + c * (i === 0 ? 1 : i), 0);
+  codigos.push(suma % 103, 106);
+  let x = 10;
+  const barras: string[] = [];
+  for (const c of codigos) {
+    const pat = C128[c]!;
+    [...pat].forEach((w, i) => { const ancho = Number(w); if (i % 2 === 0) barras.push(`<rect x="${x}" y="0" width="${ancho}" height="${alto}"/>`); x += ancho; });
+  }
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${x + 10} ${alto}" preserveAspectRatio="none" role="img" aria-label="${t}"><rect width="100%" height="100%" fill="#fff"/><g fill="#000">${barras.join("")}</g></svg>`;
 }

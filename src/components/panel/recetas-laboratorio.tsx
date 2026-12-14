@@ -1,15 +1,16 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type PointerEvent as RPointerEvent } from "react";
 import { Electro } from "@/components/site/PublicLayout";
-import { QrCode, Landmark, Activity, AlertTriangle, PenLine, X, ArrowRight, Ban, CalendarCheck, Check, ClipboardList, Clock, Droplets, FileText, FlaskConical, HeartPulse, Pencil, Pill, Plus, Search, Send, Trash2, TrendingDown, TrendingUp, Users, ChevronDown } from "lucide-react";
+import { QrCode, Landmark, ShieldCheck, History, Siren, Truck, Columns3, ScanLine, RotateCcw, Activity, AlertTriangle, PenLine, X, ArrowRight, Ban, CalendarCheck, Check, ClipboardList, Clock, Droplets, FileText, FlaskConical, HeartPulse, Pencil, Pill, Plus, Search, Send, Trash2, TrendingDown, TrendingUp, Users, ChevronDown } from "lucide-react";
 import { buscarExamenes, examenPorNombre, normExamen, type TipoMuestra } from "@/data/examenes";
 import { MEDICAMENTOS as MEDICAMENTOS_CAT } from "@/data/medicamentos";
 import { toast } from "sonner";
 import { verificarSello } from "@/lib/servidor";
 import { nivelPersona, SEED_PERMISOS, AREAS_MEDICAS, type Permisos } from "@/lib/permisos";
 import { Button } from "@/components/ui/button";
-import { KEY_LAB_CATALOGO, CATEGORIAS_LAB, type ExamenLab, type MuestraLab, type DetalleResultadoLab, guardarEnColeccion, LAB_CERRADO, LAB_PUBLICADO, subirDocumento, KEY_SUCURSALES, sucursalesDe, type Sucursal, KEY_AGENDA, type Agendas, profesionalesAgenda, ADMINS, useDato, nuevoId, KEY_ESTUDIOS, codigoReceta, codigoRecetaUnico, tokenVerificacion, KEY_RECETAS, KEY_FIRMAS, KEY_LAB, type Receta, type ItemReceta, type PedidoLab, type EstadoLab, type Estudio, type ValoresEstudio, isoDe, type SessionUser } from "@/lib/auth-local";
+import { KEY_LAB_CATALOGO, CATEGORIAS_LAB, type ExamenLab, type MuestraLab, type DetalleResultadoLab, guardarEnColeccion, LAB_CERRADO, LAB_PUBLICADO, subirDocumento, KEY_SUCURSALES, sucursalesDe, type Sucursal, KEY_AGENDA, type Agendas, profesionalesAgenda, ADMINS, useDato, nuevoId, KEY_ESTUDIOS, codigoReceta, codigoRecetaUnico, tokenVerificacion, KEY_RECETAS, KEY_FIRMAS, KEY_LAB, type Receta, type ItemReceta, type PedidoLab, type EstadoLab, type Estudio, type ValoresEstudio, isoDe, type SessionUser, KEY_PADRON, type PacienteClinica, PRIORIDADES_LAB, type PrioridadLab, type ConfigLab, ID_CONFIG_LAB, KEY_SITIO, sitioDe, leerDato, ESTADOS_MUESTRA, CAUSAS_RECHAZO, type AlertaCriticaLab, type RemisionLab } from "@/lib/auth-local";
 import logoClinica from "@/assets/logo.png";
-import { Modal, catalogoLabBase, flagExamen, refExamen, buscarEnCatalogo, Avatar, Campo, DET_TODAS, ESTADO_LAB, Interruptor, Kpi, LogFn, MIPRES_URL, PANELES_LAB, Seccion, SelectorPaciente, Turno, Vacio, datosMedico, familiaMuestra, fechaDe, fechaHora, flagDe, hoy, htmlReceta, imprimirHtml, inp, nombreCorto, nombresPedidoLab, norm, rangoTxt, selloSvg, usePacientesClinica, useVerMas, waDe } from "./comun";
+import { Modal, catalogoLabBase, flagExamen, refExamen, buscarEnCatalogo, Avatar, Campo, DET_TODAS, ESTADO_LAB, Interruptor, Kpi, LogFn, MIPRES_URL, PANELES_LAB, Seccion, SelectorPaciente, Turno, Vacio, datosMedico, familiaMuestra, fechaDe, fechaHora, flagDe, hoy, htmlReceta, imprimirHtml, inp, nombreCorto, nombresPedidoLab, norm, rangoTxt, selloSvg, usePacientesClinica, useVerMas, waDe, edadAnios, rangoPara, type PacRango, configLabBase, codigoBarrasSvg, descargarExcel, type Cie, NOMBRES_ESPECIALIDADES } from "./comun";
+import { BuscadorCie } from "./historia";
 
 const COLOR_MUESTRA: Record<TipoMuestra, string> = { Sangre: "from-rose-500 to-red-600", Orina: "from-amber-400 to-yellow-600", "Materia fecal": "from-orange-700 to-amber-900", Cultivo: "from-violet-500 to-indigo-600", "Otras muestras": "from-slate-500 to-slate-700" };
 
@@ -692,28 +693,52 @@ ${p.nota ? `<p class="m" style="margin-top:14px"><b>Nota:</b> ${p.nota}</p>` : "
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
- * LABORATORIO — espacio de trabajo del laboratorio clínico
- * Órdenes (las genera el médico o Recepción) → muestras → procesamiento → resultados
- * → validación profesional → publicación (portal del paciente). El servidor hace cumplir
- * las reglas (quién valida, historial, versiones, sedes); esta pantalla solo las muestra.
- * La IA no carga, completa ni modifica resultados.
+ * LABORATORIO CLÍNICO (LIS integrado a la historia clínica)
+ * Solicitud → extracción e identificación → recepción preanalítica → procesamiento
+ * (interno o remitido) → validación del bacteriólogo → liberación → historia clínica,
+ * aviso al médico y portal del paciente. Las reglas las hace cumplir el servidor
+ * (permisos, historial, versiones, alertas críticas, sedes); esta pantalla las muestra.
+ * La IA no carga, completa, valida ni modifica resultados.
  * ═══════════════════════════════════════════════════════════════════════════ */
-type PestanaLab = "panel" | "ordenes" | "muestras" | "resultados" | "validacion" | "historial" | "informes" | "catalogo";
-const ETAPAS_TABLERO = ["Orden recibida", "Muestra pendiente", "Muestra recibida", "Muestra aceptada", "Muestra rechazada", "En procesamiento", "Corrección solicitada", "Pendiente de validación", "Validada", "Publicada"] as const;
-/** Estado del circuito (los pedidos anteriores se muestran con su equivalente). */
+type PestanaLab = "control" | "solicitudes" | "muestras" | "procesamiento" | "validacion" | "historial" | "estadisticas" | "catalogo";
+/** Estado de la orden en el circuito (los pedidos anteriores se muestran con su equivalente). */
 export const etapaLab = (p: PedidoLab): string => (p.estado === "Pedido" ? "Orden recibida" : p.estado === "En proceso" ? "En procesamiento" : p.estado === "Resultado" ? "Publicada" : p.estado);
 export const numeroLab = (p: PedidoLab) => (p.numero ? `N.º ${String(p.numero).padStart(6, "0")}` : "Sin número");
+export const prioridadLab = (p: PedidoLab): PrioridadLab => p.prioridad ?? (p.urgente ? "Urgente" : "Rutina");
 const normTxt = (s: string) => s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+const PREANALITICA = ["Borrador", "Orden recibida", "Muestra pendiente", "Muestra recibida", "Muestra rechazada", "Muestra aceptada", "Pedido"];
+const ACTIVA_MUESTRA = (m: MuestraLab) => !["Rechazada", "Desechada"].includes(m.estado);
 
-/** Catálogo vigente: el de base con lo que el laboratorio editó o agregó encima. */
+/** Estado de la SOLICITUD (distinto del de cada muestra, determinación, informe o alerta): se deriva de lo que pasó. */
+export type EstadoSolicitud = "Borrador" | "Emitida" | "Programada" | "En ejecución" | "Parcialmente completada" | "Completada" | "Cancelada";
+export function estadoSolicitud(p: PedidoLab, cat: ExamenLab[]): EstadoSolicitud {
+  if (p.estado === "Borrador") return "Borrador";
+  if (p.estado === "Anulada") return "Cancelada";
+  if (LAB_PUBLICADO.includes(p.estado)) return "Completada";
+  const items = itemsDeOrden(p, cat);
+  const conRes = items.filter((it) => valorDe(p, it) !== undefined).length;
+  if (conRes > 0 && conRes < items.length) return "Parcialmente completada";
+  if (conRes > 0 || (p.muestras ?? []).some((m) => m.estado !== "Pendiente de extracción" && m.estado !== "Pendiente")) return "En ejecución";
+  if (p.programada) return "Programada";
+  return "Emitida";
+}
+const COLOR_SOL: Record<EstadoSolicitud, string> = { Borrador: "bg-slate-100 text-slate-600", Emitida: "bg-amber-100 text-amber-800", Programada: "bg-sky-100 text-sky-800", "En ejecución": "bg-sky-100 text-sky-800", "Parcialmente completada": "bg-violet-100 text-violet-800", Completada: "bg-emerald-100 text-emerald-800", Cancelada: "bg-slate-200 text-slate-500 line-through" };
+const COLOR_PRIO: Record<PrioridadLab, string> = { Rutina: "bg-slate-100 text-slate-700", Preferente: "bg-sky-100 text-sky-800", Urgente: "bg-orange-100 text-orange-800", Inmediata: "bg-red-600 text-white" };
+
+/** Catálogo vigente (el de base con lo editado encima) y la configuración del laboratorio. */
 export function useCatalogoLab() {
-  const [guardado, setGuardado] = useDato<ExamenLab[]>(KEY_LAB_CATALOGO, []);
-  const catalogo = useMemo(() => {
+  const [guardado, setGuardado] = useDato<(ExamenLab | ConfigLab)[]>(KEY_LAB_CATALOGO, []);
+  return useMemo(() => {
     const porId = new Map(catalogoLabBase().map((e) => [e.id, e]));
-    for (const e of guardado) if (e && e.id) porId.set(e.id, e);
-    return [...porId.values()].sort((a, b) => a.categoria.localeCompare(b.categoria) || a.nombre.localeCompare(b.nombre));
-  }, [guardado]);
-  return [catalogo, setGuardado] as const;
+    let config = configLabBase();
+    for (const e of guardado) {
+      if (!e || !e.id) continue;
+      if (e.id === ID_CONFIG_LAB) config = { ...config, ...(e as ConfigLab) };
+      else porId.set(e.id, e as ExamenLab);
+    }
+    const catalogo = [...porId.values()].sort((a, b) => a.categoria.localeCompare(b.categoria) || a.nombre.localeCompare(b.nombre));
+    return [catalogo, setGuardado, config] as const;
+  }, [guardado, setGuardado]);
 }
 /** Qué se carga en una orden: cada examen con su ficha del catálogo y dónde se guarda el resultado. */
 export type ItemLab = { clave: string; nombre: string; ex?: ExamenLab; numerico: boolean };
@@ -737,633 +762,1298 @@ export function itemsDeOrden(p: PedidoLab, cat: ExamenLab[]): ItemLab[] {
   }
   return out;
 }
-const valorDe = (p: PedidoLab, it: ItemLab) => (it.numerico ? p.resultados?.[it.clave] : p.resultadosTexto?.[it.clave.startsWith("tx:") ? it.clave.slice(3) : it.clave] ?? p.resultadosTexto?.[it.nombre]);
-const flagItem = (it: ItemLab, v: unknown) => (it.numerico && typeof v === "number" && it.ex ? flagExamen(it.ex, v) : "ok");
-const COLOR_FLAG: Record<string, string> = { critico: "bg-red-600 text-white", alto: "bg-red-100 text-red-700", bajo: "bg-amber-100 text-amber-800", ok: "" };
+const valorDe = (p: PedidoLab, it: ItemLab): number | string | undefined => (it.numerico ? p.resultados?.[it.clave] : p.resultadosTexto?.[it.clave.startsWith("tx:") ? it.clave.slice(3) : it.clave] ?? p.resultadosTexto?.[it.nombre]);
+/** Interpretación de un resultado: dentro del intervalo, bajo, alto, crítico bajo/alto, indeterminado, pendiente o no procesable. */
+type Interp = "ok" | "bajo" | "alto" | "critico-bajo" | "critico-alto" | "indeterminado" | "pendiente" | "no-procesable";
+function interpretar(it: ItemLab, v: unknown, pac?: PacRango, det?: DetalleResultadoLab): Interp {
+  if (det?.noProcesable || v === "No procesable") return "no-procesable";
+  if (v === undefined || v === "") return "pendiente";
+  if (v === "Indeterminado") return "indeterminado";
+  if (!it.numerico || typeof v !== "number" || !it.ex) return "ok";
+  const ex = rangoPara(it.ex, pac);
+  if (ex.critMin !== undefined && v < ex.critMin) return "critico-bajo";
+  if (ex.critMax !== undefined && v > ex.critMax) return "critico-alto";
+  const f = flagExamen(ex, v);
+  return f === "alto" ? "alto" : f === "bajo" ? "bajo" : "ok";
+}
+const INTERP: Record<Interp, { l: string; c: string }> = {
+  ok: { l: "Dentro del intervalo", c: "" }, bajo: { l: "Bajo", c: "bg-amber-100 text-amber-800" }, alto: { l: "Alto", c: "bg-orange-100 text-orange-800" },
+  "critico-bajo": { l: "Crítico bajo", c: "bg-red-600 text-white" }, "critico-alto": { l: "Crítico alto", c: "bg-red-600 text-white" },
+  indeterminado: { l: "Indeterminado", c: "bg-slate-200 text-slate-700" }, pendiente: { l: "Pendiente", c: "bg-slate-100 text-slate-500" }, "no-procesable": { l: "No procesable", c: "bg-slate-200 text-slate-700" },
+};
+const esCritico = (i: Interp) => i === "critico-bajo" || i === "critico-alto";
+/** Resultado validado anterior del mismo examen y paciente (para comparar y para el delta check). */
+function previoDe(todos: PedidoLab[], p: PedidoLab, it: ItemLab): { valor: number | string; fecha: string } | undefined {
+  const ant = todos.filter((x) => x.pacienteId === p.pacienteId && x.id !== p.id && LAB_CERRADO.includes(x.estado) && x.fecha < p.fecha).sort((a, b) => b.fecha.localeCompare(a.fecha));
+  for (const x of ant) { const v = valorDe(x, it); if (v !== undefined) return { valor: v, fecha: x.validacion?.fecha ?? x.fecha }; }
+  return undefined;
+}
+/** Delta check: el cambio frente al anterior supera el % configurado para ese examen (pide revisión, no diagnostica). */
+function deltaDe(it: ItemLab, v: unknown, previo?: { valor: number | string }) {
+  if (!it.ex?.deltaPct || typeof v !== "number" || typeof previo?.valor !== "number" || previo.valor === 0) return undefined;
+  const pct = ((v - previo.valor) / Math.abs(previo.valor)) * 100;
+  return Math.abs(pct) > it.ex.deltaPct ? `Cambio de ${pct > 0 ? "+" : ""}${pct.toFixed(0)} % frente al anterior (umbral ${it.ex.deltaPct} %): revisar` : undefined;
+}
+const horasEntre = (a?: string, b?: string) => (a && b ? (Date.parse(b) - Date.parse(a)) / 3600000 : undefined);
+const mediana = (xs: number[]) => { if (!xs.length) return undefined; const s = [...xs].sort((a, b) => a - b); const m = Math.floor(s.length / 2); return s.length % 2 ? s[m]! : (s[m - 1]! + s[m]!) / 2; };
+const promedio = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : undefined);
+const hTxt = (h?: number) => (h === undefined ? "—" : h < 1 ? `${Math.round(h * 60)} min` : `${h.toFixed(1)} h`);
+const pesos = (n: number) => new Intl.NumberFormat("es-CO", { style: "currency", currency: "COP", maximumFractionDigits: 0 }).format(n);
+/** Fecha de extracción y de recepción de la orden (la primera muestra). */
+const fechaExtr = (p: PedidoLab) => (p.muestras ?? []).map((m) => m.fechaExtraccion).filter(Boolean).sort()[0];
+const fechaRecep = (p: PedidoLab) => (p.muestras ?? []).map((m) => m.fechaRecepcion).filter(Boolean).sort()[0];
+const fechaProc = (p: PedidoLab) => (p.historial ?? []).find((h) => h.estado === "En procesamiento")?.fecha;
+/** Plazo vencido según la prioridad (horas configuradas por el laboratorio). */
+function vencida(p: PedidoLab, cfg: ConfigLab) {
+  if (["Borrador", "Anulada", ...LAB_PUBLICADO].includes(p.estado)) return false;
+  return (Date.now() - Date.parse(p.fecha)) / 3600000 > (cfg.tat[prioridadLab(p)] ?? 24);
+}
 
-/** Informe de laboratorio para imprimir o guardar como PDF (lo usan el laboratorio, los médicos y el portal). */
-export function htmlInformeLab(p: PedidoLab, cat: ExamenLab[], pac?: { dni?: string | undefined; nacimiento?: string | undefined }) {
-  const items = itemsDeOrden(p, cat);
+/** Informe de laboratorio (PDF al imprimir): parcial, definitivo o rectificado, con versión, código y QR de verificación. */
+export async function htmlInformeLab(p: PedidoLab, cat: ExamenLab[], pac?: { dni?: string | undefined; tipoDoc?: string | undefined; nacimiento?: string | undefined; sexo?: string | undefined; entidad?: string | undefined }) {
   const esc = (t: unknown) => String(t ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
-  const filas = items.map((it) => {
+  const ips = leerDato<{ razonSocial?: string; nit?: string; habilitacion?: string; direccion?: string; telefono?: string; correo?: string }>("gb_facturacion", {});
+  const sitio = sitioDe(leerDato(KEY_SITIO, {}));
+  const edad = edadAnios(pac?.nacimiento);
+  const pr: PacRango = { sexo: pac?.sexo, edad };
+  const val = p.validacion;
+  const version = (p.versiones ?? []).length + 1;
+  const tipo = !val ? "PARCIAL (SIN VALIDAR)" : version > 1 ? `RECTIFICADO · versión ${version}` : "DEFINITIVO";
+  const QR = (await import("qrcode")).default;
+  const urlVer = typeof window !== "undefined" && p.codigo ? `${window.location.origin}/verificar?l=${encodeURIComponent(p.codigo)}` : "";
+  const qr = urlVer ? await QR.toDataURL(urlVer, { margin: 0, width: 110 }) : "";
+  const filas = itemsDeOrden(p, cat).map((it) => {
     const v = valorDe(p, it);
     const det = p.detalles?.[it.clave];
-    const f = flagItem(it, v);
-    const unidad = det?.unidad ?? it.ex?.unidad ?? "";
-    const ref = det?.ref ?? (it.ex ? refExamen(it.ex) : "");
-    return `<tr><td><b>${esc(it.nombre)}</b>${det?.metodo || it.ex?.metodo ? `<div class="m">Método: ${esc(det?.metodo ?? it.ex?.metodo)}</div>` : ""}${det?.obs ? `<div class="m">${esc(det.obs)}</div>` : ""}</td><td class="${f !== "ok" ? "fuera" : ""}">${v === undefined ? "—" : esc(v)}${f !== "ok" ? ` <span class="tag">${f === "critico" ? "CRÍTICO" : f.toUpperCase()}</span>` : ""}</td><td>${esc(unidad)}</td><td>${esc(ref)}</td></tr>`;
+    const ex = it.ex ? rangoPara(it.ex, pr) : undefined;
+    const i = interpretar(it, v, pr, det);
+    const fuera = i !== "ok" && i !== "pendiente";
+    return `<tr><td><b>${esc(it.nombre)}</b>${det?.metodo || ex?.metodo ? `<div class="m">Método: ${esc(det?.metodo ?? ex?.metodo)}</div>` : ""}${det?.externo ? `<div class="m">Procesado por laboratorio externo: ${esc(det.externo)}</div>` : ""}${det?.obs ? `<div class="m">${esc(det.obs)}</div>` : ""}</td><td class="${fuera ? "fuera" : ""}">${v === undefined ? "Pendiente" : esc(v)}${fuera ? ` <span class="tag">${esc(INTERP[i].l.toUpperCase())}</span>` : ""}</td><td>${esc(det?.unidad ?? ex?.unidad ?? "")}</td><td>${esc(det?.ref ?? (ex ? refExamen(ex) : ""))}</td></tr>`;
   }).join("");
-  const val = p.validacion;
+  const ult = (p.versiones ?? [])[(p.versiones ?? []).length - 1];
   return `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Informe de laboratorio ${esc(numeroLab(p))}</title>
-<style>body{font-family:system-ui,sans-serif;color:#0f172a;padding:32px;max-width:780px;margin:auto}header{display:flex;gap:14px;align-items:center;border-bottom:2px solid #0f3d7a;padding-bottom:12px}header img{height:54px}h1{margin:0;font-size:19px}.m{color:#64748b;font-size:12px}
-.grid{display:grid;grid-template-columns:1fr 1fr;gap:4px 18px;margin:14px 0;font-size:13px}table{width:100%;border-collapse:collapse;font-size:13px;margin-top:8px}th{text-align:left;background:#f1f5f9;padding:7px 8px;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:#475569}td{border-bottom:1px solid #e2e8f0;padding:8px;vertical-align:top}
-.fuera{color:#b91c1c;font-weight:700}.tag{display:inline-block;background:#fee2e2;color:#b91c1c;font-size:10px;font-weight:800;padding:1px 6px;border-radius:5px}.firma{margin-top:26px;border-top:1px solid #cbd5e1;padding-top:10px;font-size:12px}.aviso{margin-top:18px;font-size:11px;color:#64748b}</style></head><body>
-<header><img src="${logoClinica}" alt=""><div><h1>HEGO · Centro de especialidades médicas</h1><div class="m">Informe de resultados de laboratorio clínico</div></div></header>
-<div class="grid"><div><b>Paciente:</b> ${esc(p.paciente)}</div><div><b>Documento:</b> ${esc(pac?.dni ?? "—")}</div>
-<div><b>Orden:</b> ${esc(numeroLab(p))} · ${esc(p.codigo ?? "")}</div><div><b>Fecha de la orden:</b> ${esc(fechaDe(p.fecha))}</div>
-<div><b>Médico solicitante:</b> ${esc(p.doctor)}</div><div><b>Fecha del resultado:</b> ${esc(fechaDe(p.publicada?.fecha ?? val?.fecha ?? p.fechaResultado ?? p.fecha))}</div></div>
-<table><thead><tr><th>Examen</th><th>Resultado</th><th>Unidad</th><th>Valores de referencia</th></tr></thead><tbody>${filas}</tbody></table>
-${p.nota ? `<p class="m" style="margin-top:12px"><b>Observaciones médicas:</b> ${esc(p.nota)}</p>` : ""}
-<div class="firma">${val ? `<b>Validado por:</b> ${esc(val.por)} · ${esc(fechaHora(val.fecha))}${p.sello ? `<br><span class="m">Autorización con sello verificable · huella ${esc(p.sello.huella.slice(0, 16))}…</span>` : ""}` : `<b>Resultado sin validar:</b> no es un informe definitivo.`}</div>
-<p class="aviso">Los resultados deben ser interpretados por el médico tratante. Documento generado por el sistema de la clínica.</p>
-<script>setTimeout(()=>window.print(),350)</script></body></html>`;
+<style>@page{size:letter;margin:16mm 14mm 18mm;@bottom-right{content:"Página " counter(page) " de " counter(pages);font:10px system-ui;color:#64748b}@bottom-left{content:"${esc(p.codigo ?? "")} · versión ${version}";font:10px system-ui;color:#64748b}}
+body{font-family:system-ui,sans-serif;color:#0f172a;margin:0}header{display:flex;gap:14px;align-items:center;border-bottom:2px solid #0f3d7a;padding-bottom:10px}header img{height:52px}h1{margin:0;font-size:18px}.m{color:#64748b;font-size:11px}
+.tipo{margin:10px 0 0;display:inline-block;font-size:11px;font-weight:800;letter-spacing:.08em;padding:3px 9px;border-radius:6px;background:${!val ? "#fef3c7;color:#92400e" : version > 1 ? "#ffedd5;color:#9a3412" : "#dcfce7;color:#166534"}}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:3px 18px;margin:12px 0;font-size:12.5px}table{width:100%;border-collapse:collapse;font-size:12.5px;margin-top:6px}th{text-align:left;background:#f1f5f9;padding:6px 8px;font-size:10.5px;text-transform:uppercase;letter-spacing:.06em;color:#475569}td{border-bottom:1px solid #e2e8f0;padding:7px 8px;vertical-align:top}
+.fuera{color:#b91c1c;font-weight:700}.tag{display:inline-block;background:#fee2e2;color:#b91c1c;font-size:9.5px;font-weight:800;padding:1px 5px;border-radius:4px}.pie{margin-top:20px;display:flex;gap:16px;align-items:flex-end;border-top:1px solid #cbd5e1;padding-top:10px;font-size:11.5px}.pie img{width:92px;height:92px}.rect{margin-top:10px;padding:8px 10px;border-radius:8px;background:#fff7ed;font-size:11.5px;color:#9a3412}</style></head><body>
+<header><img src="${logoClinica}" alt=""><div><h1>${esc(ips.razonSocial || "HEGO Especialidades Médicas")}</h1><div class="m">${[ips.nit ? `NIT ${ips.nit}` : "", ips.habilitacion ? `Código de prestador (REPS) ${ips.habilitacion}` : ""].filter(Boolean).map(esc).join(" · ")}</div><div class="m">${esc([ips.direccion || sitio.direccion, "Valledupar, Cesar, Colombia", ips.telefono || sitio.telefono, ips.correo || sitio.email].filter(Boolean).join(" · "))}</div></div></header>
+<span class="tipo">INFORME DE LABORATORIO CLÍNICO · ${esc(tipo)}</span> <span class="m">Informe ${esc(numeroLab(p))}</span>
+<div class="grid"><div><b>Paciente:</b> ${esc(p.paciente)}</div><div><b>Identificación:</b> ${esc([pac?.tipoDoc || "CC", pac?.dni].filter(Boolean).join(" ") || "—")}</div>
+<div><b>Fecha de nacimiento:</b> ${esc(pac?.nacimiento ? fechaDe(pac.nacimiento) : "—")}${edad !== undefined ? ` · ${edad} años` : ""}</div><div><b>Entidad responsable de pago:</b> ${esc(p.entidad || pac?.entidad || "—")}</div>
+<div><b>Profesional solicitante:</b> ${esc(p.doctor)}</div><div><b>Fecha de solicitud:</b> ${esc(fechaHora(p.fecha))}</div>
+<div><b>Extracción:</b> ${esc(fechaExtr(p) ? fechaHora(fechaExtr(p)!) : "—")}</div><div><b>Recepción:</b> ${esc(fechaRecep(p) ? fechaHora(fechaRecep(p)!) : "—")}</div>
+<div><b>Emisión:</b> ${esc(val ? fechaHora(val.fecha) : "Sin validar")}</div><div><b>Diagnóstico:</b> ${esc((p.diagnosticos ?? []).map((d) => `${d.codigo} ${d.descripcion}`.trim()).join("; ") || "—")}</div></div>
+${version > 1 && ult ? `<div class="rect"><b>Informe rectificado.</b> Reemplaza a la versión ${version - 1}. Motivo: ${esc(ult.motivo)} (${esc(ult.por)}, ${esc(fechaHora(ult.fecha))}).</div>` : ""}
+<table><thead><tr><th>Estudio</th><th>Resultado</th><th>Unidad</th><th>Intervalo de referencia</th></tr></thead><tbody>${filas}</tbody></table>
+<div class="pie">${qr ? `<img src="${qr}" alt="QR de verificación">` : ""}<div>${val ? `<b>Validado y autorizado por:</b> ${esc(val.por)}<br>Fecha y hora de validación: ${esc(fechaHora(val.fecha))}<br>${p.sello ? `Firma electrónica con sello verificable (huella ${esc(p.sello.huella.slice(0, 16))}…). No es una firma digital certificada.<br>` : ""}` : `<b>Resultado sin validar:</b> no es un informe definitivo.<br>`}Código de verificación: <b>${esc(p.codigo ?? "")}</b>${urlVer ? ` · verifique en ${esc(urlVer.split("?")[0])}` : ""}<br><span class="m">La verificación pública no muestra resultados ni datos clínicos. Los resultados deben ser interpretados por el médico tratante.</span></div></div>
+<script>setTimeout(()=>window.print(),400)</script></body></html>`;
 }
 
 function htmlOrdenOriginal(p: PedidoLab) {
   const nombres = nombresPedidoLab(p);
   return `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Orden de laboratorio</title><style>body{font-family:system-ui,sans-serif;color:#0f172a;padding:36px;max-width:720px;margin:auto}h1{margin:0;font-size:20px}.m{color:#475569;font-size:13px}.box{border:1px solid #e2e8f0;border-radius:12px;padding:14px 16px;margin-top:14px}.tag{display:inline-block;background:#fee2e2;color:#b91c1c;font-weight:700;font-size:12px;padding:3px 8px;border-radius:6px;margin-right:6px}</style></head><body>
-<h1>HEGO · Orden de laboratorio ${numeroLab(p)}</h1><p class="m">${fechaDe(p.fecha)} · Código ${p.codigo ?? "—"} · Solicita: ${p.doctor}${p.origen ? ` · Generada por ${p.origen}${p.creadoPor ? ` (${p.creadoPor})` : ""}` : ""}</p>
-<p><b>Paciente:</b> ${p.paciente}</p>${p.urgente ? `<span class="tag">URGENTE</span>` : ""}${p.ayuno ? `<span class="tag" style="background:#e0f2fe;color:#075985">Con ayuno de 8 a 12 h</span>` : ""}
-<div class="box"><b>Estudios solicitados</b><p>${nombres.join(" · ")}</p></div>${p.nota ? `<p class="m"><b>Observaciones médicas:</b> ${p.nota}</p>` : ""}<script>setTimeout(()=>window.print(),300)</script></body></html>`;
+<h1>HEGO · Solicitud de laboratorio ${numeroLab(p)}</h1><p class="m">${fechaHora(p.fecha)} · Código ${p.codigo ?? "—"} · Solicita: ${p.doctor}${p.especialidad ? ` (${p.especialidad})` : ""}${p.origen ? ` · Generada por ${p.origen}${p.creadoPor ? ` (${p.creadoPor})` : ""}` : ""}</p>
+<p><b>Paciente:</b> ${p.paciente}</p><span class="tag">${prioridadLab(p).toUpperCase()}</span>${p.ayuno ? `<span class="tag" style="background:#e0f2fe;color:#075985">Con ayuno</span>` : ""}
+${(p.diagnosticos ?? []).length ? `<p class="m"><b>Diagnóstico:</b> ${(p.diagnosticos ?? []).map((d) => `${d.codigo} ${d.descripcion}`).join("; ")}</p>` : ""}
+<div class="box"><b>Estudios solicitados</b><p>${nombres.join(" · ")}</p></div>${p.nota ? `<p class="m"><b>Observaciones clínicas:</b> ${p.nota}</p>` : ""}${p.indicaciones ? `<p class="m"><b>Indicaciones para el paciente:</b> ${p.indicaciones}</p>` : ""}<script>setTimeout(()=>window.print(),300)</script></body></html>`;
 }
 
-/** Etiquetas de muestras con código QR (se imprimen y se pegan en el tubo o frasco). */
-async function imprimirEtiquetas(p: PedidoLab, muestras: MuestraLab[]) {
-  const QR = (await import("qrcode")).default;
-  const html = await Promise.all(muestras.map(async (m) => `<div class="et"><img src="${await QR.toDataURL(m.codigo ?? m.id, { margin: 0, width: 96 })}"><div><b>${m.codigo ?? ""}</b><br>${p.paciente}<br>${m.tipo} · ${numeroLab(p)}<br><span>${fechaHora(m.fecha ?? new Date().toISOString())}</span></div></div>`));
-  imprimirHtml(`<!doctype html><html><head><meta charset="utf-8"><title>Etiquetas</title><style>body{font-family:system-ui,sans-serif;margin:12px}.et{display:inline-flex;gap:8px;align-items:center;border:1px dashed #94a3b8;border-radius:8px;padding:8px;margin:5px;width:300px;font-size:11px}.et img{width:72px;height:72px}span{color:#64748b}</style></head><body>${html.join("")}<script>setTimeout(()=>window.print(),300)</script></body></html>`);
+/** Etiquetas para impresora térmica (50 × 25 mm): identificación, solicitud, muestra y código de barras; sin datos clínicos. */
+function imprimirEtiquetas(p: PedidoLab, muestras: MuestraLab[], pac?: { dni?: string | undefined }) {
+  const et = muestras.filter((m) => m.codigo).map((m) => `<div class="et"><div class="n">${p.paciente}</div><div>${pac?.dni ? `CC ${pac.dni} · ` : ""}${numeroLab(p)}</div><div class="bc">${codigoBarrasSvg(m.codigo!)}</div><div class="c">${m.codigo}</div><div>${m.tipo}${m.recipiente ? ` · ${m.recipiente}` : ""} · ${fechaHora(m.fechaExtraccion ?? m.fecha ?? new Date().toISOString())}</div></div>`);
+  if (!et.length) return void toast.message("Primero registre la extracción: el código de la muestra lo asigna el servidor.");
+  imprimirHtml(`<!doctype html><html><head><meta charset="utf-8"><title>Etiquetas</title><style>@page{size:50mm 25mm;margin:0}body{margin:0;font-family:system-ui,sans-serif}.et{width:50mm;height:25mm;box-sizing:border-box;padding:1.2mm 2mm;font-size:6.5pt;line-height:1.15;page-break-after:always;overflow:hidden}.n{font-weight:700;font-size:7.5pt;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.bc{height:9mm;margin:.6mm 0}.bc svg{width:100%;height:100%}.c{font-family:monospace;font-size:7pt;letter-spacing:.04em}</style></head><body>${et.join("")}<script>setTimeout(()=>window.print(),300)</script></body></html>`);
 }
 
-/** Indicador chico (las tarjetas grandes ocupaban media pantalla). */
-function Mini({ icon: Icon, label, value, sub, tono, onClick }: { icon: typeof FlaskConical; label: string; value: number | string; sub?: string | undefined; tono?: "rojo" | "ambar" | "verde"; onClick?: () => void }) {
-  const color = tono === "rojo" ? "text-red-600" : tono === "ambar" ? "text-amber-600" : tono === "verde" ? "text-emerald-600" : "text-[rgb(var(--acc))]";
+/** Indicador del panel de control: siempre lleva a la bandeja filtrada (no muestra listados propios). */
+function Mini({ icon: Icon, label, value, sub, tono, onClick }: { icon: typeof FlaskConical; label: string; value: number | string; sub?: string | undefined; tono?: "azul" | "amarillo" | "naranja" | "rojo" | "verde" | "gris" | "violeta"; onClick?: () => void }) {
+  const color = { azul: "text-sky-600", amarillo: "text-amber-600", naranja: "text-orange-600", rojo: "text-red-600", verde: "text-emerald-600", gris: "text-slate-500", violeta: "text-violet-600" }[tono ?? "azul"];
   return (
-    <button type="button" onClick={onClick} disabled={!onClick} className="pn-card flex items-center gap-3 px-3 py-2.5 text-left transition enabled:hover:-translate-y-0.5">
-      <Icon className={`size-4 shrink-0 ${color}`} />
+    <button type="button" onClick={onClick} disabled={!onClick} title={onClick ? `Abrir ${label.toLowerCase()}` : undefined} className="pn-card flex items-center gap-3 px-3 py-2.5 text-left transition enabled:hover:-translate-y-0.5 enabled:hover:ring-2 enabled:hover:ring-[rgba(var(--acc),.25)]">
+      <Icon className={`size-4 shrink-0 ${color}`} aria-hidden="true" />
       <span className="min-w-0"><span className="block text-lg font-semibold leading-tight tabular-nums">{value}</span><span className="block truncate text-[11px] text-muted-foreground">{label}{sub ? ` · ${sub}` : ""}</span></span>
     </button>
   );
 }
-
-/** Lista con «Ver más» (fuera de la pantalla principal para que no se reinicie al escribir en los filtros). */
-function ListaLab({ items, vacio, render }: { items: PedidoLab[]; vacio: string; render: (p: PedidoLab) => ReactNode }) {
-  const vm = useVerMas(items, 8);
-  return items.length === 0 ? <Vacio icon={FlaskConical} texto={vacio} /> : (
-    <ul className="space-y-3">{vm.items.map((p) => render(p))}{vm.boton && <li className="list-none">{vm.boton}</li>}</ul>
+function Insignia({ children, className = "" }: { children: ReactNode; className?: string | undefined }) {
+  return <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold ${className}`}>{children}</span>;
+}
+function SubTabs<T extends string>({ valor, opciones, onChange }: { valor: T; opciones: { v: T; l: string; n?: number }[]; onChange: (v: T) => void }) {
+  return (
+    <div className="mb-4 flex flex-wrap gap-1.5" role="tablist">
+      {opciones.map((o) => <button key={o.v} type="button" role="tab" aria-selected={valor === o.v} onClick={() => onChange(o.v)} className={`rounded-full px-3 py-1.5 text-xs font-semibold ring-1 transition ${valor === o.v ? "bg-[rgb(var(--acc))] text-white ring-transparent" : "bg-card text-muted-foreground ring-border hover:text-foreground"}`}>{o.l}{o.n !== undefined ? ` · ${o.n}` : ""}</button>)}
+    </div>
   );
 }
+const btn = "inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold ring-1 ring-border transition hover:bg-secondary disabled:opacity-50";
 
-function ChipEtapa({ p }: { p: PedidoLab }) {
-  const e = etapaLab(p);
-  return <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ${ESTADO_LAB[e as EstadoLab] ?? "bg-secondary text-muted-foreground ring-border"}`}>{e}</span>;
-}
+/* ---------- Contexto compartido por las pestañas ---------- */
+type Preset = { estado?: string; prioridad?: string; vencidas?: boolean; derivadas?: boolean; pendientes?: boolean; sub?: string; hoy?: boolean };
+type FichaPac = { id: string; nombre: string; dni?: string | undefined; tipoDoc?: string | undefined; nacimiento?: string | undefined; sexo?: string | undefined; entidad?: string | undefined; telefono?: string | undefined; email?: string | undefined; municipio?: string | undefined; regimen?: string | undefined };
+type CtxLab = {
+  user: SessionUser; log: LogFn; pedidos: PedidoLab[]; catalogo: ExamenLab[]; config: ConfigLab;
+  guardarCatalogo: (filas: (ExamenLab | ConfigLab)[], txt: string) => Promise<boolean>;
+  pacientes: ReturnType<typeof usePacientesClinica>; ficha: (id: string) => FichaPac | undefined;
+  tecnico: boolean; validador: boolean; recepcion: boolean; esMedico: boolean; puedeOrdenar: boolean; sedes: Sucursal[];
+  guardar: (p: PedidoLab, txt?: string) => Promise<boolean>; abrir: (id: string) => void; irA: (t: PestanaLab, preset?: Preset) => void;
+  editar: (p: PedidoLab | null, base?: PedidoLab) => void; cargar: (p: PedidoLab) => void;
+  informe: (p: PedidoLab) => void; etiquetas: (p: PedidoLab, ms?: MuestraLab[]) => void;
+};
+const motivoPedido = (titulo: string) => {
+  const m = window.prompt(titulo)?.trim();
+  if (!m) { toast.error("Hace falta indicar el motivo."); return null; }
+  return m.slice(0, 500);
+};
 
 export function LaboratorioTab({ user, log, turnos, inicial }: { user: SessionUser; log: LogFn; turnos: Turno[]; inicial: string | null }) {
   const pacientes = usePacientesClinica(turnos);
+  const [padron] = useDato<PacienteClinica[]>(KEY_PADRON, []);
   const [pedidos] = useDato<PedidoLab[]>(KEY_LAB, []);
-  const [, setEstudios] = useDato<Estudio[]>(KEY_ESTUDIOS, []);
   const [permisos] = useDato<Permisos>("gb_permisos", SEED_PERMISOS);
   const [sucursales] = useDato<Sucursal[]>(KEY_SUCURSALES, []);
-  const [agendas] = useDato<Agendas>(KEY_AGENDA, {});
-  const [catalogo, setCatalogoGuardado] = useCatalogoLab();
+  const [catalogo, setCatalogoGuardado, config] = useCatalogoLab();
   const area = user.area ?? "";
   const nivel = (m: string) => (user.rol === "medico" ? "editar" : nivelPersona(permisos, user.id, area, m));
-  const jefe = user.rol === "medico" || area === "Dirección general";
-  const tecnico = jefe || nivel("Laboratorio") === "editar";
-  const validador = jefe || nivel("Validación de laboratorio") === "editar";
+  const tecnico = nivel("Laboratorio") === "editar";
+  // Igual que el servidor: valida solo quien tiene el permiso asignado (ser dueño o Dirección no alcanza)
+  const validador = nivelPersona(permisos, user.id, user.rol === "medico" ? "" : area, "Validación de laboratorio") === "editar";
   const recepcion = !tecnico && nivel("Recepción") === "editar";
   const esMedico = user.rol === "medico" || AREAS_MEDICAS.includes(area);
-  const puedeOrdenar = tecnico || recepcion || esMedico;
   const sedes = sucursalesDe(sucursales);
-  const pestanas = ([
-    { id: "panel", l: "Panel", icon: Activity },
-    { id: "ordenes", l: "Órdenes", icon: ClipboardList },
-    ...(tecnico ? [{ id: "muestras" as const, l: "Muestras", icon: Droplets }, { id: "resultados" as const, l: "Resultados", icon: Pencil }] : []),
-    ...(validador ? [{ id: "validacion" as const, l: "Validación", icon: Check }] : []),
-    { id: "historial", l: "Historial", icon: FileText },
-    ...(tecnico ? [{ id: "informes" as const, l: "Informes", icon: TrendingUp }] : []),
-    { id: "catalogo", l: "Catálogo", icon: Search },
-  ] as { id: PestanaLab; l: string; icon: typeof FlaskConical }[]).filter((t) => !recepcion || t.id === "ordenes" || t.id === "catalogo");
-  const [pestana, setPestana] = useState<PestanaLab>(recepcion || inicial ? "ordenes" : "panel");
-  const [abierta, setAbierta] = useState<string | null>(null);
-  const [cargarId, setCargarId] = useState<string | null>(null);
-  const [nueva, setNueva] = useState(!!inicial);
-  const pacDe = (id: string) => pacientes.find((x) => x.id === id);
-  const orden = (id: string | null) => pedidos.find((x) => x.id === id) ?? null;
-
-  /** Guarda una orden en el servidor (que valida permisos y lleva el historial). */
-  const guardar = async (p: PedidoLab, okTxt?: string) => {
+  const ficha = (id: string): FichaPac | undefined => {
+    const h = pacientes.find((x) => x.id === id);
+    const pd = padron.find((x) => x.id === id || (!!h?.dni && x.dni === h.dni));
+    if (!h && !pd) return undefined;
+    return JSON.parse(JSON.stringify({ id, nombre: pd?.nombre ?? h?.nombre ?? "", dni: pd?.dni ?? h?.dni, tipoDoc: pd?.tipoDoc, nacimiento: pd?.nacimiento, sexo: pd?.sexo, entidad: pd?.obraSocial, telefono: pd?.telefono ?? h?.telefono, email: pd?.email ?? h?.email, municipio: pd?.municipio, regimen: pd?.tipoUsuario })) as FichaPac;
+  };
+  const guardar = async (p: PedidoLab, txt?: string) => {
     const r = await guardarEnColeccion(KEY_LAB, [JSON.parse(JSON.stringify(p)) as PedidoLab]);
     if (!r.ok) { toast.error(r.error); return false; }
-    if (okTxt) toast.success(okTxt);
+    if (txt) toast.success(txt);
     return true;
   };
-  const motivoPedido = (titulo: string) => {
-    const m = window.prompt(titulo)?.trim();
-    if (!m) { toast.error("Hace falta indicar el motivo."); return null; }
-    return m.slice(0, 500);
+  const guardarCatalogo = async (filas: (ExamenLab | ConfigLab)[], txt: string) => {
+    const r = await guardarEnColeccion(KEY_LAB_CATALOGO, filas.map((f) => JSON.parse(JSON.stringify(f)) as ExamenLab));
+    if (!r.ok) { toast.error(r.error); return false; }
+    setCatalogoGuardado((prev) => [...prev.filter((x) => !filas.some((f) => f.id === x.id)), ...filas]);
+    toast.success(txt);
+    return true;
   };
-
-  /* ---------- Filtros comunes ---------- */
-  const [q, setQ] = useState("");
-  const [desde, setDesde] = useState("");
-  const [hasta, setHasta] = useState("");
-  const [fEstado, setFEstado] = useState("");
-  const [fProf, setFProf] = useState("");
-  const coincide = (p: PedidoLab) => {
-    const t = normTxt(q);
-    const dni = (pacDe(p.pacienteId)?.dni ?? "").replace(/\D/g, "");
-    const okQ = !t || normTxt(`${p.paciente} ${p.codigo ?? ""} ${p.numero ?? ""} ${numeroLab(p)}`).includes(t) || (q.replace(/\D/g, "").length >= 4 && dni.includes(q.replace(/\D/g, "")));
-    const f = p.fecha.slice(0, 10);
-    return okQ && (!desde || f >= desde) && (!hasta || f <= hasta) && (!fEstado || etapaLab(p) === fEstado) && (!fProf || p.doctor === fProf);
+  const pestanas = ([
+    { id: "control", l: "Panel de control", icon: Activity },
+    { id: "solicitudes", l: "Solicitudes", icon: ClipboardList },
+    ...(tecnico ? [{ id: "muestras" as const, l: "Muestras", icon: Droplets }, { id: "procesamiento" as const, l: "Procesamiento", icon: FlaskConical }] : []),
+    ...(validador || esMedico || tecnico ? [{ id: "validacion" as const, l: validador ? "Validación" : "Alertas críticas", icon: ShieldCheck }] : []),
+    { id: "historial", l: "Historial", icon: History },
+    ...(tecnico || validador ? [{ id: "estadisticas" as const, l: "Estadísticas y calidad", icon: TrendingUp }] : []),
+    { id: "catalogo", l: "Catálogo", icon: Search },
+  ] as { id: PestanaLab; l: string; icon: typeof FlaskConical }[]).filter((t) => !recepcion || t.id === "solicitudes" || t.id === "catalogo");
+  const [pestana, setPestana] = useState<PestanaLab>(recepcion || inicial ? "solicitudes" : "control");
+  const [preset, setPreset] = useState<Preset>({});
+  const [abierta, setAbierta] = useState<string | null>(null);
+  const [form, setForm] = useState<{ p: PedidoLab | null; base?: PedidoLab } | null>(inicial ? { p: null } : null);
+  const [cargarId, setCargarId] = useState<string | null>(null);
+  const alertasAbiertas = pedidos.flatMap((p) => (p.alertas ?? []).filter((a) => a.estado !== "Cerrada"));
+  const c: CtxLab = {
+    user, log, pedidos, catalogo, config, guardarCatalogo, pacientes, ficha, tecnico, validador, recepcion, esMedico, puedeOrdenar: tecnico || recepcion || esMedico, sedes, guardar,
+    abrir: setAbierta,
+    irA: (t, pr = {}) => { setPreset(pr); setPestana(t); setAbierta(null); window.scrollTo({ top: 0, behavior: "smooth" }); },
+    editar: (p, base) => { setForm(base ? { p, base } : { p }); setPestana("solicitudes"); setAbierta(null); window.scrollTo({ top: 0, behavior: "smooth" }); },
+    cargar: (p) => { setCargarId(p.id); setPestana("procesamiento"); setAbierta(null); window.scrollTo({ top: 0, behavior: "smooth" }); },
+    informe: (p) => { log("Laboratorio: informe consultado", `${p.paciente} · ${numeroLab(p)}`); const f = ficha(p.pacienteId); imprimirHtml(htmlInformeLab(p, catalogo, f ? { dni: f.dni, tipoDoc: f.tipoDoc, nacimiento: f.nacimiento, sexo: f.sexo, entidad: f.entidad } : undefined)); },
+    etiquetas: (p, ms) => { log("Laboratorio: etiquetas impresas", `${p.paciente} · ${numeroLab(p)}`); imprimirEtiquetas(p, ms ?? (p.muestras ?? []).filter(ACTIVA_MUESTRA), { dni: ficha(p.pacienteId)?.dni }); },
   };
-  const profesionales = [...new Set(pedidos.map((p) => p.doctor).filter(Boolean))].sort();
-  const filtros = (estados = true) => (
-    <div className="mb-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
-      <div className="relative lg:col-span-2"><Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Paciente, documento, N.º de orden o código" className={`${inp} pl-9`} /></div>
-      <div className="grid min-w-0 grid-cols-2 gap-2"><input type="date" value={desde} onChange={(e) => setDesde(e.target.value)} className={`${inp} min-w-0 px-2`} aria-label="Desde" /><input type="date" value={hasta} onChange={(e) => setHasta(e.target.value)} className={`${inp} min-w-0 px-2`} aria-label="Hasta" /></div>
-      {estados && <select value={fEstado} onChange={(e) => setFEstado(e.target.value)} className={inp} aria-label="Estado"><option value="">Todos los estados</option>{[...ETAPAS_TABLERO, "Anulada"].map((e) => <option key={e}>{e}</option>)}</select>}
-      <select value={fProf} onChange={(e) => setFProf(e.target.value)} className={inp} aria-label="Profesional"><option value="">Todos los profesionales</option>{profesionales.map((x) => <option key={x}>{x}</option>)}</select>
+  const detalle = pedidos.find((x) => x.id === abierta) ?? null;
+  return (
+    <div className="space-y-5">
+      <div className="pn-card grid grid-flow-col auto-cols-fr gap-1 p-1.5" role="tablist" aria-label="Secciones del laboratorio">
+        {pestanas.map((t) => (
+          <button key={t.id} type="button" role="tab" aria-selected={pestana === t.id} title={t.l} aria-label={t.l} onClick={() => c.irA(t.id)} className={`relative inline-flex min-w-0 items-center justify-center gap-1.5 rounded-xl px-1 py-2 text-[13px] font-semibold transition ${pestana === t.id ? "bg-[rgb(var(--acc))] text-white shadow-sm" : "text-muted-foreground hover:bg-secondary hover:text-foreground"}`}>
+            <t.icon className="size-4 shrink-0" aria-hidden="true" /> <span className="hidden truncate lg:inline">{t.l}</span>
+            {t.id === "validacion" && alertasAbiertas.length > 0 && <span className="absolute -right-0.5 -top-0.5 grid size-4 place-items-center rounded-full bg-red-600 text-[10px] text-white" aria-label={`${alertasAbiertas.length} alertas críticas abiertas`}>{alertasAbiertas.length}</span>}
+          </button>
+        ))}
+      </div>
+      {pestana === "control" && <PanelControl c={c} />}
+      {pestana === "solicitudes" && (form ? <FormSolicitud c={c} p={form.p} base={form.base} inicial={inicial} onCerrar={() => setForm(null)} /> : <Solicitudes c={c} preset={preset} onNueva={() => setForm({ p: null })} />)}
+      {pestana === "muestras" && <Muestras c={c} preset={preset} />}
+      {pestana === "procesamiento" && (cargarId && pedidos.some((x) => x.id === cargarId) ? <CargaResultados c={c} p={pedidos.find((x) => x.id === cargarId)!} onCerrar={() => setCargarId(null)} /> : <Procesamiento c={c} preset={preset} />)}
+      {pestana === "validacion" && <Validacion c={c} preset={preset} />}
+      {pestana === "historial" && <Historial c={c} />}
+      {pestana === "estadisticas" && <Estadisticas c={c} />}
+      {pestana === "catalogo" && <Catalogo c={c} />}
+      {detalle && <DetalleSolicitud c={c} p={detalle} onCerrar={() => setAbierta(null)} />}
     </div>
   );
-  const fila = (p: PedidoLab, acciones?: ReactNode, suelta = true) => (
-    <li key={p.id} className={suelta ? "rounded-2xl border border-border/70 bg-card p-4" : "list-none"}>
-      <div className="flex flex-wrap items-center gap-3">
-        <Avatar nombre={p.paciente} size="size-9" />
-        <button type="button" onClick={() => setAbierta(p.id)} className="min-w-[12rem] flex-1 text-left">
-          <p className="flex flex-wrap items-center gap-2 font-semibold">{p.paciente} <ChipEtapa p={p} />{p.urgente && <span className="rounded-full bg-red-600 px-2 py-0.5 text-[11px] font-bold text-white">Urgente</span>}{(p.criticos?.length ?? 0) > 0 && <span className="rounded-full bg-red-100 px-2 py-0.5 text-[11px] font-bold text-red-700">Valor crítico</span>}</p>
-          <p className="text-xs text-muted-foreground">{numeroLab(p)} · {fechaHora(p.fecha)} · {nombreCorto(p.doctor)}{sedes.length > 1 ? ` · ${sedes.find((s) => s.id === (p.sucursalId || sedes[0]!.id))?.nombre ?? ""}` : ""} · {nombresPedidoLab(p).slice(0, 4).join(", ")}{nombresPedidoLab(p).length > 4 ? "…" : ""}</p>
-        </button>
-        {acciones && <div className="flex w-full flex-wrap gap-1.5 sm:w-auto">{acciones}</div>}
-      </div>
-    </li>
-  );
-  const lista = (l: PedidoLab[], vacio: string, acciones?: (p: PedidoLab) => ReactNode) => <ListaLab items={l} vacio={vacio} render={(p) => fila(p, acciones?.(p))} />;
-  const btn = "inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold ring-1 ring-border transition hover:bg-secondary";
-  const porEtapa = (...e: string[]) => pedidos.filter((p) => e.includes(etapaLab(p)));
-  const ordenadas = (l: PedidoLab[]) => l.slice().sort((a, b) => Number(b.urgente) - Number(a.urgente) || b.fecha.localeCompare(a.fecha));
+}
 
-  /* ---------- Nueva orden (médico, Recepción o laboratorio) ---------- */
-  const [pacId, setPacId] = useState(inicial ?? "");
-  const [elegidos, setElegidos] = useState<string[]>([]);
+/* ═══════════════ PANEL DE CONTROL: solo supervisión (cada tarjeta abre su bandeja filtrada) ═══════════════ */
+function PanelControl({ c }: { c: CtxLab }) {
+  const { pedidos, config } = c;
+  const hoy = isoDe(new Date());
+  const activos = pedidos.filter((p) => !["Borrador", "Anulada"].includes(p.estado));
+  const muestras = activos.flatMap((p) => p.muestras ?? []);
+  const porEtapa = (...e: string[]) => activos.filter((p) => e.includes(etapaLab(p)));
+  const sinMuestra = activos.filter((p) => PREANALITICA.includes(p.estado) && !(p.muestras ?? []).some((m) => ACTIVA_MUESTRA(m) && m.estado !== "Pendiente de extracción" && m.estado !== "Pendiente de nueva extracción"));
+  const alertas = activos.flatMap((p) => (p.alertas ?? []).filter((a) => !["Recepción confirmada", "Cerrada"].includes(a.estado)));
+  const liberadosHoy = activos.filter((p) => (p.publicada?.fecha ?? "").slice(0, 10) === hoy);
+  const derivados = activos.filter((p) => (p.remisiones ?? []).some((r) => r.estado !== "Cancelada" && r.estado !== "Resultado recibido"));
+  // Indicadores (últimos 30 días, solo con datos reales)
+  const desde30 = Date.now() - 30 * 86400000;
+  const liberados = pedidos.filter((p) => p.publicada?.fecha && Date.parse(p.publicada.fecha) >= desde30);
+  const tat = liberados.map((p) => horasEntre(p.fecha, p.publicada!.fecha)!).filter((x) => x >= 0);
+  const enPlazo = liberados.filter((p) => horasEntre(p.fecha, p.publicada!.fecha)! <= (config.tat[prioridadLab(p)] ?? 24)).length;
+  const m30 = pedidos.filter((p) => Date.parse(p.fecha) >= desde30).flatMap((p) => p.muestras ?? []);
+  const alertas30 = pedidos.filter((p) => Date.parse(p.fecha) >= desde30).flatMap((p) => p.alertas ?? []);
+  const semana = Date.now() - 7 * 86400000;
+  const porCategoria = Object.entries(liberados.reduce<Record<string, number[]>>((a, p) => { for (const it of itemsDeOrden(p, c.catalogo)) (a[it.ex?.categoria ?? "Sin categoría"] ??= []).push(horasEntre(p.fecha, p.publicada!.fecha)!); return a; }, {})).map(([k, v]) => [k, promedio(v)!] as const).sort((a, b) => b[1] - a[1]).slice(0, 6);
+  const carga = Object.entries(pedidos.filter((p) => Date.parse(p.fecha) >= semana).flatMap((p) => Object.values(p.detalles ?? {}).map((d) => d.por).filter(Boolean) as string[]).reduce<Record<string, number>>((a, n) => ((a[n] = (a[n] ?? 0) + 1), a), {})).sort((a, b) => b[1] - a[1]);
+  const pct = (a: number, b: number) => (b ? `${Math.round((a / b) * 100)} %` : "—");
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+        <span>Supervisión del laboratorio. Toque una tarjeta para abrir la bandeja con ese filtro.</span>
+        <span>Actualizado: {new Date().toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit" })} · se actualiza solo</span>
+      </div>
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">
+        <Mini icon={ClipboardList} label="Solicitudes de hoy" value={activos.filter((p) => p.fecha.slice(0, 10) === hoy).length} onClick={() => c.irA("solicitudes", { hoy: true })} />
+        <Mini icon={Clock} label="Pendientes de atención" value={porEtapa("Orden recibida").length} tono="amarillo" onClick={() => c.irA("solicitudes", { estado: "Emitida" })} />
+        <Mini icon={Droplets} label="Pendientes de extracción" value={sinMuestra.length} tono="amarillo" onClick={() => c.irA("muestras", { sub: "extraccion" })} />
+        <Mini icon={Check} label="Muestras recibidas" value={muestras.filter((m) => m.estado === "Recibida" || m.estado === "Aceptada").length} tono="verde" onClick={() => c.irA("muestras", { sub: "aceptadas" })} />
+        <Mini icon={Ban} label="Muestras rechazadas" value={muestras.filter((m) => m.estado === "Rechazada").length} tono="rojo" onClick={() => c.irA("muestras", { sub: "rechazadas" })} />
+        <Mini icon={FlaskConical} label="En procesamiento" value={porEtapa("Muestra aceptada", "En procesamiento", "Corrección solicitada").length} onClick={() => c.irA("procesamiento")} />
+        <Mini icon={ShieldCheck} label="Por validar" value={porEtapa("Pendiente de validación", "Validada").length} tono="violeta" onClick={() => c.irA("validacion", { sub: "validar" })} />
+        <Mini icon={CalendarCheck} label="Informes liberados hoy" value={liberadosHoy.length} tono="verde" onClick={() => c.irA("historial")} />
+        <Mini icon={AlertTriangle} label="Solicitudes urgentes" value={activos.filter((p) => ["Urgente", "Inmediata"].includes(prioridadLab(p)) && !LAB_PUBLICADO.includes(p.estado)).length} tono="naranja" onClick={() => c.irA("solicitudes", { prioridad: "Urgentes" })} />
+        <Mini icon={Siren} label="Críticos sin confirmar" value={alertas.length} tono="rojo" onClick={() => c.irA("validacion", { sub: "alertas" })} />
+        <Mini icon={Clock} label="Fuera de tiempo" value={activos.filter((p) => vencida(p, config)).length} tono="naranja" onClick={() => c.irA("solicitudes", { vencidas: true })} />
+        <Mini icon={Truck} label="Derivados a externos" value={derivados.length} tono="gris" onClick={() => c.irA("muestras", { sub: "derivadas" })} />
+      </div>
+      <Seccion icon={TrendingUp} titulo="Indicadores operativos" sub="Últimos 30 días, calculados con los registros reales del laboratorio">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          {[
+            ["Tiempo de respuesta", `${hTxt(promedio(tat))} promedio · ${hTxt(mediana(tat))} mediana`, "De la solicitud a la liberación del informe"],
+            ["Entregados en plazo", pct(enPlazo, liberados.length), `${enPlazo} de ${liberados.length} informes, según el plazo de su prioridad`],
+            ["Muestras rechazadas", pct(m30.filter((m) => m.estado === "Rechazada").length, m30.length), `${m30.filter((m) => m.estado === "Rechazada").length} de ${m30.length} muestras`],
+            ["Críticos comunicados", pct(alertas30.filter((a) => a.intentos.length > 0).length, alertas30.length), `${alertas30.filter((a) => a.estado === "Cerrada").length} cerrados de ${alertas30.length}`],
+          ].map(([t, v, d]) => <div key={t} className="rounded-2xl bg-secondary/50 p-3 ring-1 ring-border/60"><p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{t}</p><p className="mt-1 text-base font-semibold tabular-nums">{v}</p><p className="text-[11px] text-muted-foreground">{d}</p></div>)}
+        </div>
+        <div className="mt-4 grid gap-4 lg:grid-cols-3">
+          <div><p className="mb-1 text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">Producción</p><p className="text-sm">Hoy: <b>{pedidos.filter((p) => p.fecha.slice(0, 10) === hoy && p.estado !== "Borrador").length}</b> solicitudes · Últimos 7 días: <b>{pedidos.filter((p) => Date.parse(p.fecha) >= semana && p.estado !== "Borrador").length}</b></p></div>
+          <div><p className="mb-1 text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">Tiempo por tipo de estudio</p>{porCategoria.length ? <ul className="text-sm">{porCategoria.map(([k, v]) => <li key={k} className="flex justify-between"><span className="truncate">{k}</span><b className="tabular-nums">{hTxt(v)}</b></li>)}</ul> : <p className="text-sm text-muted-foreground">Sin informes liberados en el período.</p>}</div>
+          <div><p className="mb-1 text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">Carga de trabajo (7 días)</p>{carga.length ? <ul className="text-sm">{carga.slice(0, 6).map(([k, v]) => <li key={k} className="flex justify-between"><span className="truncate">{k}</span><b className="tabular-nums">{v} resultados</b></li>)}</ul> : <p className="text-sm text-muted-foreground">Sin resultados cargados esta semana.</p>}</div>
+        </div>
+      </Seccion>
+    </div>
+  );
+}
+
+/* ═══════════════ SOLICITUDES: única bandeja de órdenes ═══════════════ */
+const COLUMNAS = ["N.º", "Fecha", "Paciente", "Documento", "Edad", "Entidad", "Profesional", "Estudios", "Prioridad", "Estado"] as const;
+function Solicitudes({ c, preset, onNueva }: { c: CtxLab; preset: Preset; onNueva: () => void }) {
+  const { pedidos, catalogo, config } = c;
+  const [q, setQ] = useState("");
+  const [desde, setDesde] = useState(preset.hoy ? isoDe(new Date()) : "");
+  const [hasta, setHasta] = useState(preset.hoy ? isoDe(new Date()) : "");
+  const [estado, setEstado] = useState(preset.estado ?? "");
+  const [prioridad, setPrioridad] = useState(preset.prioridad ?? "");
+  const [prof, setProf] = useState("");
+  const [proc, setProc] = useState("");
+  const [sede, setSede] = useState("");
+  const [entidad, setEntidad] = useState("");
+  const [soloPend, setSoloPend] = useState(!!preset.pendientes);
+  const [soloDeriv, setSoloDeriv] = useState(!!preset.derivadas);
+  const [soloVenc, setSoloVenc] = useState(!!preset.vencidas);
+  const [verCols, setVerCols] = useState(false);
+  const [cols, setCols] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem("gb_lab_columnas") ?? "") as string[]; } catch { return [...COLUMNAS]; } });
+  const toggleCol = (k: string) => { const n = cols.includes(k) ? cols.filter((x) => x !== k) : [...cols, k]; setCols(n); try { localStorage.setItem("gb_lab_columnas", JSON.stringify(n)); } catch { /* sin almacenamiento */ } };
+  const visibles = pedidos.filter((p) => !c.recepcion || p.estado !== "Borrador" || p.creadoPor === c.user.nombre);
+  const opciones = (f: (p: PedidoLab) => string | undefined) => [...new Set(visibles.map(f).filter((x): x is string => !!x))].sort();
+  const t = normTxt(q);
+  const dig = q.replace(/\D/g, "");
+  const lista = visibles.filter((p) => {
+    const f = c.ficha(p.pacienteId);
+    const txt = normTxt([p.paciente, p.codigo, p.numero, numeroLab(p), p.doctor, p.entidad ?? f?.entidad, ...(p.muestras ?? []).map((m) => m.codigo)].join(" "));
+    const okQ = !t || txt.includes(t) || (dig.length >= 4 && (f?.dni ?? "").replace(/\D/g, "").includes(dig));
+    const d = p.fecha.slice(0, 10);
+    const est = estadoSolicitud(p, catalogo);
+    return okQ && (!desde || d >= desde) && (!hasta || d <= hasta) && (!estado || est === estado) && (!prioridad || (prioridad === "Urgentes" ? ["Urgente", "Inmediata"].includes(prioridadLab(p)) : prioridadLab(p) === prioridad))
+      && (!prof || p.doctor === prof) && (!proc || p.procedencia === proc) && (!sede || (p.sucursalId || c.sedes[0]!.id) === sede) && (!entidad || (p.entidad ?? f?.entidad) === entidad)
+      && (!soloPend || !["Completada", "Cancelada"].includes(est)) && (!soloDeriv || (p.remisiones ?? []).length > 0) && (!soloVenc || vencida(p, config));
+  }).sort((a, b) => ["Inmediata", "Urgente", "Preferente", "Rutina"].indexOf(prioridadLab(a)) - ["Inmediata", "Urgente", "Preferente", "Rutina"].indexOf(prioridadLab(b)) || b.fecha.localeCompare(a.fecha));
+  const vm = useVerMas(lista, 15);
+  const col = (k: string) => cols.includes(k);
+  return (
+    <Seccion icon={ClipboardList} titulo="Solicitudes de laboratorio" sub="Las que se piden desde la historia clínica, la consulta o Recepción aparecen aquí solas" acciones={<>{c.puedeOrdenar && <Button className="h-9 rounded-lg" onClick={onNueva}><Plus className="size-4" /> Nueva solicitud</Button>}<button type="button" onClick={() => setVerCols(!verCols)} className={btn} aria-expanded={verCols}><Columns3 className="size-3.5" /> Columnas</button></>}>
+      {verCols && <div className="mb-3 flex flex-wrap gap-2 rounded-xl bg-secondary/50 p-3 text-xs">{COLUMNAS.map((k) => <label key={k} className="inline-flex items-center gap-1"><input type="checkbox" checked={col(k)} onChange={() => toggleCol(k)} /> {k}</label>)}</div>}
+      <div className="mb-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="relative sm:col-span-2"><Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Paciente, documento, N.º, código de barras, profesional o EPS" className={`${inp} pl-9`} aria-label="Buscar solicitud" /></div>
+        <div className="grid min-w-0 grid-cols-2 gap-2"><input type="date" value={desde} onChange={(e) => setDesde(e.target.value)} className={`${inp} min-w-0 px-2`} aria-label="Desde" /><input type="date" value={hasta} onChange={(e) => setHasta(e.target.value)} className={`${inp} min-w-0 px-2`} aria-label="Hasta" /></div>
+        <select value={estado} onChange={(e) => setEstado(e.target.value)} className={inp} aria-label="Estado"><option value="">Todos los estados</option>{["Borrador", "Emitida", "Programada", "En ejecución", "Parcialmente completada", "Completada", "Cancelada"].map((x) => <option key={x}>{x}</option>)}</select>
+        <select value={prioridad} onChange={(e) => setPrioridad(e.target.value)} className={inp} aria-label="Prioridad"><option value="">Todas las prioridades</option><option value="Urgentes">Urgente o inmediata</option>{PRIORIDADES_LAB.map((x) => <option key={x}>{x}</option>)}</select>
+        <select value={prof} onChange={(e) => setProf(e.target.value)} className={inp} aria-label="Profesional"><option value="">Todos los profesionales</option>{opciones((p) => p.doctor).map((x) => <option key={x}>{x}</option>)}</select>
+        <select value={proc} onChange={(e) => setProc(e.target.value)} className={inp} aria-label="Procedencia"><option value="">Toda procedencia</option>{opciones((p) => p.procedencia).map((x) => <option key={x}>{x}</option>)}</select>
+        <select value={entidad} onChange={(e) => setEntidad(e.target.value)} className={inp} aria-label="EPS o convenio"><option value="">Toda EPS o convenio</option>{opciones((p) => p.entidad ?? c.ficha(p.pacienteId)?.entidad).map((x) => <option key={x}>{x}</option>)}</select>
+        {c.sedes.length > 1 && <select value={sede} onChange={(e) => setSede(e.target.value)} className={inp} aria-label="Sede"><option value="">Todas las sedes</option>{c.sedes.map((s) => <option key={s.id} value={s.id}>{s.nombre}</option>)}</select>}
+      </div>
+      <div className="mb-3 flex flex-wrap gap-4 text-xs">
+        <label className="inline-flex items-center gap-1.5"><input type="checkbox" checked={soloPend} onChange={(e) => setSoloPend(e.target.checked)} /> Con estudios pendientes</label>
+        <label className="inline-flex items-center gap-1.5"><input type="checkbox" checked={soloDeriv} onChange={(e) => setSoloDeriv(e.target.checked)} /> Con estudios derivados</label>
+        <label className="inline-flex items-center gap-1.5"><input type="checkbox" checked={soloVenc} onChange={(e) => setSoloVenc(e.target.checked)} /> Fuera de tiempo</label>
+        <span className="ml-auto text-muted-foreground">{lista.length} solicitud(es)</span>
+      </div>
+      {lista.length === 0 ? <Vacio icon={ClipboardList} texto={pedidos.length ? "No hay solicitudes con esos filtros." : "Todavía no hay solicitudes. Se crean con «Nueva solicitud» o desde la historia clínica."} /> : (
+        <div className="overflow-x-auto rounded-xl ring-1 ring-border/60">
+          <table className="w-full text-sm">
+            <thead className="bg-secondary/60 text-left text-[11px] uppercase tracking-wider text-muted-foreground"><tr>{COLUMNAS.filter(col).map((k) => <th key={k} className="whitespace-nowrap px-3 py-2">{k}</th>)}<th className="px-3 py-2 text-right">Acciones</th></tr></thead>
+            <tbody>
+              {vm.items.map((p) => {
+                const f = c.ficha(p.pacienteId);
+                const est = estadoSolicitud(p, catalogo);
+                const edad = edadAnios(f?.nacimiento);
+                return (
+                  <tr key={p.id} className="cursor-pointer border-t border-border/60 hover:bg-secondary/40" onClick={() => c.abrir(p.id)}>
+                    {col("N.º") && <td className="whitespace-nowrap px-3 py-2 font-mono text-xs">{numeroLab(p).replace("N.º ", "")}</td>}
+                    {col("Fecha") && <td className="whitespace-nowrap px-3 py-2 text-xs">{fechaHora(p.fecha)}</td>}
+                    {col("Paciente") && <td className="px-3 py-2 font-medium">{p.paciente}</td>}
+                    {col("Documento") && <td className="whitespace-nowrap px-3 py-2 text-xs">{f?.dni ? `${f.tipoDoc || "CC"} ${f.dni}` : "—"}</td>}
+                    {col("Edad") && <td className="px-3 py-2 text-xs">{edad !== undefined ? `${edad} a` : "—"}</td>}
+                    {col("Entidad") && <td className="px-3 py-2 text-xs">{p.entidad ?? f?.entidad ?? "—"}</td>}
+                    {col("Profesional") && <td className="px-3 py-2 text-xs">{nombreCorto(p.doctor)}</td>}
+                    {col("Estudios") && <td className="max-w-[16rem] truncate px-3 py-2 text-xs" title={nombresPedidoLab(p).join(", ")}>{nombresPedidoLab(p).join(", ")}</td>}
+                    {col("Prioridad") && <td className="px-3 py-2"><Insignia className={COLOR_PRIO[prioridadLab(p)]}>{prioridadLab(p)}</Insignia></td>}
+                    {col("Estado") && <td className="whitespace-nowrap px-3 py-2"><Insignia className={COLOR_SOL[est]}>{est}</Insignia>{vencida(p, config) && <Insignia className="ml-1 bg-orange-100 text-orange-800">Fuera de tiempo</Insignia>}{(p.alertas ?? []).some((a) => a.estado !== "Cerrada") && <Insignia className="ml-1 bg-red-600 text-white">Crítico</Insignia>}</td>}
+                    <td className="whitespace-nowrap px-3 py-2 text-right" onClick={(e) => e.stopPropagation()}>
+                      <button type="button" onClick={() => c.abrir(p.id)} className={btn} aria-label={`Ver solicitud ${numeroLab(p)}`}><FileText className="size-3.5" /> Ver</button>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {vm.boton}
+    </Seccion>
+  );
+}
+
+/* ═══════════════ NUEVA SOLICITUD (bloques A a H) ═══════════════ */
+function FormSolicitud({ c, p, base, inicial, onCerrar }: { c: CtxLab; p: PedidoLab | null; base?: PedidoLab | undefined; inicial: string | null; onCerrar: () => void }) {
+  const { catalogo, config, user } = c;
+  const desde = p ?? base;
+  // El id queda fijo mientras el formulario está abierto: si se reintenta el envío, el servidor no crea otra solicitud
+  const [id] = useState(() => p?.id ?? nuevoId());
+  const [pacId, setPacId] = useState(desde?.pacienteId ?? inicial ?? "");
+  const [doctorSel, setDoctorSel] = useState(desde?.doctorId ?? "");
+  const [especialidad, setEspecialidad] = useState(desde?.especialidad ?? "");
+  const [diagnosticos, setDiagnosticos] = useState<Cie[]>(desde?.diagnosticos ?? []);
+  const [justificacion, setJustificacion] = useState(desde?.justificacion ?? "");
+  const [procedencia, setProcedencia] = useState(desde?.procedencia ?? config.procedencias[0] ?? "Consulta externa");
+  const [prioridad, setPrioridad] = useState<PrioridadLab>(desde ? prioridadLab(desde) : "Rutina");
+  const [elegidos, setElegidos] = useState<string[]>(desde ? [...(desde.examenes ?? []), ...(desde.paneles ?? []).flatMap((x) => PANELES_LAB.find((y) => y.id === x)?.det.map((d) => catalogo.find((e) => e.id === d.id)?.nombre ?? d.nombre) ?? [])] : []);
   const [busca, setBusca] = useState("");
-  const [urgente, setUrgente] = useState(false);
-  const [ayuno, setAyuno] = useState(false);
-  const [nota, setNota] = useState("");
-  const [doctorSel, setDoctorSel] = useState("");
-  const [sedeSel, setSedeSel] = useState("");
-  const medicos = [...new Map([...ADMINS.map((a) => ({ id: a.id, nombre: a.nombre })), ...profesionalesAgenda(agendas).map((a) => ({ id: a.id, nombre: a.nombre }))].map((m) => [m.nombre, m])).values()];
-  const sugerencias = buscarEnCatalogo(catalogo, busca, 8).filter((e) => !elegidos.includes(e.nombre));
-  const crearOrden = async (e: FormEvent) => {
-    e.preventDefault();
-    const pac = pacientes.find((p) => p.id === pacId);
-    if (!pac) return void toast.error("Elija el paciente.");
-    if (!elegidos.length) return void toast.error("Agregue al menos un examen.");
-    const med = esMedico ? { id: user.id, nombre: user.nombre } : medicos.find((m) => m.id === doctorSel);
-    if (!med) return void toast.error("Elija el médico que solicita la orden.");
-    const p = JSON.parse(JSON.stringify({ id: nuevoId(), fecha: new Date().toISOString(), pacienteId: pac.id, paciente: pac.nombre, doctor: med.nombre, doctorId: med.id, paneles: [], examenes: elegidos, urgente, ayuno, estado: "Orden recibida", resultados: {}, nota: nota.trim() || undefined, sucursalId: sedeSel || undefined })) as PedidoLab;
-    if (!(await guardar(p, "Orden generada: ya está en la bandeja del laboratorio."))) return;
-    log("Orden de laboratorio generada", `${pac.nombre} · ${elegidos.length} exámenes`);
-    setNueva(false); setElegidos([]); setNota(""); setBusca(""); setUrgente(false); setAyuno(false);
+  const [catSel, setCatSel] = useState("");
+  const [perfil, setPerfil] = useState<{ nombre: string; examenes: string[]; marcados: string[] } | null>(null);
+  const [ayuno, setAyuno] = useState(desde?.ayuno ?? false);
+  const [medicacion, setMedicacion] = useState(desde?.medicacion ?? "");
+  const [nota, setNota] = useState(desde?.nota ?? "");
+  const [indicaciones, setIndicaciones] = useState(desde?.indicaciones ?? "");
+  const [sede, setSede] = useState(desde?.sucursalId ?? "");
+  const [programada, setProgramada] = useState(p?.programada ?? "");
+  const [enviando, setEnviando] = useState(false);
+  const f = c.ficha(pacId);
+  const edad = edadAnios(f?.nacimiento);
+  const medicos = [...new Map([...ADMINS.map((a) => ({ id: a.id, nombre: a.nombre })), ...profesionalesAgenda(leerDato<Agendas>(KEY_AGENDA, {})).map((a) => ({ id: a.id, nombre: a.nombre }))].map((m) => [m.nombre, m])).values()];
+  const activos = catalogo.filter((e) => e.activo && !config.categoriasInactivas.includes(e.categoria));
+  const sugerencias = (busca.trim().length >= 3 ? buscarEnCatalogo(activos, busca, 12) : catSel ? activos.filter((e) => e.categoria === catSel).slice(0, 40) : []).filter((e) => !elegidos.includes(e.nombre));
+  const fichas = elegidos.map((n) => activos.find((e) => e.nombre === n) ?? catalogo.find((e) => e.nombre === n));
+  const muestrasNec = [...new Set(fichas.map((e) => `${e?.muestra ?? "Sangre"}${e?.recipiente ? ` (${e.recipiente})` : ""}`))];
+  const preparacion = [...new Set([ayuno ? "Ayuno indicado por el médico" : "", ...fichas.map((e) => e?.preparacion ?? "")].filter(Boolean))];
+  const tiempos = [...new Set(fichas.map((e) => e?.tiempo).filter(Boolean))];
+  const conPrecio = fichas.filter((e) => typeof e?.precio === "number");
+  const total = conPrecio.reduce((a, e) => a + (e!.precio ?? 0), 0);
+  const conAut = fichas.filter((e) => e?.requiereAutorizacion).map((e) => e!.nombre);
+  const editable = !p || p.estado === "Borrador" || (p.estado === "Orden recibida" && !(p.muestras ?? []).length);
+  const enviar = async (modo: "borrador" | "confirmar" | "imprimir" | "programar") => {
+    if (enviando) return;
+    if (!f) return void toast.error("Elija el paciente.");
+    if (!elegidos.length) return void toast.error("Agregue al menos un estudio.");
+    const med = c.esMedico ? { id: user.id, nombre: user.nombre } : medicos.find((m) => m.id === doctorSel);
+    if (!med) return void toast.error("Elija el profesional solicitante.");
+    if (modo === "programar" && !programada) return void toast.error("Indique fecha y hora de la extracción.");
+    if (modo !== "borrador" && !diagnosticos.length && !justificacion.trim()) return void toast.error("Registre el diagnóstico (CIE-10) o la justificación clínica.");
+    const nuevo = JSON.parse(JSON.stringify({
+      ...(p ?? {}), id, pacienteId: f.id, paciente: f.nombre, doctor: med.nombre, doctorId: med.id, especialidad: especialidad.trim() || undefined,
+      paneles: [], examenes: elegidos, prioridad, urgente: prioridad === "Urgente" || prioridad === "Inmediata", ayuno,
+      estado: modo === "borrador" ? "Borrador" : "Orden recibida", resultados: p?.resultados ?? {}, diagnosticos, justificacion: justificacion.trim() || undefined,
+      procedencia, entidad: f.entidad, medicacion: medicacion.trim() || undefined, nota: nota.trim() || undefined, indicaciones: indicaciones.trim() || undefined,
+      sucursalId: sede || undefined, programada: programada || undefined, basadaEn: base?.id ?? p?.basadaEn, fecha: p?.fecha ?? new Date().toISOString(),
+    })) as PedidoLab;
+    setEnviando(true);
+    const ok = await c.guardar(nuevo, modo === "borrador" ? "Borrador guardado." : "Solicitud confirmada: ya está en el laboratorio.");
+    setEnviando(false);
+    if (!ok) return;
+    c.log(modo === "borrador" ? "Laboratorio: borrador de solicitud" : "Laboratorio: solicitud confirmada", `${f.nombre} · ${elegidos.length} estudios · ${prioridad}`);
+    if (modo === "imprimir") imprimirHtml(htmlOrdenOriginal(c.pedidos.find((x) => x.id === id) ?? nuevo));
+    onCerrar();
   };
-  const perfiles = PANELES_LAB.map((x) => ({ id: x.id, nombre: x.nombre, ex: x.det.map((d) => catalogo.find((c) => c.id === d.id)?.nombre ?? d.nombre) }));
-  const formNueva = (
-    <form onSubmit={crearOrden} className="pn-card pn-up mb-6 space-y-4 p-6">
+  const bloque = (letra: string, titulo: string, hijos: ReactNode) => (
+    <fieldset className="space-y-3 rounded-2xl p-4 ring-1 ring-border/70"><legend className="px-1 text-xs font-bold uppercase tracking-[0.12em] text-muted-foreground">{letra}. {titulo}</legend>{hijos}</fieldset>
+  );
+  const dato = (l: string, v?: string | number) => <p className="text-sm"><span className="text-xs text-muted-foreground">{l}</span><br />{v === undefined || v === "" ? <span className="text-muted-foreground">—</span> : v}</p>;
+  if (!editable) return <Vacio icon={ClipboardList} texto="Esta solicitud ya tiene muestras o resultados: no se edita. Cancélela con motivo o genere una nueva basada en ella." accion={<Button variant="outline" onClick={onCerrar}>Volver</Button>} />;
+  return (
+    <section className="pn-card pn-up space-y-4 p-5">
       <div className="flex items-center justify-between border-b border-border/60 pb-3">
-        <div><h3 className="text-[15px] font-semibold">Nueva orden de laboratorio</h3><p className="text-xs text-muted-foreground">Entra sola a la bandeja del laboratorio; no hay que cargarla dos veces.</p></div>
-        <button type="button" onClick={() => setNueva(false)} className="rounded-lg p-2 text-muted-foreground hover:bg-secondary" aria-label="Cerrar"><X className="size-4" /></button>
+        <div><h3 className="text-[15px] font-semibold">{p ? `Editar solicitud ${numeroLab(p)}` : base ? `Nueva solicitud basada en ${numeroLab(base)}` : "Nueva solicitud de laboratorio"}</h3><p className="text-xs text-muted-foreground">Los datos del paciente salen del padrón: no se vuelven a escribir.</p></div>
+        <button type="button" onClick={onCerrar} className="rounded-lg p-2 text-muted-foreground hover:bg-secondary" aria-label="Cerrar"><X className="size-4" /></button>
       </div>
-      <div className="grid gap-4 md:grid-cols-2">
-        <Campo label="Paciente"><SelectorPaciente pacientes={pacientes} valor={pacId} onChange={setPacId} /></Campo>
-        {esMedico ? <Campo label="Médico solicitante"><input value={user.nombre} disabled className={inp} /></Campo> : (
-          <Campo label="Médico solicitante"><select value={doctorSel} onChange={(e) => setDoctorSel(e.target.value)} className={inp}><option value="">Elija…</option>{medicos.map((m) => <option key={m.id} value={m.id}>{m.nombre}</option>)}</select></Campo>
-        )}
-      </div>
-      <Campo label="Exámenes (escriba 3 letras: HEM, GLU, ORI…)">
+      {base && <p className="rounded-xl bg-amber-50 px-4 py-2.5 text-sm text-amber-900 ring-1 ring-amber-200">Copia de la solicitud {numeroLab(base)}. Revise cada estudio con el profesional solicitante antes de confirmar.</p>}
+      {bloque("A", "Identificación del paciente", <>
+        <SelectorPaciente pacientes={c.pacientes} valor={pacId} onChange={setPacId} />
+        {f && <div className="grid gap-2 sm:grid-cols-3 lg:grid-cols-6">{dato("Documento", f.dni ? `${f.tipoDoc || "CC"} ${f.dni}` : undefined)}{dato("Historia clínica", f.dni)}{dato("Nacimiento", f.nacimiento ? fechaDe(f.nacimiento) : undefined)}{dato("Edad", edad !== undefined ? `${edad} años` : undefined)}{dato("Sexo", f.sexo === "F" ? "Femenino" : f.sexo === "M" ? "Masculino" : f.sexo)}{dato("EPS o entidad", f.entidad)}{dato("Régimen / tipo de usuario", f.regimen)}{dato("Teléfono", f.telefono)}{dato("Correo", f.email)}{dato("Municipio (DIVIPOLA)", f.municipio)}</div>}
+        {f && (!f.nacimiento || !f.sexo || !f.entidad) && <p className="text-xs text-amber-700">Faltan datos en el padrón ({[!f.nacimiento && "nacimiento", !f.sexo && "sexo", !f.entidad && "EPS"].filter(Boolean).join(", ")}): complételos en Historia clínica → Padrón; sirven para los intervalos de referencia y la facturación.</p>}
+      </>)}
+      {bloque("B", "Información asistencial", <>
+        <div className="grid gap-3 md:grid-cols-3">
+          <Campo label="Profesional solicitante">{c.esMedico ? <input value={user.nombre} disabled className={inp} /> : <select value={doctorSel} onChange={(e) => setDoctorSel(e.target.value)} className={inp}><option value="">Elija…</option>{medicos.map((m) => <option key={m.id} value={m.id}>{m.nombre}</option>)}</select>}</Campo>
+          <Campo label="Especialidad"><input value={especialidad} onChange={(e) => setEspecialidad(e.target.value)} list="lab-esp" className={inp} /><datalist id="lab-esp">{NOMBRES_ESPECIALIDADES.map((x) => <option key={x} value={x} />)}</datalist></Campo>
+          <Campo label="Procedencia"><select value={procedencia} onChange={(e) => setProcedencia(e.target.value)} className={inp}>{config.procedencias.map((x) => <option key={x}>{x}</option>)}</select></Campo>
+        </div>
+        <p className="text-[11px] text-muted-foreground">Registro profesional y estado en RETHUS: se toman del perfil del profesional. La consulta automática a RETHUS está pendiente de integración.</p>
+        <Campo label="Diagnóstico principal y asociados (CIE-10)"><BuscadorCie seleccion={diagnosticos} onChange={setDiagnosticos} /></Campo>
+        <Campo label="Justificación clínica"><textarea value={justificacion} onChange={(e) => setJustificacion(e.target.value)} rows={2} className={`${inp} h-auto py-2`} /></Campo>
+        <div><p className="mb-1.5 text-xs font-medium text-muted-foreground">Prioridad</p><div className="flex flex-wrap gap-2">{PRIORIDADES_LAB.map((x) => <button key={x} type="button" onClick={() => setPrioridad(x)} aria-pressed={prioridad === x} className={`rounded-xl px-3 py-1.5 text-sm font-semibold ring-1 ${prioridad === x ? `${COLOR_PRIO[x]} ring-transparent` : "ring-border text-muted-foreground"}`}>{x} <span className="text-[11px] font-normal opacity-80">· {config.tat[x]} h</span></button>)}</div></div>
+      </>)}
+      {bloque("E · F", "Estudios y perfiles", <>
         <div className="relative">
-          <input value={busca} onChange={(e) => setBusca(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && sugerencias[0]) { e.preventDefault(); setElegidos([...elegidos, sugerencias[0].nombre]); setBusca(""); } }} placeholder="Buscar por nombre, código o abreviatura" className={inp} />
+          <input value={busca} onChange={(e) => setBusca(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && sugerencias[0]) { e.preventDefault(); setElegidos([...elegidos, sugerencias[0].nombre]); setBusca(""); } }} placeholder="Nombre, sinónimo, código interno o CUPS (desde 3 letras)" className={inp} aria-label="Buscar estudio" />
           {sugerencias.length > 0 && (
             <ul className="absolute z-20 mt-1 max-h-72 w-full overflow-auto rounded-xl border border-border bg-card p-1 shadow-xl">
-              {sugerencias.map((x) => (
-                <li key={x.id}><button type="button" onClick={() => { setElegidos([...elegidos, x.nombre]); setBusca(""); }} className="flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-sm hover:bg-secondary">
-                  <span><b>{x.nombre}</b> <span className="text-xs text-muted-foreground">{x.codigo} · {x.categoria}</span></span><span className="text-xs text-muted-foreground">{x.muestra}</span>
-                </button></li>
-              ))}
+              {sugerencias.map((x) => <li key={x.id}><button type="button" onClick={() => { setElegidos([...elegidos, x.nombre]); setBusca(""); }} className="flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-sm hover:bg-secondary"><span><b>{x.nombre}</b> <span className="text-xs text-muted-foreground">{x.codigo}{x.cups ? ` · CUPS ${x.cups}` : ""} · {x.categoria}</span></span><span className="text-xs text-muted-foreground">{x.muestra}{x.externo ? " · externo" : ""}</span></button></li>)}
             </ul>
           )}
         </div>
-      </Campo>
-      <div className="flex flex-wrap gap-1.5">
-        <span className="mr-1 self-center text-xs text-muted-foreground">Perfiles:</span>
-        {perfiles.map((pf) => <button key={pf.id} type="button" onClick={() => setElegidos([...new Set([...elegidos, ...pf.ex])])} className={btn}><Plus className="size-3" /> {pf.nombre}</button>)}
+        <div className="flex flex-wrap gap-1.5">{[...new Set(activos.map((e) => e.categoria))].sort((a, b) => CATEGORIAS_LAB.indexOf(a as never) - CATEGORIAS_LAB.indexOf(b as never)).map((k) => <button key={k} type="button" onClick={() => { setCatSel(catSel === k ? "" : k); setBusca(""); }} className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ring-1 ${catSel === k ? "bg-[rgb(var(--acc))] text-white ring-transparent" : "ring-border text-muted-foreground"}`}>{k}</button>)}</div>
+        <div className="flex flex-wrap gap-1.5"><span className="self-center text-xs text-muted-foreground">Perfiles rápidos:</span>{config.perfiles.filter((x) => x.examenes.length).map((pf) => <button key={pf.id} type="button" onClick={() => setPerfil({ nombre: pf.nombre, examenes: pf.examenes, marcados: pf.examenes.filter((x) => !elegidos.includes(x)) })} className={btn}><Plus className="size-3" /> {pf.nombre}</button>)}</div>
+        {perfil && (
+          <div className="rounded-xl bg-secondary/50 p-3 ring-1 ring-border/60">
+            <p className="mb-2 text-sm font-semibold">{perfil.nombre}: confirme cada estudio</p>
+            <div className="grid gap-1 sm:grid-cols-2">{perfil.examenes.map((x) => <label key={x} className="inline-flex items-center gap-2 text-sm"><input type="checkbox" disabled={elegidos.includes(x)} checked={elegidos.includes(x) || perfil.marcados.includes(x)} onChange={(e) => setPerfil({ ...perfil, marcados: e.target.checked ? [...perfil.marcados, x] : perfil.marcados.filter((y) => y !== x) })} /> {x}{elegidos.includes(x) ? " (ya está)" : ""}</label>)}</div>
+            <div className="mt-2 flex gap-2"><Button size="sm" className="rounded-lg" onClick={() => { setElegidos([...new Set([...elegidos, ...perfil.marcados])]); setPerfil(null); }}>Agregar los marcados</Button><Button size="sm" variant="ghost" onClick={() => setPerfil(null)}>Cancelar</Button></div>
+          </div>
+        )}
+        {elegidos.length > 0 && <div className="flex flex-wrap gap-2">{elegidos.map((x) => <span key={x} className="inline-flex items-center gap-1 rounded-full bg-[rgba(var(--acc),.1)] px-3 py-1 text-xs font-semibold text-[rgb(var(--acc))]">{x}<button type="button" onClick={() => setElegidos(elegidos.filter((y) => y !== x))} aria-label={`Quitar ${x}`}><X className="size-3" /></button></span>)}</div>}
+      </>)}
+      {bloque("G", "Indicaciones especiales", <div className="grid gap-3 md:grid-cols-2">
+        <div className="flex items-center"><Interruptor on={ayuno} onChange={setAyuno} label="Requiere ayuno" /></div>
+        {c.sedes.length > 1 && <Campo label="Sede de la extracción"><select value={sede} onChange={(e) => setSede(e.target.value)} className={inp}>{c.sedes.map((s) => <option key={s.id} value={s.id}>{s.nombre}</option>)}</select></Campo>}
+        <Campo label="Medicación relevante y fecha de la última dosis"><input value={medicacion} onChange={(e) => setMedicacion(e.target.value)} placeholder="Ej.: warfarina 5 mg, última dosis 14/12 20:00" className={inp} /></Campo>
+        <Campo label="Observaciones clínicas"><input value={nota} onChange={(e) => setNota(e.target.value)} className={inp} /></Campo>
+        <Campo label="Instrucciones para el paciente (horario, recolección de orina, preparación)" className="md:col-span-2"><input value={indicaciones} onChange={(e) => setIndicaciones(e.target.value)} className={inp} /></Campo>
+        <p className="text-[11px] text-muted-foreground md:col-span-2">El sistema no indica suspender medicamentos: lo decide el médico tratante.</p>
+      </div>)}
+      {bloque("H", "Resumen de la solicitud", <div className="grid gap-3 text-sm md:grid-cols-2">
+        <p><b>{elegidos.length}</b> estudio(s) · <b>{itemsDeOrden({ ...(p ?? {}), id, fecha: "", pacienteId: "", paciente: "", doctor: "", paneles: [], examenes: elegidos, urgente: false, ayuno, estado: "Borrador", resultados: {} } as PedidoLab, catalogo).length}</b> determinación(es)</p>
+        <p><span className="text-muted-foreground">Muestras necesarias:</span> {muestrasNec.join(" · ") || "—"}</p>
+        <p><span className="text-muted-foreground">Preparación:</span> {preparacion.join(" · ") || "Sin preparación especial registrada"}</p>
+        <p><span className="text-muted-foreground">Entrega estimada:</span> {tiempos.join(" · ") || "—"} (prioridad {prioridad}: {config.tat[prioridad]} h)</p>
+        <p><span className="text-muted-foreground">Cobertura:</span> {f?.entidad || "Particular / sin EPS registrada"}{conAut.length ? ` · requieren autorización: ${conAut.join(", ")}` : ""}</p>
+        <p><span className="text-muted-foreground">Total estimado:</span> <b>{conPrecio.length ? pesos(total) : "—"}</b>{conPrecio.length < fichas.length ? ` (${fichas.length - conPrecio.length} sin tarifa cargada en el catálogo)` : ""}</p>
+        <Campo label="Programar extracción (opcional)"><input type="datetime-local" value={programada} onChange={(e) => setProgramada(e.target.value)} className={inp} /></Campo>
+      </div>)}
+      <div className="flex flex-wrap justify-end gap-2">
+        <Button variant="outline" className="rounded-xl" disabled={enviando} onClick={() => void enviar("borrador")}>Guardar borrador</Button>
+        <Button variant="outline" className="rounded-xl" disabled={enviando} onClick={() => void enviar("imprimir")}><FileText className="size-4" /> Confirmar e imprimir</Button>
+        <Button variant="outline" className="rounded-xl" disabled={enviando} onClick={() => void enviar("programar")}><CalendarCheck className="size-4" /> Confirmar y programar extracción</Button>
+        <Button className="rounded-xl px-6" disabled={enviando} onClick={() => void enviar("confirmar")}>{enviando ? "Enviando…" : <><Send className="size-4" /> Confirmar solicitud</>}</Button>
       </div>
-      {elegidos.length > 0 && (
-        <div className="flex flex-wrap gap-2">{elegidos.map((x) => <span key={x} className="inline-flex items-center gap-1 rounded-full bg-[rgba(var(--acc),.1)] px-3 py-1 text-xs font-semibold text-[rgb(var(--acc))]">{x}<button type="button" onClick={() => setElegidos(elegidos.filter((y) => y !== x))} aria-label={`Quitar ${x}`}><X className="size-3" /></button></span>)}</div>
-      )}
-      <div className="grid gap-4 md:grid-cols-2">
-        <Campo label="Observaciones médicas (opcional)"><input value={nota} onChange={(e) => setNota(e.target.value)} className={inp} /></Campo>
-        {sedes.length > 1 && <Campo label="Sede"><select value={sedeSel} onChange={(e) => setSedeSel(e.target.value)} className={inp}>{sedes.map((s) => <option key={s.id} value={s.id}>{s.nombre}</option>)}</select></Campo>}
-      </div>
-      <div className="flex flex-wrap items-center gap-5"><Interruptor on={urgente} onChange={setUrgente} label="Urgente" /><Interruptor on={ayuno} onChange={setAyuno} label="Requiere ayuno" /></div>
-      <div className="flex justify-end"><Button type="submit" className="rounded-xl px-6"><Send className="size-4" /> Generar orden</Button></div>
-    </form>
+    </section>
   );
+}
 
-  /* ---------- Muestras ---------- */
-  const etapaPorMuestras = (ms: MuestraLab[], actual: string) => {
-    if (!ms.length) return actual;
-    if (ms.every((m) => m.estado === "Aceptada" || m.estado === "Rechazada") && ms.some((m) => m.estado === "Aceptada") && !ms.some((m) => m.estado === "Rechazada")) return "Muestra aceptada";
-    if (ms.some((m) => m.estado === "Rechazada") && !ms.some((m) => m.estado === "Recibida" || m.estado === "Pendiente")) return ms.some((m) => m.estado === "Aceptada") ? "Muestra aceptada" : "Muestra rechazada";
-    if (ms.some((m) => m.estado === "Recibida")) return "Muestra recibida";
-    return "Muestra pendiente";
+/* ---------- Detalle de una solicitud (ventana sin salir de la bandeja) ---------- */
+function DetalleSolicitud({ c, p, onCerrar }: { c: CtxLab; p: PedidoLab; onCerrar: () => void }) {
+  const f = c.ficha(p.pacienteId);
+  const est = estadoSolicitud(p, c.catalogo);
+  const [prog, setProg] = useState(p.programada ?? "");
+  const pr: PacRango = { sexo: f?.sexo, edad: edadAnios(f?.nacimiento) };
+  const editable = c.puedeOrdenar && !c.recepcion && (p.estado === "Borrador" || (p.estado === "Orden recibida" && !(p.muestras ?? []).length));
+  const cerrada = LAB_CERRADO.includes(p.estado);
+  const verResultados = c.tecnico || c.validador || c.esMedico;
+  const cancelar = async () => {
+    const m = motivoPedido("Motivo de la cancelación (obligatorio):");
+    if (!m) return;
+    if (await c.guardar({ ...p, estado: "Anulada", motivo: m }, "Solicitud cancelada: queda en el historial.")) { c.log("Laboratorio: solicitud cancelada", `${p.paciente} · ${m}`); onCerrar(); }
   };
+  return (
+    <Modal titulo={`Solicitud ${numeroLab(p)}`} onCerrar={onCerrar} ancho="max-w-4xl">
+      <div className="space-y-4 text-sm">
+        <div className="flex flex-wrap gap-2"><Insignia className={COLOR_SOL[est]}>{est}</Insignia><Insignia className={COLOR_PRIO[prioridadLab(p)]}>{prioridadLab(p)}</Insignia>{vencida(p, c.config) && <Insignia className="bg-orange-100 text-orange-800">Fuera de tiempo</Insignia>}<span className="text-xs text-muted-foreground">Circuito: {etapaLab(p)}</span></div>
+        <div className="grid gap-x-6 gap-y-1.5 sm:grid-cols-2">
+          <p><b>Paciente:</b> {p.paciente}</p><p><b>Documento:</b> {f?.dni ? `${f.tipoDoc || "CC"} ${f.dni}` : "—"}{pr.edad !== undefined ? ` · ${pr.edad} años` : ""}</p>
+          <p><b>Profesional:</b> {p.doctor}{p.especialidad ? ` · ${p.especialidad}` : ""}</p><p><b>Fecha:</b> {fechaHora(p.fecha)}</p>
+          <p><b>Procedencia:</b> {p.procedencia ?? "—"}</p><p><b>Entidad:</b> {p.entidad ?? f?.entidad ?? "—"}</p>
+          <p><b>Código:</b> {p.codigo ?? "—"}</p><p><b>Generada por:</b> {p.origen ?? "Médico"}{p.creadoPor ? ` (${p.creadoPor})` : ""}</p>
+          <p><b>Sede:</b> {c.sedes.find((s) => s.id === (p.sucursalId || c.sedes[0]!.id))?.nombre ?? "Principal"}</p><p><b>Extracción programada:</b> {p.programada ? fechaHora(p.programada) : "—"}</p>
+        </div>
+        {(p.diagnosticos ?? []).length > 0 && <p><b>Diagnóstico:</b> {(p.diagnosticos ?? []).map((d) => `${d.codigo} ${d.descripcion}`).join("; ")}</p>}
+        {p.justificacion && <p><b>Justificación:</b> {p.justificacion}</p>}
+        {(p.nota || p.indicaciones || p.medicacion) && <p className="text-xs text-muted-foreground">{[p.nota && `Observaciones: ${p.nota}`, p.medicacion && `Medicación: ${p.medicacion}`, p.indicaciones && `Indicaciones: ${p.indicaciones}`].filter(Boolean).join(" · ")}</p>}
+        <div className="overflow-x-auto"><table className="w-full text-xs"><thead><tr className="text-left uppercase tracking-wider text-muted-foreground"><th className="py-1">Estudio</th><th>Muestra</th>{verResultados && <th>Resultado</th>}<th>Estado</th></tr></thead><tbody>
+          {itemsDeOrden(p, c.catalogo).map((it) => { const v = valorDe(p, it); const i = interpretar(it, v, pr, p.detalles?.[it.clave]); return <tr key={it.clave} className="border-t border-border/60"><td className="py-1.5 font-medium">{it.nombre}</td><td>{it.ex?.muestra ?? "—"}</td>{verResultados && <td>{v ?? "—"} {it.ex?.unidad}</td>}<td>{i === "pendiente" ? <Insignia className={INTERP.pendiente.c}>Pendiente</Insignia> : cerrada ? <Insignia className="bg-emerald-100 text-emerald-800">Validado</Insignia> : <Insignia className="bg-violet-100 text-violet-800">Registrado</Insignia>}{verResultados && i !== "ok" && i !== "pendiente" && <Insignia className={`ml-1 ${INTERP[i].c}`}>{INTERP[i].l}</Insignia>}</td></tr>; })}
+        </tbody></table></div>
+        {(p.muestras ?? []).length > 0 && <div><p className="mb-1 font-semibold">Muestras</p><ul className="space-y-1 text-xs">{(p.muestras ?? []).map((m) => <li key={m.id}><b className="font-mono">{m.codigo ?? "—"}</b> · {m.tipo} · {m.estado}{m.extraidaPor ? ` · extrajo ${m.extraidaPor} ${fechaHora(m.fechaExtraccion!)}` : ""}{m.recibidaPor ? ` · recibió ${m.recibidaPor} ${fechaHora(m.fechaRecepcion!)}` : ""}{m.causaRechazo ? ` · rechazo: ${m.causaRechazo}${m.motivoRechazo ? ` (${m.motivoRechazo})` : ""}` : ""}</li>)}</ul></div>}
+        {(p.remisiones ?? []).length > 0 && <div><p className="mb-1 font-semibold">Remisiones a laboratorios externos</p><ul className="space-y-1 text-xs">{(p.remisiones ?? []).map((r) => <li key={r.id}>{r.laboratorio}{r.nit ? ` (NIT ${r.nit})` : ""} · {r.examenes.join(", ")} · {r.estado} · enviado {fechaHora(r.fechaEnvio)}</li>)}</ul></div>}
+        {(p.alertas ?? []).length > 0 && <div><p className="mb-1 font-semibold text-red-700">Alertas críticas</p><ul className="space-y-1 text-xs">{(p.alertas ?? []).map((a) => <li key={a.id}><b>{a.examen}</b> · {a.estado} · {a.intentos.length} comunicación(es){a.cierre ? ` · cerrada por ${a.cierre.por}` : ""}</li>)}</ul></div>}
+        {(p.historial ?? []).length > 0 && <div><p className="mb-1 font-semibold">Trazabilidad</p><ol className="max-h-48 space-y-0.5 overflow-auto border-l-2 border-border pl-3 text-xs">{(p.historial ?? []).map((h, i) => <li key={i}><b>{h.estado}</b> · {h.por} · {fechaHora(h.fecha)}{h.nota ? ` · ${h.nota}` : ""}</li>)}</ol></div>}
+        {(p.versiones ?? []).length > 0 && <p className="text-xs"><b>Informe rectificado</b> {(p.versiones ?? []).length} vez/veces · se conservan las versiones anteriores.</p>}
+        {c.puedeOrdenar && !c.recepcion && !cerrada && p.estado !== "Anulada" && <div className="flex flex-wrap items-end gap-2 rounded-xl bg-secondary/50 p-3"><Campo label="Programar extracción"><input type="datetime-local" value={prog} onChange={(e) => setProg(e.target.value)} className={`${inp} h-9`} /></Campo><Button size="sm" variant="outline" disabled={!prog || prog === p.programada} onClick={() => void c.guardar({ ...p, programada: prog }, "Extracción programada.").then((ok) => ok && c.log("Laboratorio: extracción programada", `${p.paciente} · ${prog}`))}>Guardar</Button></div>}
+        <div className="flex flex-wrap justify-end gap-2 border-t border-border/60 pt-3">
+          <button type="button" onClick={() => { c.log("Laboratorio: orden consultada", p.paciente); imprimirHtml(htmlOrdenOriginal(p)); }} className={btn}><FileText className="size-3.5" /> Imprimir orden</button>
+          {(p.muestras ?? []).some((m) => m.codigo) && <button type="button" onClick={() => c.etiquetas(p)} className={btn}><ScanLine className="size-3.5" /> Etiquetas</button>}
+          {verResultados && !cerrada && conResultados(p) && <button type="button" onClick={() => c.informe(p)} className={btn}><FileText className="size-3.5" /> Resultados parciales</button>}
+          {cerrada && <button type="button" onClick={() => c.informe(p)} className={btn}><FileText className="size-3.5" /> Informe definitivo</button>}
+          {editable && <button type="button" onClick={() => c.editar(p)} className={btn}><Pencil className="size-3.5" /> Editar</button>}
+          {c.puedeOrdenar && p.estado !== "Borrador" && <button type="button" onClick={() => { if (window.confirm("¿El profesional solicitante confirmó pedir de nuevo estos estudios?")) c.editar(null, p); }} className={btn}><Plus className="size-3.5" /> Nueva basada en esta</button>}
+          {c.tecnico && !cerrada && p.estado !== "Anulada" && (!conResultados(p) || c.validador) && <button type="button" onClick={() => void cancelar()} className={`${btn} text-red-700`}><Ban className="size-3.5" /> Cancelar</button>}
+        </div>
+      </div>
+    </Modal>
+  );
+}
+const conResultados = (p: PedidoLab) => Object.keys(p.resultados ?? {}).length + Object.keys(p.resultadosTexto ?? {}).length > 0;
+
+/* ═══════════════ MUESTRAS: fase preanalítica ═══════════════ */
+const EN_CAMINO = ["Extraída", "En transporte"];
+function etapaTrasMuestras(p: PedidoLab, ms: MuestraLab[]): string {
+  if (!PREANALITICA.includes(p.estado)) return p.estado;
+  const act = ms.filter(ACTIVA_MUESTRA);
+  const pend = act.filter((m) => ["Pendiente de extracción", "Pendiente de nueva extracción", "Pendiente"].includes(m.estado));
+  if (act.some((m) => m.estado === "Aceptada" || m.estado === "Remitida") && !act.some((m) => [...EN_CAMINO, "Recibida", "Pendiente de extracción", "Pendiente de nueva extracción"].includes(m.estado))) return "Muestra aceptada";
+  if (act.some((m) => m.estado === "Recibida")) return "Muestra recibida";
+  if (act.some((m) => EN_CAMINO.includes(m.estado))) return "Muestra pendiente";
+  if (ms.some((m) => m.estado === "Rechazada") && pend.length === act.length) return "Muestra rechazada";
+  return p.estado === "Borrador" ? "Borrador" : "Orden recibida";
+}
+function Muestras({ c, preset }: { c: CtxLab; preset: Preset }) {
+  const { pedidos, catalogo } = c;
+  const [sub, setSub] = useState<string>(preset.sub ?? "extraccion");
+  const [escaneo, setEscaneo] = useState("");
+  const [foco, setFoco] = useState<string | null>(null);
+  const [remitir, setRemitir] = useState<{ p: PedidoLab; m: MuestraLab } | null>(null);
+  const activas = pedidos.filter((p) => !["Borrador", "Anulada", ...LAB_CERRADO].includes(p.estado));
   const tiposDe = (p: PedidoLab) => [...new Set(itemsDeOrden(p, catalogo).map((it) => it.ex?.muestra ?? "Sangre"))];
-  const guardarMuestras = async (p: PedidoLab, ms: MuestraLab[], txt: string, motivo?: string) => {
-    const ok = await guardar({ ...p, muestras: ms, estado: etapaPorMuestras(ms, etapaLab(p)) as EstadoLab, ...(motivo ? { motivo } : {}) }, txt);
-    if (ok) log("Laboratorio: muestras", `${p.paciente} · ${txt}`);
+  const faltan = (p: PedidoLab) => tiposDe(p).filter((t) => !(p.muestras ?? []).some((m) => m.tipo === t && ACTIVA_MUESTRA(m) && !["Pendiente de extracción", "Pendiente de nueva extracción", "Pendiente"].includes(m.estado)));
+  const porExtraer = activas.filter((p) => PREANALITICA.includes(p.estado) && faltan(p).length > 0).sort((a, b) => ["Inmediata", "Urgente", "Preferente", "Rutina"].indexOf(prioridadLab(a)) - ["Inmediata", "Urgente", "Preferente", "Rutina"].indexOf(prioridadLab(b)) || (a.programada ?? a.fecha).localeCompare(b.programada ?? b.fecha));
+  const conMuestra = (estados: string[]) => pedidos.flatMap((p) => (p.muestras ?? []).filter((m) => estados.includes(m.estado)).map((m) => ({ p, m })));
+  const remisiones = pedidos.flatMap((p) => (p.remisiones ?? []).map((r) => ({ p, r })));
+  const guardarMs = async (p: PedidoLab, ms: MuestraLab[], txt: string, motivo?: string) => {
+    const estado = etapaTrasMuestras(p, ms);
+    const ok = await c.guardar(JSON.parse(JSON.stringify({ ...p, muestras: ms, estado, motivo: motivo ?? (estado === "Muestra rechazada" ? "Muestra rechazada" : undefined) })) as PedidoLab, txt);
+    if (ok) c.log("Laboratorio: muestras", `${p.paciente} · ${txt}`);
     return ok;
   };
-  const registrarMuestras = (p: PedidoLab) => {
-    const ya = p.muestras ?? [];
-    const nuevas = tiposDe(p).filter((t) => !ya.some((m) => m.tipo === t && m.estado !== "Rechazada")).map((t) => ({ id: nuevoId(), tipo: t, estado: "Recibida" as const, examenes: itemsDeOrden(p, catalogo).filter((it) => (it.ex?.muestra ?? "Sangre") === t).map((it) => it.nombre) }));
-    if (!nuevas.length) return void toast.message("Ya están registradas todas las muestras de esta orden.");
-    void guardarMuestras(p, [...ya, ...nuevas], `${nuevas.length} muestra(s) recibida(s).`);
+  const extraer = async (p: PedidoLab) => {
+    const ya = (p.muestras ?? []).map((m) => (["Pendiente de extracción", "Pendiente de nueva extracción", "Pendiente"].includes(m.estado) ? { ...m, estado: "Extraída" as const } : m));
+    const nuevas = faltan(p).filter((t) => !ya.some((m) => m.tipo === t && m.estado === "Extraída")).map((t) => {
+      const ex = itemsDeOrden(p, catalogo).find((it) => (it.ex?.muestra ?? "Sangre") === t)?.ex;
+      return JSON.parse(JSON.stringify({ id: nuevoId(), tipo: t, estado: "Extraída", recipiente: ex?.recipiente, volumen: ex?.volumen, conservacion: ex?.conservacion, examenes: itemsDeOrden(p, catalogo).filter((it) => (it.ex?.muestra ?? "Sangre") === t).map((it) => it.nombre) })) as MuestraLab;
+    });
+    if (await guardarMs(p, [...ya, ...nuevas], "Extracción registrada. Imprima las etiquetas.")) setSub("extraidas");
   };
-  const cambiarMuestra = (p: PedidoLab, id: string, estado: MuestraLab["estado"]) => {
-    let motivo: string | null = null;
-    if (estado === "Rechazada") { motivo = motivoPedido("Motivo del rechazo de la muestra (hemolizada, insuficiente, mal rotulada…):"); if (!motivo) return; }
-    const ms = (p.muestras ?? []).map((m) => (m.id === id ? JSON.parse(JSON.stringify({ ...m, estado, motivoRechazo: motivo ?? undefined })) as MuestraLab : m));
-    void guardarMuestras(p, ms, estado === "Aceptada" ? "Muestra aceptada." : "Muestra rechazada.", motivo ?? undefined);
+  const recibir = async (p: PedidoLab, m: MuestraLab, estado: MuestraLab["estado"]) => {
+    if (estado === "Rechazada") {
+      const causa = window.prompt(`Causa del rechazo de ${m.codigo} (escriba el número):\n${CAUSAS_RECHAZO.map((x, i) => `${i + 1}. ${x}`).join("\n")}`)?.trim();
+      const elegida = CAUSAS_RECHAZO[Number(causa) - 1];
+      if (!elegida) return void toast.error("Elija una causa de la lista.");
+      const nota = window.prompt("Detalle (opcional):")?.trim() ?? "";
+      // Se conserva la muestra rechazada y se genera la nueva extracción (sin volver a facturar)
+      const ms = [...(p.muestras ?? []).map((x) => (x.id === m.id ? JSON.parse(JSON.stringify({ ...x, estado: "Rechazada", causaRechazo: elegida, motivoRechazo: nota || undefined })) as MuestraLab : x)), JSON.parse(JSON.stringify({ id: nuevoId(), tipo: m.tipo, estado: "Pendiente de nueva extracción", reemplazaA: m.id, recipiente: m.recipiente, examenes: m.examenes })) as MuestraLab];
+      if (await guardarMs(p, ms, "Muestra rechazada: quedó pendiente una nueva extracción.", `Rechazo: ${elegida}`)) c.log("Laboratorio: muestra rechazada", `${p.paciente} · ${m.codigo} · ${elegida}`);
+      return;
+    }
+    await guardarMs(p, (p.muestras ?? []).map((x) => (x.id === m.id ? { ...x, estado } : x)), estado === "Aceptada" ? "Muestra recibida y aceptada." : `Muestra: ${estado.toLowerCase()}.`);
+    setFoco(null);
   };
+  const buscar = () => {
+    const t = escaneo.trim().toUpperCase();
+    if (!t) return;
+    const hit = pedidos.flatMap((p) => (p.muestras ?? []).map((m) => ({ p, m }))).find((x) => x.m.codigo?.toUpperCase() === t);
+    if (hit) { setFoco(hit.m.id); setSub(EN_CAMINO.includes(hit.m.estado) ? "extraidas" : hit.m.estado === "Rechazada" ? "rechazadas" : hit.m.estado === "Aceptada" ? "aceptadas" : "extraccion"); toast.message(`${hit.m.codigo} · ${hit.p.paciente} · ${hit.m.estado}`); }
+    else { const o = pedidos.find((p) => p.codigo?.toUpperCase() === t || String(p.numero) === t.replace(/\D/g, "")); if (o) c.abrir(o.id); else toast.error("No se encontró ninguna muestra ni solicitud con ese código."); }
+    setEscaneo("");
+  };
+  const filaM = ({ p, m }: { p: PedidoLab; m: MuestraLab }, acciones?: ReactNode) => (
+    <li key={m.id} className={`flex flex-wrap items-center gap-3 rounded-2xl border bg-card p-3 ${foco === m.id ? "border-[rgb(var(--acc))] ring-2 ring-[rgba(var(--acc),.25)]" : "border-border/70"}`}>
+      <div className="min-w-[12rem] flex-1">
+        <p className="flex flex-wrap items-center gap-2 font-semibold"><span className="font-mono text-xs">{m.codigo ?? "—"}</span> {m.tipo}{m.recipiente ? ` · ${m.recipiente}` : ""} <Insignia className={COLOR_PRIO[prioridadLab(p)]}>{prioridadLab(p)}</Insignia></p>
+        <p className="text-xs text-muted-foreground"><button type="button" className="underline-offset-2 hover:underline" onClick={() => c.abrir(p.id)}>{p.paciente} · {numeroLab(p)}</button>{m.extraidaPor ? ` · extrajo ${m.extraidaPor} ${fechaHora(m.fechaExtraccion!)}` : ""}{m.recibidaPor ? ` · recibió ${m.recibidaPor} ${fechaHora(m.fechaRecepcion!)}` : ""}{m.causaRechazo ? ` · ${m.causaRechazo}${m.motivoRechazo ? ` (${m.motivoRechazo})` : ""}` : ""}</p>
+      </div>
+      {acciones && <div className="flex w-full flex-wrap gap-1.5 sm:w-auto">{acciones}</div>}
+    </li>
+  );
+  return (
+    <Seccion icon={Droplets} titulo="Muestras" sub="Extracción, identificación, transporte y recepción con control preanalítico">
+      <div className="mb-4 flex gap-2"><div className="relative flex-1"><ScanLine className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" /><input value={escaneo} onChange={(e) => setEscaneo(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); buscar(); } }} placeholder="Escanee el código de barras de la muestra o escriba el código y Enter" className={`${inp} pl-9`} aria-label="Lectura de código de barras" /></div><Button variant="outline" className="rounded-xl" onClick={buscar}>Buscar</Button></div>
+      <SubTabs valor={sub} onChange={setSub} opciones={[{ v: "extraccion", l: "Pendientes de extracción", n: porExtraer.length }, { v: "extraidas", l: "Extraídas · por recibir", n: conMuestra(EN_CAMINO).length }, { v: "aceptadas", l: "Aceptadas", n: conMuestra(["Aceptada"]).filter((x) => !LAB_CERRADO.includes(x.p.estado)).length }, { v: "rechazadas", l: "Rechazadas", n: conMuestra(["Rechazada"]).length }, { v: "derivadas", l: "Derivadas", n: remisiones.filter((x) => !["Resultado recibido", "Cancelada"].includes(x.r.estado)).length }]} />
+      {sub === "extraccion" && (porExtraer.length === 0 ? <Vacio icon={Droplets} texto="No hay pacientes pendientes de extracción." /> : (
+        <ul className="space-y-2">{porExtraer.map((p) => { const nueva = (p.muestras ?? []).some((m) => m.estado === "Pendiente de nueva extracción"); return (
+          <li key={p.id} className="flex flex-wrap items-center gap-3 rounded-2xl border border-border/70 bg-card p-3">
+            <div className="min-w-[12rem] flex-1"><p className="flex flex-wrap items-center gap-2 font-semibold"><button type="button" onClick={() => c.abrir(p.id)} className="hover:underline">{p.paciente}</button><Insignia className={COLOR_PRIO[prioridadLab(p)]}>{prioridadLab(p)}</Insignia>{nueva && <Insignia className="bg-orange-100 text-orange-800">Nueva extracción</Insignia>}{p.ayuno && <Insignia className="bg-sky-100 text-sky-800">Ayuno</Insignia>}</p><p className="text-xs text-muted-foreground">{numeroLab(p)} · {faltan(p).join(", ")}{p.programada ? ` · programada ${fechaHora(p.programada)}` : ""}</p></div>
+            <div className="flex w-full flex-wrap gap-1.5 sm:w-auto"><button type="button" onClick={() => void extraer(p)} className={btn}><Droplets className="size-3.5" /> Registrar extracción</button></div>
+          </li>
+        ); })}</ul>
+      ))}
+      {sub === "extraidas" && (conMuestra(EN_CAMINO).length === 0 ? <Vacio icon={Truck} texto="No hay muestras en camino." /> : <ul className="space-y-2">{conMuestra(EN_CAMINO).map((x) => filaM(x, <><button type="button" onClick={() => c.etiquetas(x.p, [x.m])} className={btn}><ScanLine className="size-3.5" /> Etiqueta</button>{x.m.estado === "Extraída" && <button type="button" onClick={() => void recibir(x.p, x.m, "En transporte")} className={btn}><Truck className="size-3.5" /> En transporte</button>}<button type="button" onClick={() => void recibir(x.p, x.m, "Aceptada")} className={btn}><Check className="size-3.5" /> Recibir y aceptar</button><button type="button" onClick={() => void recibir(x.p, x.m, "Rechazada")} className={`${btn} text-red-700`}><Ban className="size-3.5" /> Rechazar</button></>))}</ul>)}
+      {sub === "aceptadas" && (() => { const l = conMuestra(["Aceptada"]).filter((x) => !LAB_CERRADO.includes(x.p.estado)); return l.length === 0 ? <Vacio icon={Check} texto="No hay muestras aceptadas pendientes de proceso." /> : <ul className="space-y-2">{l.map((x) => filaM(x, <button type="button" onClick={() => setRemitir(x)} className={btn}><Truck className="size-3.5" /> Remitir a laboratorio externo</button>))}</ul>; })()}
+      {sub === "rechazadas" && (conMuestra(["Rechazada"]).length === 0 ? <Vacio icon={Ban} texto="No hay muestras rechazadas." /> : <ul className="space-y-2">{conMuestra(["Rechazada"]).map((x) => filaM(x, (x.p.muestras ?? []).some((y) => y.reemplazaA === x.m.id) ? <Insignia className="bg-sky-100 text-sky-800">Nueva extracción generada</Insignia> : undefined))}</ul>)}
+      {sub === "derivadas" && <Derivadas c={c} lista={remisiones} />}
+      {remitir && <FormRemision c={c} p={remitir.p} m={remitir.m} onCerrar={() => setRemitir(null)} />}
+      <p className="mt-4 text-[11px] text-muted-foreground">Etiquetas de 50 × 25 mm con código de barras Code 128 para impresora térmica. El lector de códigos funciona como teclado: escanee en el campo de arriba.</p>
+    </Seccion>
+  );
+}
+function FormRemision({ c, p, m, onCerrar }: { c: CtxLab; p: PedidoLab; m: MuestraLab; onCerrar: () => void }) {
+  const [lab, setLab] = useState(c.config.laboratoriosExternos[0]?.nombre ?? "");
+  const [nit, setNit] = useState(c.config.laboratoriosExternos[0]?.nit ?? "");
+  const [numero, setNumero] = useState("");
+  const [cond, setCond] = useState(m.conservacion ?? "Refrigerada 2–8 °C");
+  const [tiempo, setTiempo] = useState("");
+  const [examenes, setExamenes] = useState<string[]>(m.examenes ?? []);
+  const enviar = async () => {
+    if (!lab.trim() || !examenes.length) return void toast.error("Indique el laboratorio y los estudios que se remiten.");
+    const r: RemisionLab = JSON.parse(JSON.stringify({ id: nuevoId(), examenes, muestraId: m.id, laboratorio: lab.trim(), nit: nit.trim() || undefined, habilitacion: c.config.laboratoriosExternos.find((x) => x.nombre === lab)?.habilitacion, numeroExterno: numero.trim() || undefined, fechaEnvio: new Date().toISOString(), responsableEnvio: c.user.nombre, condiciones: cond.trim() || undefined, tiempoEstimado: tiempo.trim() || undefined, estado: "Enviada" }));
+    const ms = (p.muestras ?? []).map((x) => (x.id === m.id && examenes.length >= (m.examenes ?? []).length ? { ...x, estado: "Remitida" as const, destino: lab.trim() } : x));
+    if (await c.guardar({ ...p, muestras: ms, remisiones: [...(p.remisiones ?? []), r] }, `Remitido a ${lab.trim()}.`)) { c.log("Laboratorio: muestra remitida a laboratorio externo", `${p.paciente} · ${m.codigo} → ${lab.trim()}`); onCerrar(); }
+  };
+  return (
+    <Modal titulo={`Remitir ${m.codigo ?? "muestra"} a laboratorio externo`} onCerrar={onCerrar}>
+      <div className="space-y-3">
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Campo label="Laboratorio receptor"><input value={lab} onChange={(e) => { setLab(e.target.value); const x = c.config.laboratoriosExternos.find((y) => y.nombre === e.target.value); if (x?.nit) setNit(x.nit); }} list="labs-ext" className={inp} /><datalist id="labs-ext">{c.config.laboratoriosExternos.map((x) => <option key={x.nombre} value={x.nombre} />)}</datalist></Campo>
+          <Campo label="NIT"><input value={nit} onChange={(e) => setNit(e.target.value)} className={inp} /></Campo>
+          <Campo label="N.º de solicitud externa"><input value={numero} onChange={(e) => setNumero(e.target.value)} className={inp} /></Campo>
+          <Campo label="Tiempo estimado de respuesta"><input value={tiempo} onChange={(e) => setTiempo(e.target.value)} placeholder="Ej.: 5 días hábiles" className={inp} /></Campo>
+          <Campo label="Condiciones de transporte" className="sm:col-span-2"><input value={cond} onChange={(e) => setCond(e.target.value)} className={inp} /></Campo>
+        </div>
+        <div><p className="mb-1 text-xs text-muted-foreground">Estudios que se remiten</p>{(m.examenes ?? []).map((x) => <label key={x} className="mr-4 inline-flex items-center gap-1.5 text-sm"><input type="checkbox" checked={examenes.includes(x)} onChange={(e) => setExamenes(e.target.checked ? [...examenes, x] : examenes.filter((y) => y !== x))} /> {x}</label>)}</div>
+        <p className="text-[11px] text-muted-foreground">El informe del laboratorio externo conserva su autoría: en el informe de HEGO figura como procesado por ese laboratorio.</p>
+        <div className="flex justify-end gap-2"><Button variant="ghost" onClick={onCerrar}>Cancelar</Button><Button onClick={() => void enviar()}><Truck className="size-4" /> Registrar envío</Button></div>
+      </div>
+    </Modal>
+  );
+}
+function Derivadas({ c, lista }: { c: CtxLab; lista: { p: PedidoLab; r: RemisionLab }[] }) {
+  const [subiendo, setSubiendo] = useState<string | null>(null);
+  const cambiar = async (p: PedidoLab, r: RemisionLab, cambios: Partial<RemisionLab>, txt: string) => {
+    if (await c.guardar(JSON.parse(JSON.stringify({ ...p, remisiones: (p.remisiones ?? []).map((x) => (x.id === r.id ? { ...x, ...cambios } : x)) })) as PedidoLab, txt)) c.log("Laboratorio: remisión externa", `${p.paciente} · ${r.laboratorio} · ${txt}`);
+  };
+  const informe = async (p: PedidoLab, r: RemisionLab, file?: File) => {
+    if (!file) return;
+    const prof = window.prompt("Profesional del laboratorio externo responsable del resultado:")?.trim();
+    if (!prof) return void toast.error("Indique el profesional responsable del laboratorio externo.");
+    setSubiendo(r.id);
+    const s = await subirDocumento(file, { categoria: "Laboratorio", pacienteId: p.pacienteId, nota: `Informe de ${r.laboratorio} · ${numeroLab(p)}` });
+    setSubiendo(null);
+    if (!s.ok) return void toast.error(s.error);
+    await cambiar(p, r, { estado: "Resultado recibido", fechaResultado: new Date().toISOString(), profesionalExterno: prof, informeDocId: s.doc.id }, "Resultado externo recibido: cárguelo en Procesamiento.");
+  };
+  if (!lista.length) return <Vacio icon={Truck} texto="No hay estudios remitidos a laboratorios externos." />;
+  return (
+    <ul className="space-y-2">{lista.map(({ p, r }) => (
+      <li key={r.id} className="flex flex-wrap items-center gap-3 rounded-2xl border border-border/70 bg-card p-3">
+        <div className="min-w-[12rem] flex-1"><p className="flex flex-wrap items-center gap-2 font-semibold">{r.laboratorio}{r.nit ? <span className="text-xs font-normal text-muted-foreground">NIT {r.nit}</span> : null}<Insignia className={r.estado === "Resultado recibido" ? "bg-emerald-100 text-emerald-800" : r.estado === "Cancelada" ? "bg-slate-200 text-slate-500" : "bg-sky-100 text-sky-800"}>{r.estado}</Insignia></p><p className="text-xs text-muted-foreground"><button type="button" onClick={() => c.abrir(p.id)} className="hover:underline">{p.paciente} · {numeroLab(p)}</button> · {r.examenes.join(", ")} · enviado {fechaHora(r.fechaEnvio)} por {r.responsableEnvio}{r.numeroExterno ? ` · externa ${r.numeroExterno}` : ""}{r.profesionalExterno ? ` · resultado de ${r.profesionalExterno}` : ""}</p></div>
+        <div className="flex w-full flex-wrap gap-1.5 sm:w-auto">
+          {r.estado === "Enviada" && <button type="button" onClick={() => { const x = window.prompt("¿Quién recibió en el laboratorio externo?")?.trim(); if (x) void cambiar(p, r, { estado: "Recibida por el laboratorio externo", responsableRecepcion: x }, "Recepción externa registrada."); }} className={btn}><Check className="size-3.5" /> Recibida</button>}
+          {!["Resultado recibido", "Cancelada"].includes(r.estado) && <label className={`${btn} cursor-pointer`}><FileText className="size-3.5" /> {subiendo === r.id ? "Subiendo…" : "Informe externo (PDF)"}<input type="file" accept="application/pdf" className="hidden" onChange={(e) => void informe(p, r, e.target.files?.[0])} /></label>}
+          {!["Resultado recibido", "Cancelada"].includes(r.estado) && <button type="button" onClick={() => { const x = window.prompt("Incidencia (se registra):")?.trim(); if (x) void cambiar(p, r, { incidencias: [r.incidencias, `${fechaHora(new Date().toISOString())}: ${x}`].filter(Boolean).join(" · ") }, "Incidencia registrada."); }} className={btn}><AlertTriangle className="size-3.5" /> Incidencia</button>}
+        </div>
+      </li>
+    ))}</ul>
+  );
+}
 
-  /* ---------- Resultados ---------- */
-  const enCarga = orden(cargarId);
-  const [vals, setVals] = useState<Record<string, string>>({});
-  const [obs, setObs] = useState<Record<string, string>>({});
-  const [metodo, setMetodo] = useState<Record<string, string>>({});
+/* ═══════════════ PROCESAMIENTO: fase analítica ═══════════════ */
+function Procesamiento({ c, preset }: { c: CtxLab; preset: Preset }) {
+  const { pedidos, catalogo, config } = c;
+  const [area, setArea] = useState("");
+  const [prio, setPrio] = useState(preset.prioridad ?? "");
+  const bandeja = pedidos.filter((p) => ["Muestra aceptada", "En procesamiento", "Corrección solicitada"].includes(etapaLab(p)))
+    .filter((p) => (!area || itemsDeOrden(p, catalogo).some((it) => it.ex?.categoria === area)) && (!prio || (prio === "Urgentes" ? ["Urgente", "Inmediata"].includes(prioridadLab(p)) : prioridadLab(p) === prio)))
+    .map((p) => ({ p, resta: (config.tat[prioridadLab(p)] ?? 24) - (Date.now() - Date.parse(p.fecha)) / 3600000 }))
+    .sort((a, b) => ["Inmediata", "Urgente", "Preferente", "Rutina"].indexOf(prioridadLab(a.p)) - ["Inmediata", "Urgente", "Preferente", "Rutina"].indexOf(prioridadLab(b.p)) || a.resta - b.resta);
+  const areas = [...new Set(pedidos.filter((p) => !LAB_CERRADO.includes(p.estado)).flatMap((p) => itemsDeOrden(p, catalogo).map((it) => it.ex?.categoria).filter((x): x is string => !!x)))].sort();
+  return (
+    <Seccion icon={FlaskConical} titulo="Procesamiento" sub="Bandeja de trabajo: lo urgente y lo que vence primero arriba">
+      <div className="mb-3 grid gap-2 sm:grid-cols-3">
+        <select value={area} onChange={(e) => setArea(e.target.value)} className={inp} aria-label="Área analítica"><option value="">Todas las áreas analíticas</option>{areas.map((x) => <option key={x}>{x}</option>)}</select>
+        <select value={prio} onChange={(e) => setPrio(e.target.value)} className={inp} aria-label="Prioridad"><option value="">Todas las prioridades</option><option value="Urgentes">Urgente o inmediata</option>{PRIORIDADES_LAB.map((x) => <option key={x}>{x}</option>)}</select>
+      </div>
+      {bandeja.length === 0 ? <Vacio icon={FlaskConical} texto="No hay muestras para procesar: primero se reciben y aceptan en Muestras." /> : (
+        <ul className="space-y-2">{bandeja.map(({ p, resta }) => (
+          <li key={p.id} className="flex flex-wrap items-center gap-3 rounded-2xl border border-border/70 bg-card p-3">
+            <div className="min-w-[12rem] flex-1">
+              <p className="flex flex-wrap items-center gap-2 font-semibold"><button type="button" onClick={() => c.abrir(p.id)} className="hover:underline">{p.paciente}</button><Insignia className={COLOR_PRIO[prioridadLab(p)]}>{prioridadLab(p)}</Insignia><Insignia className={resta < 0 ? "bg-orange-100 text-orange-800" : "bg-slate-100 text-slate-600"}>{resta < 0 ? `Vencida hace ${hTxt(-resta)}` : `Vence en ${hTxt(resta)}`}</Insignia>{etapaLab(p) === "Corrección solicitada" && <Insignia className="bg-orange-100 text-orange-800">Repetir / corregir</Insignia>}{(p.remisiones ?? []).length > 0 && <Insignia className="bg-slate-100 text-slate-600">Con estudios derivados</Insignia>}</p>
+              <p className="text-xs text-muted-foreground">{numeroLab(p)} · recibida {fechaRecep(p) ? fechaHora(fechaRecep(p)!) : "—"} · {[...new Set(itemsDeOrden(p, catalogo).map((it) => it.ex?.categoria ?? "Otros"))].join(", ")}{etapaLab(p) === "Corrección solicitada" && p.motivo ? ` · ${p.motivo}` : ""}</p>
+            </div>
+            <div className="flex w-full flex-wrap gap-1.5 sm:w-auto">
+              {etapaLab(p) === "Muestra aceptada" && <button type="button" onClick={() => void c.guardar({ ...p, estado: "En procesamiento" }, "En procesamiento.").then((ok) => ok && c.log("Laboratorio: inicio de procesamiento", p.paciente))} className={btn}><ArrowRight className="size-3.5" /> Iniciar</button>}
+              <button type="button" onClick={() => c.cargar(p)} className={btn}><Pencil className="size-3.5" /> Registrar resultados</button>
+            </div>
+          </li>
+        ))}</ul>
+      )}
+      <p className="mt-4 rounded-xl bg-secondary/50 px-3 py-2 text-[11px] text-muted-foreground">Conexión con analizadores (HL7 v2, ASTM o la interfaz del fabricante): pendiente de configuración y pruebas con cada equipo. Mientras tanto los resultados se registran manualmente y quedan a nombre de quien los carga.</p>
+    </Seccion>
+  );
+}
+function CargaResultados({ c, p, onCerrar }: { c: CtxLab; p: PedidoLab; onCerrar: () => void }) {
+  const { catalogo, pedidos, user } = c;
+  const f = c.ficha(p.pacienteId);
+  const pr: PacRango = { sexo: f?.sexo, edad: edadAnios(f?.nacimiento) };
+  const its = itemsDeOrden(p, catalogo);
+  const ext = (it: ItemLab) => (p.remisiones ?? []).find((r) => r.estado !== "Cancelada" && r.examenes.includes(it.nombre))?.laboratorio;
+  const ini = (k: (it: ItemLab) => string) => Object.fromEntries(its.map((it) => [it.clave, k(it)]));
+  const [vals, setVals] = useState<Record<string, string>>(() => ini((it) => { const v = valorDe(p, it); return v === undefined ? "" : String(v); }));
+  const [obs, setObs] = useState<Record<string, string>>(() => ini((it) => p.detalles?.[it.clave]?.obs ?? ""));
+  const [metodo, setMetodo] = useState<Record<string, string>>(() => ini((it) => p.detalles?.[it.clave]?.metodo ?? it.ex?.metodo ?? ""));
+  const [equipo, setEquipo] = useState<Record<string, string>>(() => ini((it) => p.detalles?.[it.clave]?.equipo ?? it.ex?.equipo ?? ""));
+  const [lote, setLote] = useState<Record<string, string>>(() => ini((it) => p.detalles?.[it.clave]?.lote ?? ""));
+  const [noProc, setNoProc] = useState<Record<string, boolean>>(() => Object.fromEntries(its.map((it) => [it.clave, !!p.detalles?.[it.clave]?.noProcesable])));
   const [motivoCorr, setMotivoCorr] = useState("");
-  const [subiendo, setSubiendo] = useState(false);
-  const abrirCarga = (p: PedidoLab) => {
-    const its = itemsDeOrden(p, catalogo);
-    setVals(Object.fromEntries(its.map((it) => [it.clave, valorDe(p, it) === undefined ? "" : String(valorDe(p, it))])));
-    setObs(Object.fromEntries(its.map((it) => [it.clave, p.detalles?.[it.clave]?.obs ?? ""])));
-    setMetodo(Object.fromEntries(its.map((it) => [it.clave, p.detalles?.[it.clave]?.metodo ?? it.ex?.metodo ?? ""])));
-    setMotivoCorr("");
-    setCargarId(p.id);
-    setPestana("resultados");
-  };
-  const guardarResultados = async (enviar: boolean) => {
-    const p = enCarga;
-    if (!p) return;
-    const its = itemsDeOrden(p, catalogo);
+  const [enviando, setEnviando] = useState(false);
+  const cerrado = LAB_CERRADO.includes(p.estado);
+  const numDe = (s: string) => (s.trim() === "" ? undefined : Number(s.replace(",", ".")));
+  const guardar = async (enviar: boolean) => {
+    if (enviando) return;
     const resultados: Record<string, number> = {};
     const resultadosTexto: Record<string, string> = {};
     const detalles: Record<string, DetalleResultadoLab> = {};
     const criticos: string[] = [];
     for (const it of its) {
       const v = (vals[it.clave] ?? "").trim();
-      if (!v) continue;
-      let flag: DetalleResultadoLab["flag"] | undefined;
-      if (it.numerico) {
-        const n = Number(v.replace(",", "."));
-        if (Number.isNaN(n)) return void toast.error(`${it.nombre}: escriba un número.`);
-        resultados[it.clave] = n;
-        const f = flagItem(it, n);
-        if (f !== "ok") flag = f;
-        if (f === "critico") criticos.push(`${it.nombre} ${n} ${it.ex?.unidad ?? ""}`.trim());
+      const np = noProc[it.clave];
+      if (!v && !np) continue;
+      const prev = previoDe(pedidos, p, it);
+      let valor: number | string = v;
+      if (np) { resultadosTexto[it.clave.startsWith("tx:") ? it.clave.slice(3) : it.nombre] = "No procesable"; valor = "No procesable"; }
+      else if (it.numerico) {
+        const n = numDe(v);
+        if (n === undefined || Number.isNaN(n)) return void toast.error(`${it.nombre}: escriba un número (o marque «No procesable»).`);
+        resultados[it.clave] = n; valor = n;
       } else resultadosTexto[it.clave.startsWith("tx:") ? it.clave.slice(3) : it.clave] = v.slice(0, 2000);
-      detalles[it.clave] = JSON.parse(JSON.stringify({ nombre: it.nombre, tipo: it.numerico ? "numerico" : it.ex?.tipoResultado === "cualitativo" ? "cualitativo" : "descriptivo", unidad: it.ex?.unidad || undefined, ref: it.ex ? refExamen(it.ex) : undefined, metodo: metodo[it.clave]?.trim() || undefined, obs: obs[it.clave]?.trim() || undefined, fecha: new Date().toISOString(), por: user.nombre, flag })) as DetalleResultadoLab;
+      const i = interpretar(it, valor, pr, np ? { nombre: it.nombre, tipo: "descriptivo", noProcesable: true } : undefined);
+      if (esCritico(i)) criticos.push(`${it.nombre} ${valor} ${it.ex?.unidad ?? ""}`.trim());
+      const ex = it.ex ? rangoPara(it.ex, pr) : undefined;
+      detalles[it.clave] = JSON.parse(JSON.stringify({ nombre: it.nombre, tipo: it.numerico ? "numerico" : it.ex?.tipoResultado === "cualitativo" ? "cualitativo" : "descriptivo", unidad: it.ex?.unidad || undefined, ref: ex ? refExamen(ex) : undefined, metodo: metodo[it.clave]?.trim() || undefined, equipo: equipo[it.clave]?.trim() || undefined, lote: lote[it.clave]?.trim() || undefined, obs: obs[it.clave]?.trim() || undefined, fecha: new Date().toISOString(), por: user.nombre, flag: i === "alto" || i === "bajo" ? i : esCritico(i) ? "critico" : undefined, externo: ext(it), delta: deltaDe(it, valor, prev), previo: prev ? { valor: String(prev.valor), fecha: prev.fecha } : undefined, noProcesable: np || undefined })) as DetalleResultadoLab;
     }
-    if (enviar && Object.keys(detalles).length < its.length) return void toast.error("Faltan resultados: complete todos los exámenes antes de enviar a validación.");
-    const cerrado = LAB_CERRADO.includes(p.estado);
-    if (cerrado && !motivoCorr.trim()) return void toast.error("Es un resultado ya validado: indique el motivo de la corrección.");
-    const estado = cerrado ? "Pendiente de validación" : enviar ? "Pendiente de validación" : "En procesamiento";
-    const ok = await guardar(JSON.parse(JSON.stringify({ ...p, resultados, resultadosTexto, detalles, criticos, estado, fechaResultado: new Date().toISOString(), motivo: cerrado ? motivoCorr.trim() : undefined })) as PedidoLab, enviar || cerrado ? "Resultados enviados a validación." : "Borrador guardado.");
+    if (enviar && Object.keys(detalles).length < its.length) return void toast.error("Faltan resultados: complete cada estudio o márquelo como «No procesable».");
+    if (cerrado && !motivoCorr.trim()) return void toast.error("Es un informe ya validado: indique el motivo de la rectificación.");
+    setEnviando(true);
+    const estado = cerrado || enviar ? "Pendiente de validación" : "En procesamiento";
+    const ok = await c.guardar(JSON.parse(JSON.stringify({ ...p, resultados, resultadosTexto, detalles, criticos, estado, fechaResultado: new Date().toISOString(), motivo: cerrado ? motivoCorr.trim() : undefined })) as PedidoLab, enviar || cerrado ? "Resultados enviados a validación." : "Borrador guardado.");
+    setEnviando(false);
     if (!ok) return;
-    log(cerrado ? "Laboratorio: corrección de resultado validado" : "Laboratorio: resultados cargados", `${p.paciente} · ${numeroLab(p)}`);
-    if (criticos.length) toast.warning(p.doctorId && p.doctorId !== user.id ? `Valor crítico: se avisó a ${p.doctor} por Comunicación interna.` : "Valor crítico: quedó marcado para el validador.");
-    if (enviar || cerrado) setCargarId(null);
+    c.log(cerrado ? "Laboratorio: rectificación de informe" : "Laboratorio: resultados registrados", `${p.paciente} · ${numeroLab(p)}`);
+    if (criticos.length) toast.warning(`Valor crítico: se abrió una alerta${p.doctorId && p.doctorId !== user.id ? ` y se avisó a ${p.doctor}` : ""}. Gestiónela en Alertas críticas.`);
+    if (enviar || cerrado) onCerrar();
   };
-  const adjuntarPdf = async (f: File | undefined) => {
-    const p = enCarga;
-    if (!p || !f) return;
-    setSubiendo(true);
-    const r = await subirDocumento(f, { categoria: "Laboratorio", pacienteId: p.pacienteId, nota: `Orden ${numeroLab(p)}` });
-    setSubiendo(false);
-    if (!r.ok) return void toast.error(r.error);
-    await guardar({ ...p, adjuntos: [...(p.adjuntos ?? []), { id: r.doc.id, nombre: r.doc.nombre }] }, "Informe adjunto.");
-  };
-
-  /* ---------- Validación ---------- */
-  const publicarEstudio = (p: PedidoLab) => {
-    // Copia en Estudios: la usan la historia clínica y los gráficos de evolución (el portal la muestra recién publicada)
-    const its = itemsDeOrden(p, catalogo);
-    const informe = its.map((it) => { const v = valorDe(p, it); return v === undefined ? "" : `${it.nombre}: ${v}${it.ex?.unidad ? ` ${it.ex.unidad}` : ""}`; }).filter(Boolean).join(" · ");
-    const r = p.resultados ?? {};
-    const valores = JSON.parse(JSON.stringify({ creatinina: r["creatinina"], egfr: r["egfr"], potasio: r["potasio"], urea: r["urea"], proteinuria: r["proteinuria"], hemoglobina: r["hemoglobina"], ldl: r["ldl"] })) as ValoresEstudio;
-    setEstudios((prev) => [{ id: `lab-${p.id}`, pacienteId: p.pacienteId, tipo: (p.paneles ?? []).some((x) => ["renal", "iono", "orina", "fosfo"].includes(x)) ? "Laboratorio renal" : "Laboratorio general", fecha: isoDe(new Date()), titulo: `Laboratorio: ${nombresPedidoLab(p).join(", ")}`, informe, valores, cargadoPor: p.validacion?.por ?? user.nombre, creado: new Date().toISOString(), labPedidoId: p.id } as Estudio, ...prev.filter((x) => x.id !== `lab-${p.id}`)]);
-  };
-  const validar = async (p: PedidoLab, publicar: boolean) => {
-    const ok = await guardar({ ...p, estado: publicar ? "Publicada" : "Validada" }, publicar ? "Validado y publicado: el paciente ya lo ve en su portal." : "Resultado validado.");
-    if (!ok) return;
-    log(publicar ? "Laboratorio: resultado validado y publicado" : "Laboratorio: resultado validado", `${p.paciente} · ${numeroLab(p)}`);
-    if (publicar) publicarEstudio(p);
-  };
-  const devolver = async (p: PedidoLab, rechazo: boolean) => {
-    const m = motivoPedido(rechazo ? "Motivo del rechazo del resultado:" : "¿Qué hay que corregir?");
-    if (!m) return;
-    if (await guardar({ ...p, estado: "Corrección solicitada", motivo: rechazo ? `Rechazado: ${m}` : m }, "Se devolvió al laboratorio.")) log(rechazo ? "Laboratorio: resultado rechazado" : "Laboratorio: corrección solicitada", `${p.paciente} · ${m}`);
-  };
-  const anular = async (p: PedidoLab) => {
-    const m = motivoPedido("Motivo de la anulación de la orden:");
-    if (!m) return;
-    if (await guardar({ ...p, estado: "Anulada", motivo: m }, "Orden anulada (queda en el historial).")) log("Laboratorio: orden anulada", `${p.paciente} · ${m}`);
-  };
-  const imprimirInforme = (p: PedidoLab) => {
-    log("Laboratorio: informe consultado", `${p.paciente} · ${numeroLab(p)}`);
-    imprimirHtml(htmlInformeLab(p, catalogo, { dni: pacDe(p.pacienteId)?.dni }));
-  };
-  const verificar = async (p: PedidoLab) => {
-    const r = await verificarSello({ data: { coleccion: "gb_laboratorio", id: p.id } });
-    if (!r.ok) return void toast.error(r.error);
-    if (r.estado === "valido") toast.success(`Autorización íntegra: validada por ${r.por}.`);
-    else if (r.estado === "alterado") toast.error("ALERTA: el resultado cambió después de validarse.");
-    else if (r.estado === "no-confiable") toast.warning("La autorización no se puede confirmar como confiable.");
-    else toast.message("Esta orden no tiene sello de validación.");
-  };
-
-  /* ---------- Catálogo ---------- */
-  const [catQ, setCatQ] = useState("");
-  const [catCat, setCatCat] = useState("");
-  const [editEx, setEditEx] = useState<ExamenLab | null>(null);
-  const guardarExamen = async (e: ExamenLab) => {
-    if (!e.nombre.trim() || !e.codigo.trim()) return void toast.error("Complete nombre y código.");
-    if (catalogo.some((x) => x.id !== e.id && normTxt(x.codigo) === normTxt(e.codigo))) return void toast.error("Ese código ya existe.");
-    const r = await guardarEnColeccion(KEY_LAB_CATALOGO, [JSON.parse(JSON.stringify(e)) as ExamenLab]);
-    if (!r.ok) return void toast.error(r.error);
-    setCatalogoGuardado((prev) => [...prev.filter((x) => x.id !== e.id), e]);
-    log("Laboratorio: catálogo modificado", `${e.codigo} · ${e.nombre}${e.activo ? "" : " (desactivado)"}`);
-    toast.success("Catálogo actualizado.");
-    setEditEx(null);
-  };
-  const catFiltrado = catalogo.filter((e) => (!catCat || e.categoria === catCat) && (catQ.trim().length < 2 || normTxt(`${e.nombre} ${e.codigo} ${(e.sin ?? []).join(" ")}`).includes(normTxt(catQ))));
-  const vmCat = useVerMas(catFiltrado, 25);
-
-  /* ---------- Estadísticas ---------- */
-  const enRango = pedidos.filter((p) => (!desde || p.fecha.slice(0, 10) >= desde) && (!hasta || p.fecha.slice(0, 10) <= hasta));
-  const publicadas = enRango.filter((p) => p.publicada?.fecha);
-  const horasMedia = publicadas.length ? publicadas.reduce((a, p) => a + (Date.parse(p.publicada!.fecha) - Date.parse(p.fecha)) / 3600000, 0) / publicadas.length : 0;
-  const muestrasTot = enRango.flatMap((p) => p.muestras ?? []);
-  const topEx = Object.entries(enRango.flatMap((p) => nombresPedidoLab(p)).reduce<Record<string, number>>((a, n) => ((a[n] = (a[n] ?? 0) + 1), a), {})).sort((a, b) => b[1] - a[1]).slice(0, 10);
-
-  const detalle = orden(abierta);
-  const pacDet = detalle ? pacDe(detalle.pacienteId) : undefined;
   return (
-    <div className="space-y-6">
-      <div className="pn-card grid grid-flow-col auto-cols-fr gap-1 p-1.5">
-        {pestanas.map((t) => (
-          <button key={t.id} type="button" title={t.l} aria-label={t.l} onClick={() => setPestana(t.id)} className={`inline-flex min-w-0 items-center justify-center gap-1.5 rounded-xl px-1 py-2 text-[13px] font-semibold transition ${pestana === t.id ? "bg-[rgb(var(--acc))] text-white shadow-sm" : "text-muted-foreground hover:bg-secondary hover:text-foreground"}`}>
-            <t.icon className="size-4 shrink-0" /> <span className="hidden truncate md:inline">{t.l}</span>
-            {t.id === "validacion" && porEtapa("Pendiente de validación").length > 0 && <span className="rounded-full bg-white/90 px-1.5 text-[11px] text-violet-700">{porEtapa("Pendiente de validación").length}</span>}
-          </button>
-        ))}
+    <section className="pn-card pn-up space-y-4 p-5">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/60 pb-3">
+        <div><h3 className="text-[15px] font-semibold">{cerrado ? "Rectificar informe" : "Registro de resultados"} · {p.paciente}</h3><p className="text-xs text-muted-foreground">{numeroLab(p)} · {f?.dni ? `CC ${f.dni} · ` : ""}{pr.edad !== undefined ? `${pr.edad} años · ` : ""}{f?.sexo ?? ""} · Solicita {p.doctor}{p.diagnosticos?.length ? ` · Dx ${p.diagnosticos.map((d) => d.codigo).join(", ")}` : ""}</p></div>
+        <button type="button" onClick={onCerrar} className="rounded-lg p-2 text-muted-foreground hover:bg-secondary" aria-label="Cerrar"><X className="size-4" /></button>
       </div>
-
-      {pestana === "panel" && (
-        <>
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
-            <Mini icon={ClipboardList} label="Órdenes pendientes" value={porEtapa("Orden recibida", "Muestra pendiente").length} onClick={() => setFEstado("Orden recibida")} />
-            <Mini icon={Droplets} label="Muestras recibidas" value={pedidos.flatMap((p) => p.muestras ?? []).filter((m) => m.estado === "Recibida" || m.estado === "Aceptada").length} />
-            <Mini icon={Ban} label="Muestras rechazadas" value={porEtapa("Muestra rechazada").length} tono="rojo" onClick={() => setFEstado("Muestra rechazada")} />
-            <Mini icon={Clock} label="En procesamiento" value={porEtapa("En procesamiento", "Muestra aceptada", "Corrección solicitada").length} onClick={() => setFEstado("En procesamiento")} />
-            <Mini icon={AlertTriangle} label="Por validar" value={porEtapa("Pendiente de validación", "Validada").length} tono="ambar" onClick={() => setFEstado("Pendiente de validación")} />
-            <Mini icon={CalendarCheck} label="Publicados" value={porEtapa("Publicada").length} tono="verde" onClick={() => setFEstado("Publicada")} />
-          </div>
-          <Seccion icon={FlaskConical} titulo="Órdenes del laboratorio" sub="Filtre por fecha, estado, paciente o profesional responsable">
-            {filtros()}
-            {lista(ordenadas(pedidos.filter(coincide)), "No hay órdenes con esos filtros.")}
-          </Seccion>
-        </>
-      )}
-
-      {pestana === "ordenes" && (
-        <>
-          {nueva && puedeOrdenar && formNueva}
-          <Seccion icon={ClipboardList} titulo="Órdenes de laboratorio" sub="Las que genera el médico o Recepción llegan solas. Busque por nombre, documento, número u código." acciones={puedeOrdenar ? <Button className="h-9 rounded-lg" onClick={() => setNueva(true)}><Plus className="size-4" /> Nueva orden</Button> : undefined}>
-            {filtros()}
-            {lista(ordenadas(pedidos.filter((p) => coincide(p) && (!recepcion || p.creadoPor === user.nombre || !["Validada", "Publicada", "Resultado"].includes(p.estado)))), "Todavía no hay órdenes.", (p) => <button onClick={() => setAbierta(p.id)} className={btn}><FileText className="size-3.5" /> Ver orden</button>)}
-          </Seccion>
-        </>
-      )}
-
-      {pestana === "muestras" && (
-        <Seccion icon={Droplets} titulo="Recepción de muestras" sub="Registre las muestras de cada orden, imprima la etiqueta con QR y acéptelas o recháchelas con el motivo">
-          {filtros(false)}
-          <ul className="space-y-3">
-            {ordenadas(porEtapa("Orden recibida", "Muestra pendiente", "Muestra recibida", "Muestra rechazada").filter(coincide)).map((p) => (
-              <li key={p.id} className="space-y-3 rounded-2xl border border-border/70 bg-card p-4">
-                <ul>{fila(p, <><button onClick={() => registrarMuestras(p)} className={btn}><Plus className="size-3.5" /> Registrar muestras</button>{(p.muestras ?? []).length > 0 && <button onClick={() => void imprimirEtiquetas(p, p.muestras ?? [])} className={btn}><QrCode className="size-3.5" /> Etiquetas</button>}</>, false)}</ul>
-                {(p.muestras ?? []).length > 0 && (
-                  <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                    {(p.muestras ?? []).map((m) => (
-                      <div key={m.id} className="rounded-xl bg-secondary/50 p-3 text-sm ring-1 ring-border/60">
-                        <p className="flex items-center justify-between gap-2 font-semibold">{m.tipo} <span className={`rounded-full px-2 py-0.5 text-[11px] ${m.estado === "Aceptada" ? "bg-emerald-100 text-emerald-800" : m.estado === "Rechazada" ? "bg-red-100 text-red-700" : "bg-sky-100 text-sky-800"}`}>{m.estado}</span></p>
-                        <p className="text-xs text-muted-foreground">{m.codigo ?? "Código al guardar"}{m.por ? ` · ${m.por}` : ""}{m.fecha ? ` · ${fechaHora(m.fecha)}` : ""}</p>
-                        {m.motivoRechazo && <p className="mt-1 text-xs text-red-700">Rechazo: {m.motivoRechazo}</p>}
-                        {m.estado === "Recibida" && <div className="mt-2 flex gap-1.5"><button onClick={() => cambiarMuestra(p, m.id, "Aceptada")} className={btn}><Check className="size-3.5" /> Aceptar</button><button onClick={() => cambiarMuestra(p, m.id, "Rechazada")} className={`${btn} text-red-700`}><Ban className="size-3.5" /> Rechazar</button></div>}
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </li>
-            ))}
-            {porEtapa("Orden recibida", "Muestra pendiente", "Muestra recibida", "Muestra rechazada").filter(coincide).length === 0 && <Vacio icon={Droplets} texto="No hay muestras por recibir." />}
-          </ul>
-        </Seccion>
-      )}
-
-
-      {pestana === "resultados" && (
-        enCarga ? (
-          <section className="pn-card pn-up space-y-5 p-6">
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/60 pb-4">
-              <div><h3 className="text-[15px] font-semibold">Resultados · {enCarga.paciente}</h3><p className="text-xs text-muted-foreground">{numeroLab(enCarga)} · {enCarga.codigo} · Solicita {enCarga.doctor}{enCarga.nota ? ` · ${enCarga.nota}` : ""}</p></div>
-              <div className="flex items-center gap-2"><ChipEtapa p={enCarga} /><button type="button" onClick={() => setCargarId(null)} className="rounded-lg p-2 text-muted-foreground hover:bg-secondary" aria-label="Cerrar"><X className="size-4" /></button></div>
-            </div>
-            {enCarga.estado === "Corrección solicitada" && enCarga.motivo && <p className="rounded-xl bg-orange-50 px-4 py-3 text-sm text-orange-900 ring-1 ring-orange-200">Pedido del validador: {enCarga.motivo}</p>}
-            <div className="space-y-3">
-              {itemsDeOrden(enCarga, catalogo).map((it) => {
-                const v = vals[it.clave] ?? "";
-                const n = Number(v.replace(",", "."));
-                const f = it.numerico && v.trim() && !Number.isNaN(n) ? flagItem(it, n) : "ok";
-                return (
-                  <div key={it.clave} className={`grid gap-3 rounded-2xl p-3 ring-1 md:grid-cols-[1.2fr_1fr_1fr_1.2fr] ${f === "critico" ? "bg-red-50 ring-red-300" : f !== "ok" ? "bg-amber-50/60 ring-amber-200" : "ring-border/60"}`}>
-                    <div><p className="font-semibold">{it.nombre}</p><p className="text-[11px] text-muted-foreground">{it.ex?.codigo ?? "Fuera del catálogo"} · Ref: {it.ex ? refExamen(it.ex) : "—"}</p>{f !== "ok" && <span className={`mt-1 inline-block rounded px-1.5 text-[11px] font-bold uppercase ${COLOR_FLAG[f]}`}>{f === "critico" ? "Crítico" : f}</span>}</div>
-                    {it.numerico ? (
-                      <div className="relative"><input inputMode="decimal" value={v} onChange={(e) => setVals({ ...vals, [it.clave]: e.target.value })} placeholder="Valor" className={`${inp} pr-16`} aria-label={`Resultado de ${it.nombre}`} /><span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[11px] text-muted-foreground">{it.ex?.unidad}</span></div>
-                    ) : it.ex?.tipoResultado === "cualitativo" ? (
-                      <select value={v} onChange={(e) => setVals({ ...vals, [it.clave]: e.target.value })} className={inp} aria-label={`Resultado de ${it.nombre}`}><option value="">Resultado…</option>{["Negativo", "Positivo", "No reactivo", "Reactivo", "Indeterminado"].map((o) => <option key={o}>{o}</option>)}</select>
-                    ) : (
-                      <textarea value={v} onChange={(e) => setVals({ ...vals, [it.clave]: e.target.value })} rows={2} placeholder="Resultado descriptivo" className={`${inp} h-auto py-2`} aria-label={`Resultado de ${it.nombre}`} />
-                    )}
-                    <input value={metodo[it.clave] ?? ""} onChange={(e) => setMetodo({ ...metodo, [it.clave]: e.target.value })} placeholder="Método" className={inp} />
-                    <input value={obs[it.clave] ?? ""} onChange={(e) => setObs({ ...obs, [it.clave]: e.target.value })} placeholder="Observaciones" className={inp} />
-                  </div>
-                );
-              })}
-            </div>
-            {LAB_CERRADO.includes(enCarga.estado) && <Campo label="Motivo de la corrección (el resultado ya estaba validado: se guarda la versión anterior)"><input value={motivoCorr} onChange={(e) => setMotivoCorr(e.target.value)} className={inp} /></Campo>}
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <label className={`${btn} cursor-pointer`}><FileText className="size-3.5" /> {subiendo ? "Subiendo…" : "Adjuntar PDF"}<input type="file" accept="application/pdf" className="hidden" onChange={(e) => void adjuntarPdf(e.target.files?.[0])} /></label>
-              {(enCarga.adjuntos ?? []).length > 0 && <span className="text-xs text-muted-foreground">Adjuntos: {(enCarga.adjuntos ?? []).map((a) => a.nombre).join(", ")}</span>}
-              <div className="ml-auto flex gap-2">
-                {!LAB_CERRADO.includes(enCarga.estado) && <Button type="button" variant="outline" className="rounded-xl" onClick={() => void guardarResultados(false)}>Guardar borrador</Button>}
-                <Button type="button" className="rounded-xl px-6" onClick={() => void guardarResultados(true)}><Send className="size-4" /> Enviar a validación</Button>
+      {etapaLab(p) === "Corrección solicitada" && p.motivo && <p className="rounded-xl bg-orange-50 px-4 py-3 text-sm text-orange-900 ring-1 ring-orange-200">Pedido del bacteriólogo: {p.motivo}</p>}
+      <div className="space-y-2">
+        {its.map((it) => {
+          const v = vals[it.clave] ?? "";
+          const n = it.numerico ? numDe(v) : undefined;
+          const valor = noProc[it.clave] ? "No procesable" : it.numerico ? (n !== undefined && !Number.isNaN(n) ? n : v ? v : undefined) : v || undefined;
+          const i = interpretar(it, valor, pr, noProc[it.clave] ? { nombre: it.nombre, tipo: "descriptivo", noProcesable: true } : undefined);
+          const prev = previoDe(pedidos, p, it);
+          const delta = deltaDe(it, valor, prev);
+          const ex = it.ex ? rangoPara(it.ex, pr) : undefined;
+          return (
+            <div key={it.clave} className={`grid gap-2 rounded-2xl p-3 ring-1 lg:grid-cols-[1.3fr_1fr_1.6fr] ${esCritico(i) ? "bg-red-50 ring-red-300" : i === "alto" || i === "bajo" ? "bg-amber-50/60 ring-amber-200" : "ring-border/60"}`}>
+              <div>
+                <p className="font-semibold">{it.nombre} {i !== "ok" && i !== "pendiente" && <Insignia className={INTERP[i].c}>{INTERP[i].l}</Insignia>}</p>
+                <p className="text-[11px] text-muted-foreground">{it.ex?.codigo ?? "Fuera del catálogo"} · Ref: {ex ? refExamen(ex) : "—"}{ex?.critMin !== undefined || ex?.critMax !== undefined ? ` · crítico <${ex?.critMin ?? "—"} / >${ex?.critMax ?? "—"}` : ""}</p>
+                <p className="text-[11px] text-muted-foreground">Anterior: {prev ? `${prev.valor} ${it.ex?.unidad ?? ""} (${fechaDe(prev.fecha)})` : "sin resultados previos"}</p>
+                {delta && <p className="text-[11px] font-semibold text-orange-700">Delta check: {delta}</p>}
+                {ext(it) && <p className="text-[11px] text-sky-700">Procesado por {ext(it)} (laboratorio externo)</p>}
+              </div>
+              <div className="space-y-1.5">
+                {it.numerico ? <div className="relative"><input inputMode="decimal" value={v} disabled={noProc[it.clave]} onChange={(e) => setVals({ ...vals, [it.clave]: e.target.value })} placeholder="Valor" className={`${inp} pr-16`} aria-label={`Resultado de ${it.nombre}`} /><span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[11px] text-muted-foreground">{it.ex?.unidad}</span></div>
+                  : it.ex?.tipoResultado === "cualitativo" ? <select value={v} disabled={noProc[it.clave]} onChange={(e) => setVals({ ...vals, [it.clave]: e.target.value })} className={inp} aria-label={`Resultado de ${it.nombre}`}><option value="">Resultado…</option>{["Negativo", "Positivo", "No reactivo", "Reactivo", "Indeterminado", "+", "++", "+++", "++++"].map((o) => <option key={o}>{o}</option>)}</select>
+                  : <textarea value={v} disabled={noProc[it.clave]} onChange={(e) => setVals({ ...vals, [it.clave]: e.target.value })} rows={2} placeholder="Resultado descriptivo (microbiología, antibiograma, uroanálisis…)" className={`${inp} h-auto py-2`} aria-label={`Resultado de ${it.nombre}`} />}
+                <label className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground"><input type="checkbox" checked={!!noProc[it.clave]} onChange={(e) => setNoProc({ ...noProc, [it.clave]: e.target.checked })} /> No procesable</label>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                <input value={metodo[it.clave] ?? ""} onChange={(e) => setMetodo({ ...metodo, [it.clave]: e.target.value })} placeholder="Método" className={`${inp} h-9`} aria-label={`Método de ${it.nombre}`} />
+                <input value={equipo[it.clave] ?? ""} onChange={(e) => setEquipo({ ...equipo, [it.clave]: e.target.value })} placeholder="Equipo" className={`${inp} h-9`} aria-label={`Equipo de ${it.nombre}`} />
+                <input value={lote[it.clave] ?? ""} onChange={(e) => setLote({ ...lote, [it.clave]: e.target.value })} placeholder="Lote de reactivo" className={`${inp} h-9`} aria-label={`Lote de ${it.nombre}`} />
+                <input value={obs[it.clave] ?? ""} onChange={(e) => setObs({ ...obs, [it.clave]: e.target.value })} placeholder="Observaciones" className={`${inp} h-9`} aria-label={`Observaciones de ${it.nombre}`} />
               </div>
             </div>
-            <p className="text-[11px] text-muted-foreground">Los resultados los carga el personal del laboratorio: la IA no completa ni modifica valores clínicos. Un técnico no publica: lo hace el profesional validador.</p>
-          </section>
-        ) : (
-          <Seccion icon={Pencil} titulo="Procesamiento y resultados" sub="Muestras aceptadas, en proceso y correcciones pedidas por el validador. Lo urgente primero.">
-            {filtros(false)}
-            {lista(ordenadas(porEtapa("Muestra aceptada", "En procesamiento", "Corrección solicitada").filter(coincide)), "No hay órdenes para procesar (primero se acepta la muestra).", (p) => (
-              <>
-                {etapaLab(p) === "Muestra aceptada" && <button onClick={() => void guardar({ ...p, estado: "En procesamiento" }, "En procesamiento.").then((ok) => ok && log("Laboratorio: inicio de procesamiento", p.paciente))} className={btn}><ArrowRight className="size-3.5" /> Iniciar</button>}
-                {p.estado === "Corrección solicitada" && p.motivo && <span className="max-w-xs truncate rounded-lg bg-orange-50 px-2 py-1 text-xs text-orange-800" title={p.motivo}>{p.motivo}</span>}
-                <button onClick={() => abrirCarga(p)} className={btn}><Pencil className="size-3.5" /> Cargar resultados</button>
-              </>
-            ))}
-          </Seccion>
-        )
-      )}
-
-      {pestana === "validacion" && validador && (
-        <Seccion icon={Check} titulo="Validación profesional" sub="Revise cada valor contra su referencia, apruebe, devuelva o rechace con justificación">
-          <ul className="space-y-4">
-            {ordenadas(porEtapa("Pendiente de validación", "Validada")).map((p) => (
-              <li key={p.id} className="space-y-3 rounded-2xl border border-border/70 bg-card p-4">
-                <ul>{fila(p, undefined, false)}</ul>
-                <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="text-left text-[11px] uppercase tracking-wider text-muted-foreground"><th className="py-1.5">Examen</th><th>Resultado</th><th>Referencia</th><th>Anterior</th><th>Observaciones</th></tr></thead><tbody>
-                  {itemsDeOrden(p, catalogo).map((it) => {
-                    const v = valorDe(p, it);
-                    const f = flagItem(it, v);
-                    const ant = pedidos.filter((x) => x.pacienteId === p.pacienteId && x.id !== p.id && LAB_PUBLICADO.includes(x.estado)).sort((a, b) => b.fecha.localeCompare(a.fecha)).map((x) => valorDe(x, it)).find((x) => x !== undefined);
-                    return <tr key={it.clave} className="border-t border-border/60"><td className="py-2 font-medium">{it.nombre}</td><td className={f !== "ok" ? "font-bold text-red-700" : ""}>{v ?? "—"} {it.ex?.unidad}{f !== "ok" && <span className={`ml-1 rounded px-1 text-[10px] font-bold uppercase ${COLOR_FLAG[f]}`}>{f === "critico" ? "Crítico" : f}</span>}</td><td className="text-xs text-muted-foreground">{it.ex ? refExamen(it.ex) : "—"}</td><td className="text-xs text-muted-foreground">{ant ?? "—"}</td><td className="text-xs">{[p.detalles?.[it.clave]?.metodo, p.detalles?.[it.clave]?.obs].filter(Boolean).join(" · ")}</td></tr>;
-                  })}
-                </tbody></table></div>
-                {(p.versiones ?? []).length > 0 && <p className="text-xs text-muted-foreground">Corregido {p.versiones!.length} vez/veces · último motivo: {p.versiones![p.versiones!.length - 1]!.motivo}</p>}
-                <div className="flex flex-wrap justify-end gap-2">
-                  <button onClick={() => void devolver(p, true)} className={`${btn} text-red-700`}><Ban className="size-3.5" /> Rechazar</button>
-                  <button onClick={() => void devolver(p, false)} className={btn}><Pencil className="size-3.5" /> Pedir corrección</button>
-                  {etapaLab(p) === "Pendiente de validación" && <button onClick={() => void validar(p, false)} className={btn}><Check className="size-3.5" /> Solo validar</button>}
-                  <Button className="h-8 rounded-lg" onClick={() => void validar(p, true)}><Check className="size-4" /> {etapaLab(p) === "Validada" ? "Publicar" : "Validar y publicar"}</Button>
-                </div>
-              </li>
-            ))}
-            {porEtapa("Pendiente de validación", "Validada").length === 0 && <Vacio icon={Check} texto="No hay resultados esperando validación." />}
-          </ul>
-        </Seccion>
-      )}
-
-      {pestana === "historial" && (
-        <Seccion icon={FileText} titulo="Historial de resultados" sub="Resultados validados y publicados, con su trazabilidad completa. Informe para imprimir o guardar en PDF.">
-          {filtros()}
-          {lista(ordenadas(pedidos.filter((p) => ["Validada", "Publicada", "Anulada"].includes(etapaLab(p)) && coincide(p))), "Todavía no hay resultados validados.", (p) => (
-            <>{etapaLab(p) !== "Anulada" && <button onClick={() => imprimirInforme(p)} className={btn}><FileText className="size-3.5" /> Informe</button>}{p.sello && <button onClick={() => void verificar(p)} className={btn}><Check className="size-3.5" /> Verificar</button>}</>
-          ))}
-        </Seccion>
-      )}
-
-      {pestana === "informes" && (
-        <Seccion icon={TrendingUp} titulo="Informes y estadísticas" sub="Del período elegido (por fecha de la orden)">
-          <div className="mb-4 flex flex-wrap gap-2"><input type="date" value={desde} onChange={(e) => setDesde(e.target.value)} className={`${inp} w-auto`} aria-label="Desde" /><input type="date" value={hasta} onChange={(e) => setHasta(e.target.value)} className={`${inp} w-auto`} aria-label="Hasta" /></div>
-          <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
-            <Mini icon={ClipboardList} label="Órdenes" value={enRango.length} sub={`${enRango.filter((p) => p.urgente).length} urgentes`} />
-            <Mini icon={CalendarCheck} label="Publicadas" value={publicadas.length} sub={publicadas.length ? `${horasMedia.toFixed(1)} h promedio` : undefined} tono="verde" />
-            <Mini icon={Ban} label="Rechazo de muestras" value={muestrasTot.length ? `${Math.round((muestrasTot.filter((m) => m.estado === "Rechazada").length / muestrasTot.length) * 100)} %` : "—"} tono="rojo" />
-            <Mini icon={AlertTriangle} label="Con valores críticos" value={enRango.filter((p) => p.criticos?.length).length} tono="ambar" />
-          </div>
-          <div className="mt-5 grid gap-5 lg:grid-cols-2">
-            <div><p className="mb-2 text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">Por estado</p><ul className="space-y-1 text-sm">{ETAPAS_TABLERO.map((e) => <li key={e} className="flex justify-between border-b border-border/50 py-1"><span>{e}</span><b className="tabular-nums">{enRango.filter((p) => etapaLab(p) === e).length}</b></li>)}</ul></div>
-            <div><p className="mb-2 text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">Exámenes más pedidos</p><ul className="space-y-1 text-sm">{topEx.map(([n, c]) => <li key={n} className="flex justify-between border-b border-border/50 py-1"><span>{n}</span><b className="tabular-nums">{c}</b></li>)}{!topEx.length && <li className="text-muted-foreground">Sin datos en el período.</li>}</ul></div>
-          </div>
-        </Seccion>
-      )}
-
-      {pestana === "catalogo" && (
-        <Seccion icon={Search} titulo="Catálogo de exámenes" sub={`${catalogo.filter((e) => e.activo).length} prácticas activas${validador ? " · con el lápiz se editan referencia, valores críticos y preparación, o se desactiva" : ""}`} acciones={validador ? <Button className="h-9 rounded-lg" onClick={() => setEditEx({ id: nuevoId(), nombre: "", codigo: "", categoria: "Bioquímica", muestra: "Sangre", tipoResultado: "numerico", activo: true })}><Plus className="size-4" /> Nuevo examen</Button> : undefined}>
-          <div className="mb-4 grid gap-2 sm:grid-cols-3"><input value={catQ} onChange={(e) => setCatQ(e.target.value)} placeholder="Buscar examen, código o abreviatura" className={`${inp} sm:col-span-2`} /><select value={catCat} onChange={(e) => setCatCat(e.target.value)} className={inp}><option value="">Todas las categorías</option>{CATEGORIAS_LAB.map((c) => <option key={c}>{c}</option>)}</select></div>
-          <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="text-left text-[11px] uppercase tracking-wider text-muted-foreground"><th className="py-2">Código</th><th>Examen</th><th>Categoría</th><th>Muestra</th><th>Unidad</th><th>Referencia</th><th>Entrega</th><th></th></tr></thead><tbody>
-            {vmCat.items.map((e) => (
-              <tr key={e.id} className={`border-t border-border/60 ${e.activo ? "" : "opacity-50"}`}><td className="py-2 font-mono text-xs">{e.codigo}</td><td className="font-medium">{e.nombre}{e.preparacion && <span className="block text-[11px] text-muted-foreground">{e.preparacion}</span>}</td><td className="text-xs">{e.categoria}</td><td className="text-xs">{e.muestra}</td><td className="text-xs">{e.unidad ?? "—"}</td><td className="text-xs">{refExamen(e)}</td><td className="text-xs">{e.tiempo ?? "—"}</td><td>{validador && <button onClick={() => setEditEx(e)} className="rounded-lg p-1.5 text-muted-foreground hover:bg-secondary" aria-label={`Editar ${e.nombre}`}><Pencil className="size-3.5" /></button>}</td></tr>
-            ))}
-          </tbody></table></div>
-          {vmCat.boton}
-        </Seccion>
-      )}
-
-
-      {editEx && (
-        <Modal titulo={catalogo.some((x) => x.id === editEx.id) ? `Editar · ${editEx.nombre}` : "Nuevo examen"} onCerrar={() => setEditEx(null)} ancho="max-w-3xl">
-          <FormExamen e={editEx} onGuardar={(x) => void guardarExamen(x)} onCancelar={() => setEditEx(null)} />
-        </Modal>
-      )}
-
-      {detalle && (
-        <Modal titulo={`Orden ${numeroLab(detalle)}`} onCerrar={() => setAbierta(null)} ancho="max-w-3xl">
-          <div className="space-y-4 text-sm">
-            <div className="grid gap-2 sm:grid-cols-2">
-              <p><b>Paciente:</b> {detalle.paciente}</p><p><b>Documento:</b> {pacDet?.dni || "—"}{pacDet?.telefono ? ` · ${pacDet.telefono}` : ""}</p>
-              <p><b>Médico solicitante:</b> {detalle.doctor}</p><p><b>Fecha de solicitud:</b> {fechaHora(detalle.fecha)}</p>
-              <p><b>Código:</b> {detalle.codigo ?? "—"}</p><p><b>Estado:</b> <ChipEtapa p={detalle} /></p>
-              <p><b>Sede:</b> {sedes.find((s) => s.id === (detalle.sucursalId || sedes[0]!.id))?.nombre ?? "Principal"}</p><p><b>Generada por:</b> {detalle.origen ?? "Médico"}{detalle.creadoPor ? ` (${detalle.creadoPor})` : ""}</p>
-            </div>
-            <p><b>Estudios solicitados:</b> {nombresPedidoLab(detalle).join(", ")}</p>
-            {detalle.nota && <p><b>Observaciones médicas:</b> {detalle.nota}</p>}
-            {(detalle.muestras ?? []).length > 0 && <p><b>Muestras:</b> {(detalle.muestras ?? []).map((m) => `${m.codigo ?? ""} ${m.tipo} (${m.estado})`).join(" · ")}</p>}
-            {(detalle.historial ?? []).length > 0 && (
-              <div><p className="mb-1 font-semibold">Trazabilidad</p><ol className="space-y-1 border-l-2 border-border pl-4 text-xs">{(detalle.historial ?? []).map((h, i) => <li key={i}><b>{h.estado}</b> · {h.por} · {fechaHora(h.fecha)}{h.nota ? ` · ${h.nota}` : ""}</li>)}</ol></div>
-            )}
-            {(detalle.versiones ?? []).length > 0 && <div><p className="mb-1 font-semibold">Versiones anteriores (correcciones)</p><ul className="text-xs">{detalle.versiones!.map((v, i) => <li key={i}>{fechaHora(v.fecha)} · {v.por} · {v.motivo} · {Object.entries(v.resultados).map(([k, x]) => `${k}: ${x}`).concat(Object.entries(v.resultadosTexto ?? {}).map(([k, x]) => `${k}: ${x}`)).join(", ")}</li>)}</ul></div>}
-            <div className="flex flex-wrap justify-end gap-2 border-t border-border/60 pt-3">
-              <button onClick={() => { log("Laboratorio: orden original consultada", detalle.paciente); imprimirHtml(htmlOrdenOriginal(detalle)); }} className={btn}><FileText className="size-3.5" /> Ver orden original</button>
-              {LAB_CERRADO.includes(detalle.estado) && <button onClick={() => imprimirInforme(detalle)} className={btn}><FileText className="size-3.5" /> Informe</button>}
-              {validador && LAB_CERRADO.includes(detalle.estado) && <button onClick={() => { setAbierta(null); abrirCarga(detalle); }} className={btn}><Pencil className="size-3.5" /> Corregir resultado</button>}
-              {tecnico && !LAB_CERRADO.includes(detalle.estado) && detalle.estado !== "Anulada" && (!(detalle.resultados && Object.keys(detalle.resultados).length) || validador) && <button onClick={() => void anular(detalle).then(() => setAbierta(null))} className={`${btn} text-red-700`}><Trash2 className="size-3.5" /> Anular</button>}
-            </div>
-          </div>
-        </Modal>
-      )}
-    </div>
+          );
+        })}
+      </div>
+      {cerrado && <Campo label="Motivo de la rectificación (se conserva la versión anterior y se avisa al médico)"><input value={motivoCorr} onChange={(e) => setMotivoCorr(e.target.value)} className={inp} /></Campo>}
+      <div className="flex flex-wrap justify-end gap-2">
+        {!cerrado && <Button variant="outline" className="rounded-xl" disabled={enviando} onClick={() => void guardar(false)}>Guardar borrador</Button>}
+        <Button className="rounded-xl px-6" disabled={enviando} onClick={() => void guardar(true)}><Send className="size-4" /> Enviar a validación</Button>
+      </div>
+      <p className="text-[11px] text-muted-foreground">Fecha, hora y responsable los registra el sistema. Los resultados los carga el personal del laboratorio: la IA no completa ni modifica valores clínicos. El técnico no libera: lo hace el bacteriólogo.</p>
+    </section>
   );
 }
 
+/* ═══════════════ VALIDACIÓN (bacteriólogo) y ALERTAS CRÍTICAS ═══════════════ */
+function Validacion({ c, preset }: { c: CtxLab; preset: Preset }) {
+  const [sub, setSub] = useState<string>(c.validador ? preset.sub ?? "validar" : "alertas");
+  const abiertas = c.pedidos.flatMap((p) => (p.alertas ?? []).filter((a) => a.estado !== "Cerrada"));
+  return (
+    <Seccion icon={ShieldCheck} titulo={c.validador ? "Validación profesional" : "Alertas críticas"} sub={c.validador ? "Revise, compare, valide y libere. Las rectificaciones conservan la versión anterior." : "Valores críticos de sus pacientes: confirme que los recibió"}>
+      {c.validador && <SubTabs valor={sub} onChange={setSub} opciones={[{ v: "validar", l: "Resultados por validar", n: c.pedidos.filter((p) => ["Pendiente de validación", "Validada"].includes(etapaLab(p))).length }, { v: "alertas", l: "Alertas críticas", n: abiertas.length }]} />}
+      {sub === "validar" && c.validador ? <BandejaValidacion c={c} /> : <Alertas c={c} />}
+    </Seccion>
+  );
+}
+function BandejaValidacion({ c }: { c: CtxLab }) {
+  const { pedidos, catalogo } = c;
+  const [, setEstudios] = useDato<Estudio[]>(KEY_ESTUDIOS, []);
+  const lista = pedidos.filter((p) => ["Pendiente de validación", "Validada"].includes(etapaLab(p))).sort((a, b) => Number(!!(b.alertas ?? []).length) - Number(!!(a.alertas ?? []).length) || ["Inmediata", "Urgente", "Preferente", "Rutina"].indexOf(prioridadLab(a)) - ["Inmediata", "Urgente", "Preferente", "Rutina"].indexOf(prioridadLab(b)));
+  const liberar = async (p: PedidoLab, publicar: boolean) => {
+    const ok = await c.guardar({ ...p, estado: publicar ? "Publicada" : "Validada" }, publicar ? "Validado y liberado: ya está en la historia clínica y en el portal." : "Resultado validado (falta liberar).");
+    if (!ok) return;
+    c.log(publicar ? "Laboratorio: informe validado y liberado" : "Laboratorio: resultado validado", `${p.paciente} · ${numeroLab(p)} · versión ${(p.versiones ?? []).length + 1}`);
+    if (publicar) {
+      // Copia en Estudios: la usan los gráficos de evolución de la historia clínica (es el mismo resultado, no otro registro clínico)
+      const its = itemsDeOrden(p, catalogo);
+      const r = p.resultados ?? {};
+      setEstudios((prev) => [{ id: `lab-${p.id}`, pacienteId: p.pacienteId, tipo: (p.paneles ?? []).some((x) => ["renal", "iono", "orina", "fosfo"].includes(x)) ? "Laboratorio renal" : "Laboratorio general", fecha: isoDe(new Date()), titulo: `Laboratorio: ${nombresPedidoLab(p).join(", ")}`, informe: its.map((it) => { const v = valorDe(p, it); return v === undefined ? "" : `${it.nombre}: ${v}${it.ex?.unidad ? ` ${it.ex.unidad}` : ""}`; }).filter(Boolean).join(" · "), valores: JSON.parse(JSON.stringify({ creatinina: r["creatinina"], egfr: r["egfr"], potasio: r["potasio"], urea: r["urea"], proteinuria: r["proteinuria"], hemoglobina: r["hemoglobina"], ldl: r["ldl"] })) as ValoresEstudio, cargadoPor: c.user.nombre, creado: new Date().toISOString(), labPedidoId: p.id } as Estudio, ...prev.filter((x) => x.id !== `lab-${p.id}`)]);
+    }
+  };
+  const devolver = async (p: PedidoLab, tipo: "Rechazado" | "Repetir") => {
+    const m = motivoPedido(tipo === "Repetir" ? "¿Qué determinación repetir y por qué?" : "Motivo del rechazo del resultado:");
+    if (!m) return;
+    if (await c.guardar({ ...p, estado: "Corrección solicitada", motivo: `${tipo}: ${m}` }, "Se devolvió al procesamiento.")) c.log(tipo === "Repetir" ? "Laboratorio: repetición solicitada" : "Laboratorio: resultado rechazado", `${p.paciente} · ${m}`);
+  };
+  if (!lista.length) return <Vacio icon={ShieldCheck} texto="No hay resultados esperando validación." />;
+  return (
+    <ul className="space-y-4">{lista.map((p) => {
+      const f = c.ficha(p.pacienteId);
+      const pr: PacRango = { sexo: f?.sexo, edad: edadAnios(f?.nacimiento) };
+      return (
+        <li key={p.id} className="space-y-3 rounded-2xl border border-border/70 bg-card p-4">
+          <div className="flex flex-wrap items-center gap-2"><button type="button" onClick={() => c.abrir(p.id)} className="font-semibold hover:underline">{p.paciente}</button><Insignia className={COLOR_PRIO[prioridadLab(p)]}>{prioridadLab(p)}</Insignia>{etapaLab(p) === "Validada" && <Insignia className="bg-teal-100 text-teal-800">Validado · falta liberar</Insignia>}{(p.versiones ?? []).length > 0 && <Insignia className="bg-orange-100 text-orange-800">Rectificación · versión {(p.versiones ?? []).length + 1}</Insignia>}{(p.alertas ?? []).some((a) => a.estado !== "Cerrada") && <Insignia className="bg-red-600 text-white">Valor crítico</Insignia>}<span className="text-xs text-muted-foreground">{numeroLab(p)} · {pr.edad !== undefined ? `${pr.edad} años · ` : ""}{f?.sexo ?? ""} · {p.doctor}</span></div>
+          <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="text-left text-[11px] uppercase tracking-wider text-muted-foreground"><th className="py-1.5">Estudio</th><th>Resultado</th><th>Referencia</th><th>Anterior</th><th>Registro</th></tr></thead><tbody>
+            {itemsDeOrden(p, catalogo).map((it) => {
+              const v = valorDe(p, it);
+              const det = p.detalles?.[it.clave];
+              const i = interpretar(it, v, pr, det);
+              const ex = it.ex ? rangoPara(it.ex, pr) : undefined;
+              return <tr key={it.clave} className="border-t border-border/60 align-top"><td className="py-2 font-medium">{it.nombre}{det?.externo && <span className="block text-[11px] font-normal text-sky-700">Externo: {det.externo}</span>}</td><td className={i !== "ok" && i !== "pendiente" ? "font-bold text-red-700" : ""}>{v ?? "—"} {it.ex?.unidad}{i !== "ok" && <Insignia className={`ml-1 ${INTERP[i].c}`}>{INTERP[i].l}</Insignia>}{det?.delta && <span className="block text-[11px] font-semibold text-orange-700">Delta: {det.delta}</span>}</td><td className="text-xs text-muted-foreground">{ex ? refExamen(ex) : "—"}</td><td className="text-xs text-muted-foreground">{det?.previo ? `${det.previo.valor} (${fechaDe(det.previo.fecha)})` : "—"}</td><td className="text-xs">{[det?.metodo, det?.equipo && `equipo ${det.equipo}`, det?.lote && `lote ${det.lote}`, det?.obs, det?.por && `por ${det.por}`].filter(Boolean).join(" · ")}</td></tr>;
+            })}
+          </tbody></table></div>
+          {(p.versiones ?? []).length > 0 && <p className="text-xs text-muted-foreground">Motivo de la rectificación: {p.versiones![p.versiones!.length - 1]!.motivo}</p>}
+          <p className="text-[11px] text-muted-foreground">Al validar quedan registrados su nombre, la fecha y hora, la versión del informe y un sello verificable (firma electrónica; no es una firma digital certificada). El control de calidad analítico del día se revisa en Estadísticas y calidad.</p>
+          <div className="flex flex-wrap justify-end gap-2">
+            <button type="button" onClick={() => void devolver(p, "Rechazado")} className={`${btn} text-red-700`}><Ban className="size-3.5" /> Rechazar</button>
+            <button type="button" onClick={() => void devolver(p, "Repetir")} className={btn}><RotateCcw className="size-3.5" /> Solicitar repetición</button>
+            {etapaLab(p) === "Pendiente de validación" && <button type="button" onClick={() => void liberar(p, false)} className={btn}><Check className="size-3.5" /> Validar sin liberar</button>}
+            <Button className="h-8 rounded-lg" onClick={() => void liberar(p, true)}><ShieldCheck className="size-4" /> {etapaLab(p) === "Validada" ? "Liberar informe" : "Validar y liberar"}</Button>
+          </div>
+        </li>
+      );
+    })}</ul>
+  );
+}
+function Alertas({ c }: { c: CtxLab }) {
+  const [todas, setTodas] = useState(false);
+  const [reg, setReg] = useState<{ p: PedidoLab; a: AlertaCriticaLab } | null>(null);
+  const items = c.pedidos.flatMap((p) => (p.alertas ?? []).map((a) => ({ p, a }))).filter((x) => todas || x.a.estado !== "Cerrada").filter((x) => c.tecnico || c.validador || x.p.doctorId === c.user.id).sort((x, y) => Number(x.a.estado === "Cerrada") - Number(y.a.estado === "Cerrada") || x.a.detectada.localeCompare(y.a.detectada));
+  const actualizar = async (p: PedidoLab, a: AlertaCriticaLab, cambio: Partial<AlertaCriticaLab>, txt: string) => {
+    await c.guardar(JSON.parse(JSON.stringify({ ...p, alertas: (p.alertas ?? []).map((x) => (x.id === a.id ? { ...x, ...cambio } : x)) })) as PedidoLab, txt);
+  };
+  const minutos = (a: AlertaCriticaLab) => Math.round((Date.now() - Date.parse(a.detectada)) / 60000);
+  const COLOR_AL: Record<string, string> = { "Pendiente de comunicación": "bg-red-600 text-white", "Comunicación realizada": "bg-orange-100 text-orange-800", "Recepción confirmada": "bg-sky-100 text-sky-800", Escalada: "bg-red-100 text-red-700", Cerrada: "bg-emerald-100 text-emerald-800" };
+  return (
+    <div>
+      <div className="mb-3 flex items-center justify-between text-xs"><p className="text-muted-foreground">Una alerta no desaparece hasta que se comunica, el médico confirma la recepción y se cierra con una nota. Pasados {c.config.escalarMin} min sin confirmación se marca para escalar.</p><label className="inline-flex items-center gap-1.5"><input type="checkbox" checked={todas} onChange={(e) => setTodas(e.target.checked)} /> Ver también las cerradas</label></div>
+      {items.length === 0 ? <Vacio icon={Siren} texto="No hay alertas críticas abiertas." /> : (
+        <ul className="space-y-2">{items.map(({ p, a }) => {
+          const tarde = minutos(a) > c.config.escalarMin && ["Pendiente de comunicación", "Comunicación realizada"].includes(a.estado);
+          return (
+            <li key={a.id} className={`rounded-2xl border p-3 ${a.estado === "Cerrada" ? "border-border/70 bg-card" : "border-red-200 bg-red-50/60"}`}>
+              <div className="flex flex-wrap items-center gap-2"><Siren className="size-4 text-red-600" aria-hidden="true" /><b>{a.examen}</b><Insignia className={COLOR_AL[a.estado] ?? ""}>{a.estado}</Insignia>{tarde && <Insignia className="bg-orange-600 text-white">Escalar: {minutos(a)} min sin confirmar</Insignia>}<span className="text-xs text-muted-foreground"><button type="button" onClick={() => c.abrir(p.id)} className="hover:underline">{p.paciente}</button> · {numeroLab(p)} · médico {p.doctor} · detectado {fechaHora(a.detectada)} por {a.detectadaPor}</span></div>
+              {a.intentos.length > 0 && <ol className="mt-2 space-y-0.5 border-l-2 border-red-200 pl-3 text-xs">{a.intentos.map((x) => <li key={x.id}>{x.fecha ? fechaHora(x.fecha) : ""} · {x.por} → <b>{x.receptor}</b> por {x.medio} · {x.resultado}{x.nota ? ` · ${x.nota}` : ""}</li>)}</ol>}
+              {a.escalada && <p className="mt-1 text-xs text-red-700">Escalada por {a.escalada.por}: {a.escalada.nota}</p>}
+              {a.cierre && <p className="mt-1 text-xs text-emerald-800">Cerrada por {a.cierre.por} ({a.cierre.fecha ? fechaHora(a.cierre.fecha) : ""}): {a.cierre.nota}</p>}
+              {a.estado !== "Cerrada" && (
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {p.doctorId === c.user.id && a.estado !== "Recepción confirmada" && <Button size="sm" className="h-8 rounded-lg" onClick={() => void actualizar(p, a, { intentos: [...a.intentos, { id: nuevoId(), medio: "Panel HEGO", receptor: c.user.nombre, resultado: "Recepción confirmada" }] }, "Recepción confirmada.")}><Check className="size-4" /> Confirmo que lo recibí</Button>}
+                  {(c.tecnico || c.validador) && <button type="button" onClick={() => setReg({ p, a })} className={btn}><Send className="size-3.5" /> Registrar comunicación</button>}
+                  {(c.tecnico || c.validador) && a.estado !== "Recepción confirmada" && <button type="button" onClick={() => { const n = window.prompt("¿A quién se escala y por qué?")?.trim(); if (n) void actualizar(p, a, { estado: "Escalada", escalada: { nota: n } }, "Alerta escalada."); }} className={`${btn} text-red-700`}><AlertTriangle className="size-3.5" /> Escalar</button>}
+                  {(c.tecnico || c.validador) && a.estado === "Recepción confirmada" && <button type="button" onClick={() => { const n = window.prompt("Nota de cierre (qué se hizo):")?.trim(); if (n) void actualizar(p, a, { estado: "Cerrada", cierre: { nota: n } }, "Alerta cerrada."); }} className={btn}><Check className="size-3.5" /> Cerrar alerta</button>}
+                </div>
+              )}
+            </li>
+          );
+        })}</ul>
+      )}
+      {reg && <FormComunicacion c={c} {...reg} onGuardar={async (it) => { await actualizar(reg.p, reg.a, { intentos: [...reg.a.intentos, it] }, "Comunicación registrada."); setReg(null); }} onCerrar={() => setReg(null)} />}
+    </div>
+  );
+}
+function FormComunicacion({ c, p, a, onGuardar, onCerrar }: { c: CtxLab; p: PedidoLab; a: AlertaCriticaLab; onGuardar: (it: AlertaCriticaLab["intentos"][number]) => Promise<void>; onCerrar: () => void }) {
+  const [medio, setMedio] = useState("Teléfono");
+  const [receptor, setReceptor] = useState(p.doctor);
+  const [resultado, setResultado] = useState("Recepción confirmada");
+  const [nota, setNota] = useState("");
+  return (
+    <Modal titulo={`Comunicar valor crítico · ${a.examen}`} onCerrar={onCerrar}>
+      <div className="space-y-3">
+        <p className="text-sm">{p.paciente} · {numeroLab(p)}. Comunique solo por canales autorizados y registre la lectura de retorno.</p>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Campo label="Medio"><select value={medio} onChange={(e) => setMedio(e.target.value)} className={inp}>{["Teléfono", "En persona", "Comunicación interna HEGO", "Otro canal institucional"].map((x) => <option key={x}>{x}</option>)}</select></Campo>
+          <Campo label="Quién lo recibió (nombre y cargo)"><input value={receptor} onChange={(e) => setReceptor(e.target.value)} className={inp} /></Campo>
+          <Campo label="Resultado"><select value={resultado} onChange={(e) => setResultado(e.target.value)} className={inp}>{["Recepción confirmada", "Comunicado, sin confirmación", "No contesta"].map((x) => <option key={x}>{x}</option>)}</select></Campo>
+          <Campo label="Nota (lectura de retorno, indicaciones)"><input value={nota} onChange={(e) => setNota(e.target.value)} className={inp} /></Campo>
+        </div>
+        <p className="text-[11px] text-muted-foreground">Fecha, hora y su nombre los registra el servidor.</p>
+        <div className="flex justify-end gap-2"><Button variant="ghost" onClick={onCerrar}>Cancelar</Button><Button disabled={!receptor.trim()} onClick={() => void onGuardar(JSON.parse(JSON.stringify({ id: nuevoId(), medio, receptor: receptor.trim(), resultado, nota: nota.trim() || undefined })))}><Send className="size-4" /> Registrar</Button></div>
+        <p className="sr-only">{c.user.nombre}</p>
+      </div>
+    </Modal>
+  );
+}
 
-function FormExamen({ e, onGuardar, onCancelar }: { e: ExamenLab; onGuardar: (e: ExamenLab) => void; onCancelar: () => void }) {
+/* ═══════════════ HISTORIAL LONGITUDINAL ═══════════════ */
+const CLAVES_TENDENCIA = ["ldl", "hdl", "tg", "colesterol", "hba1c", "glucemia", "creatinina", "egfr", "potasio", "sodio", "hemoglobina", "ntprobnp", "troponina", "tsh", "inr"];
+function Historial({ c }: { c: CtxLab }) {
+  const { pedidos, catalogo } = c;
+  const conLab = [...new Map(pedidos.filter((p) => LAB_CERRADO.includes(p.estado) || (p.versiones ?? []).length).map((p) => [p.pacienteId, p.paciente])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
+  const [q, setQ] = useState("");
+  const [pac, setPac] = useState<string>("");
+  const [cat, setCat] = useState("");
+  const [desde, setDesde] = useState("");
+  const [hasta, setHasta] = useState("");
+  const [det, setDet] = useState("");
+  const f = pac ? c.ficha(pac) : undefined;
+  const pr: PacRango = { sexo: f?.sexo, edad: edadAnios(f?.nacimiento) };
+  const suyas = pedidos.filter((p) => p.pacienteId === pac && (LAB_CERRADO.includes(p.estado) || p.estado === "Anulada")).filter((p) => (!desde || p.fecha.slice(0, 10) >= desde) && (!hasta || p.fecha.slice(0, 10) <= hasta) && (!cat || itemsDeOrden(p, catalogo).some((it) => it.ex?.categoria === cat))).sort((a, b) => b.fecha.localeCompare(a.fecha));
+  const puntosDe = (clave: string) => suyas.filter((p) => LAB_CERRADO.includes(p.estado)).flatMap((p) => { const it = itemsDeOrden(p, catalogo).find((x) => x.clave === clave); const v = it ? valorDe(p, it) : undefined; return typeof v === "number" ? [{ f: p.validacion?.fecha ?? p.fecha, v, metodo: p.detalles?.[clave]?.metodo ?? "", unidad: p.detalles?.[clave]?.unidad ?? it?.ex?.unidad ?? "" }] : []; }).sort((a, b) => a.f.localeCompare(b.f));
+  const disponibles = [...new Set(suyas.flatMap((p) => itemsDeOrden(p, catalogo).filter((it) => it.numerico && typeof valorDe(p, it) === "number").map((it) => it.clave)))].sort((a, b) => (CLAVES_TENDENCIA.indexOf(a) + 1 || 99) - (CLAVES_TENDENCIA.indexOf(b) + 1 || 99));
+  const sel = det || disponibles[0] || "";
+  const pts = sel ? puntosDe(sel) : [];
+  const ex = catalogo.find((e) => e.id === sel);
+  const exR = ex ? rangoPara(ex, pr) : undefined;
+  const W = 620, H = 200, PX = 40, PY = 22;
+  const vals = pts.map((x) => x.v);
+  const lo = Math.min(...vals, exR?.min ?? Infinity) * 0.9, hi = Math.max(...vals, exR?.max ?? -Infinity) * 1.1 || 1;
+  const X = (i: number) => (pts.length > 1 ? PX + (i * (W - PX * 2)) / (pts.length - 1) : W / 2);
+  const Y = (v: number) => H - PY - ((v - lo) / (hi - lo || 1)) * (H - PY * 2);
+  const metodos = [...new Set(pts.map((x) => x.metodo).filter(Boolean))];
+  const busc = normTxt(q);
+  return (
+    <Seccion icon={History} titulo="Historial de resultados" sub="Consulta longitudinal por paciente: informes, rectificaciones y tendencias">
+      <div className="mb-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="relative sm:col-span-2"><Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar paciente por nombre o documento" className={`${inp} pl-9`} aria-label="Buscar paciente" /></div>
+        <select value={cat} onChange={(e) => setCat(e.target.value)} className={inp} aria-label="Categoría"><option value="">Todas las categorías</option>{CATEGORIAS_LAB.map((x) => <option key={x}>{x}</option>)}</select>
+        <div className="grid min-w-0 grid-cols-2 gap-2"><input type="date" value={desde} onChange={(e) => setDesde(e.target.value)} className={`${inp} min-w-0 px-2`} aria-label="Desde" /><input type="date" value={hasta} onChange={(e) => setHasta(e.target.value)} className={`${inp} min-w-0 px-2`} aria-label="Hasta" /></div>
+      </div>
+      {!pac ? (
+        conLab.length === 0 ? <Vacio icon={History} texto="Todavía no hay informes validados." /> :
+        <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">{conLab.filter(([id, n]) => !busc || normTxt(`${n} ${c.ficha(id)?.dni ?? ""}`).includes(busc)).slice(0, 30).map(([id, n]) => <li key={id}><button type="button" onClick={() => { setPac(id); c.log("Laboratorio: historial consultado", n); }} className="flex w-full items-center gap-3 rounded-2xl border border-border/70 bg-card p-3 text-left hover:bg-secondary/50"><Avatar nombre={n} size="size-9" /><span><b>{n}</b><span className="block text-xs text-muted-foreground">{c.ficha(id)?.dni ? `CC ${c.ficha(id)!.dni} · ` : ""}{pedidos.filter((p) => p.pacienteId === id && LAB_CERRADO.includes(p.estado)).length} informe(s)</span></span></button></li>)}</ul>
+      ) : (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center gap-2"><button type="button" onClick={() => setPac("")} className={btn}><ChevronDown className="size-3.5 rotate-90" /> Otro paciente</button><b>{f?.nombre}</b><span className="text-xs text-muted-foreground">{f?.dni ? `CC ${f.dni}` : ""}{pr.edad !== undefined ? ` · ${pr.edad} años` : ""}</span></div>
+          {disponibles.length > 0 && (
+            <div className="rounded-2xl p-3 ring-1 ring-border/60">
+              <div className="mb-2 flex flex-wrap items-center gap-2"><span className="text-xs font-semibold text-muted-foreground">Tendencia de</span><select value={sel} onChange={(e) => setDet(e.target.value)} className={`${inp} h-9 w-auto`} aria-label="Determinación">{disponibles.map((k) => <option key={k} value={k}>{catalogo.find((e) => e.id === k)?.nombre ?? k}</option>)}</select>{exR && <span className="text-xs text-muted-foreground">Referencia: {refExamen(exR)}</span>}</div>
+              {metodos.length > 1 && <p className="mb-2 rounded-lg bg-amber-50 px-3 py-1.5 text-xs text-amber-900">Cambió el método analítico ({metodos.join(" → ")}): la comparación entre fechas puede no ser directa.</p>}
+              <svg viewBox={`0 0 ${W} ${H}`} className="w-full" role="img" aria-label={`Evolución de ${ex?.nombre ?? sel}`}>
+                {exR?.min !== undefined && exR?.max !== undefined && <rect x={PX} y={Y(exR.max)} width={W - PX * 2} height={Math.max(0, Y(exR.min) - Y(exR.max))} fill="#10b981" fillOpacity=".08" />}
+                {pts.length > 1 && <path d={pts.map((x, i) => `${i ? "L" : "M"} ${X(i).toFixed(1)} ${Y(x.v).toFixed(1)}`).join(" ")} fill="none" stroke="rgb(var(--acc))" strokeWidth="2.5" />}
+                {pts.map((x, i) => { const fuera = (exR?.max !== undefined && x.v > exR.max) || (exR?.min !== undefined && x.v < exR.min); return <g key={i}><circle cx={X(i)} cy={Y(x.v)} r="5.5" fill="white" stroke={fuera ? "#dc2626" : "rgb(var(--acc))"} strokeWidth="2.5" /><text x={X(i)} y={Y(x.v) - 10} textAnchor="middle" fontSize="11" fontWeight="700" fill={fuera ? "#dc2626" : "currentColor"}>{x.v}</text><text x={X(i)} y={H - 4} textAnchor="middle" fontSize="10" fill="currentColor" opacity=".55">{fechaDe(x.f)}</text></g>; })}
+              </svg>
+              <p className="text-[11px] text-muted-foreground">{pts.length} resultado(s) validado(s) · unidad {pts[0]?.unidad || ex?.unidad || "—"}. La interpretación clínica corresponde al médico tratante.</p>
+            </div>
+          )}
+          <ul className="space-y-2">{suyas.map((p) => (
+            <li key={p.id} className="flex flex-wrap items-center gap-3 rounded-2xl border border-border/70 bg-card p-3">
+              <div className="min-w-[12rem] flex-1"><p className="flex flex-wrap items-center gap-2 font-semibold"><button type="button" onClick={() => c.abrir(p.id)} className="hover:underline">{nombresPedidoLab(p).slice(0, 4).join(", ")}{nombresPedidoLab(p).length > 4 ? "…" : ""}</button>{(p.versiones ?? []).length > 0 && <Insignia className="bg-orange-100 text-orange-800">Rectificado · v{(p.versiones ?? []).length + 1}</Insignia>}{p.estado === "Anulada" && <Insignia className="bg-slate-200 text-slate-500">Cancelada</Insignia>}</p><p className="text-xs text-muted-foreground">{numeroLab(p)} · {fechaDe(p.validacion?.fecha ?? p.fecha)}{p.validacion ? ` · validó ${p.validacion.por}` : ""}</p></div>
+              <div className="flex w-full flex-wrap gap-1.5 sm:w-auto">{LAB_CERRADO.includes(p.estado) && <button type="button" onClick={() => c.informe(p)} className={btn}><FileText className="size-3.5" /> Informe</button>}{c.validador && LAB_CERRADO.includes(p.estado) && <button type="button" onClick={() => c.cargar(p)} className={btn}><Pencil className="size-3.5" /> Rectificar</button>}</div>
+            </li>
+          ))}{!suyas.length && <Vacio icon={History} texto="Sin informes con esos filtros." />}</ul>
+        </div>
+      )}
+    </Seccion>
+  );
+}
+
+/* ═══════════════ ESTADÍSTICAS Y CALIDAD ═══════════════ */
+function Estadisticas({ c }: { c: CtxLab }) {
+  const { pedidos, catalogo, config } = c;
+  const [dias, setDias] = useState(30);
+  const [vista, setVista] = useState<string>("produccion");
+  const desde = Date.now() - dias * 86400000;
+  const ps = pedidos.filter((p) => p.estado !== "Borrador" && Date.parse(p.fecha) >= desde);
+  const validadas = ps.filter((p) => LAB_CERRADO.includes(p.estado) && p.validacion?.fecha);
+  const muestras = ps.flatMap((p) => p.muestras ?? []);
+  const rechazadas = muestras.filter((m) => m.estado === "Rechazada");
+  const alertas = ps.flatMap((p) => p.alertas ?? []);
+  const cuenta = <T,>(xs: T[], k: (x: T) => string) => Object.entries(xs.reduce<Record<string, number>>((a, x) => { const kk = k(x) || "Sin dato"; a[kk] = (a[kk] ?? 0) + 1; return a; }, {})).sort((a, b) => b[1] - a[1]);
+  const determinaciones = ps.flatMap((p) => itemsDeOrden(p, catalogo));
+  const porArea = cuenta(determinaciones, (it) => it.ex?.categoria ?? "Fuera del catálogo");
+  const porExamen = cuenta(determinaciones, (it) => it.nombre).slice(0, 10);
+  const porProc = cuenta(ps, (p) => p.procedencia ?? (p.origen === "Médico" ? "Consulta externa" : p.origen ?? ""));
+  const porPrio = cuenta(ps, (p) => prioridadLab(p));
+  const porProf = cuenta(ps, (p) => p.doctor);
+  const tat = PRIORIDADES_LAB.map((pr) => {
+    const xs = validadas.filter((p) => prioridadLab(p) === pr);
+    const total = xs.map((p) => horasEntre(p.fecha, p.validacion!.fecha)).filter((x): x is number => x !== undefined);
+    const extRec = xs.map((p) => horasEntre(fechaExtr(p), fechaRecep(p))).filter((x): x is number => x !== undefined);
+    const recVal = xs.map((p) => horasEntre(fechaRecep(p), p.validacion!.fecha)).filter((x): x is number => x !== undefined);
+    const dentro = total.filter((h) => h <= (config.tat[pr] ?? 24)).length;
+    return { pr, n: xs.length, med: mediana(total), prom: promedio(total), extRec: mediana(extRec), recVal: mediana(recVal), pct: total.length ? Math.round((dentro / total.length) * 100) : undefined };
+  });
+  const minsCom = alertas.map((a) => { const f = a.intentos.find((x) => x.resultado === "Recepción confirmada")?.fecha; return f ? (Date.parse(f) - Date.parse(a.detectada)) / 60000 : undefined; }).filter((x): x is number => x !== undefined);
+  const rectificadas = ps.filter((p) => (p.versiones ?? []).length > 0).length;
+  const repeticiones = ps.filter((p) => (p.historial ?? []).some((h) => h.estado === "Corrección solicitada")).length;
+  const pct = (a: number, b: number) => (b ? `${Math.round((a / b) * 1000) / 10} %` : "—");
+  const Barras = ({ datos, total }: { datos: [string, number][]; total: number }) => datos.length === 0 ? <p className="text-xs text-muted-foreground">Sin datos en el período.</p> : (
+    <ul className="space-y-1.5">{datos.slice(0, 12).map(([k, n]) => <li key={k} className="text-xs"><div className="flex justify-between gap-2"><span className="truncate">{k}</span><b>{n}</b></div><div className="mt-0.5 h-1.5 rounded-full bg-secondary"><div className="h-1.5 rounded-full bg-[rgb(var(--acc))]" style={{ width: `${Math.max(3, (n / (total || 1)) * 100)}%` }} /></div></li>)}</ul>
+  );
+  const Caja = ({ t, children, def }: { t: string; children: ReactNode; def?: string }) => <div className="rounded-2xl p-4 ring-1 ring-border/60"><p className="mb-2 text-sm font-semibold">{t}</p>{children}{def && <p className="mt-2 text-[11px] text-muted-foreground">{def}</p>}</div>;
+  const excel = () => void descargarExcel(`Laboratorio_${dias}dias`, [
+    { nombre: "Producción", filas: [...porArea.map(([k, n]) => ({ Grupo: "Área analítica", Valor: k, Cantidad: n })), ...porExamen.map(([k, n]) => ({ Grupo: "Estudio", Valor: k, Cantidad: n })), ...porProc.map(([k, n]) => ({ Grupo: "Procedencia", Valor: k, Cantidad: n })), ...porPrio.map(([k, n]) => ({ Grupo: "Prioridad", Valor: k, Cantidad: n })), ...porProf.map(([k, n]) => ({ Grupo: "Profesional solicitante", Valor: k, Cantidad: n }))] },
+    { nombre: "Calidad", filas: [{ Indicador: "Muestras rechazadas", Valor: rechazadas.length, Base: muestras.length, Porcentaje: pct(rechazadas.length, muestras.length) }, ...cuenta(rechazadas, (m) => m.causaRechazo ?? "").map(([k, n]) => ({ Indicador: `Rechazo: ${k}`, Valor: n, Base: rechazadas.length, Porcentaje: pct(n, rechazadas.length) })), { Indicador: "Informes rectificados", Valor: rectificadas, Base: validadas.length, Porcentaje: pct(rectificadas, validadas.length) }, { Indicador: "Repeticiones o rechazos de resultado", Valor: repeticiones, Base: ps.length, Porcentaje: pct(repeticiones, ps.length) }, { Indicador: "Alertas críticas", Valor: alertas.length, Base: "", Porcentaje: "" }, { Indicador: "Mediana min hasta confirmar crítico", Valor: mediana(minsCom)?.toFixed(0) ?? "—", Base: minsCom.length, Porcentaje: "" }] },
+    { nombre: "Tiempos de respuesta", filas: tat.map((t) => ({ Prioridad: t.pr, "Informes validados": t.n, "Meta (h)": config.tat[t.pr], "Mediana solicitud→validación (h)": t.med?.toFixed(1) ?? "", "Promedio (h)": t.prom?.toFixed(1) ?? "", "Mediana extracción→recepción (h)": t.extRec?.toFixed(1) ?? "", "Mediana recepción→validación (h)": t.recVal?.toFixed(1) ?? "", "% dentro de la meta": t.pct ?? "" })) },
+  ]).then(() => c.log("Laboratorio: estadísticas exportadas", `${dias} días`));
+  return (
+    <Seccion icon={TrendingUp} titulo="Estadísticas y calidad" sub="Indicadores calculados con los registros del período: cada uno dice cómo se calcula" acciones={<div className="flex gap-2"><select value={dias} onChange={(e) => setDias(Number(e.target.value))} className={`${inp} h-9 w-auto`} aria-label="Período">{[7, 30, 90, 365].map((d) => <option key={d} value={d}>Últimos {d} días</option>)}</select><Button variant="outline" className="h-9 rounded-lg" onClick={excel}><FileText className="size-4" /> Excel</Button></div>}>
+      <SubTabs valor={vista} onChange={setVista} opciones={[{ v: "produccion", l: "Producción" }, { v: "calidad", l: "Calidad" }, { v: "tat", l: "Tiempos de respuesta" }]} />
+      {vista === "produccion" && (
+        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+          <Caja t={`Solicitudes: ${ps.length} · determinaciones: ${determinaciones.length}`} def="Solicitudes emitidas en el período (sin borradores) y estudios que contienen."><Barras datos={porPrio} total={ps.length} /></Caja>
+          <Caja t="Por área analítica" def="Determinaciones solicitadas, agrupadas por la categoría del catálogo."><Barras datos={porArea} total={determinaciones.length} /></Caja>
+          <Caja t="Estudios más solicitados"><Barras datos={porExamen} total={determinaciones.length} /></Caja>
+          <Caja t="Por procedencia"><Barras datos={porProc} total={ps.length} /></Caja>
+          <Caja t="Por profesional solicitante"><Barras datos={porProf} total={ps.length} /></Caja>
+          <Caja t={`Informes validados: ${validadas.length}`} def="Órdenes con validación profesional registrada en el período."><p className="text-xs text-muted-foreground">Derivadas a laboratorios externos: {ps.filter((p) => (p.remisiones ?? []).length).length}</p></Caja>
+        </div>
+      )}
+      {vista === "calidad" && (
+        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+          <Caja t={`Muestras rechazadas: ${rechazadas.length} de ${muestras.length} (${pct(rechazadas.length, muestras.length)})`} def="Rechazadas / muestras registradas en el período."><Barras datos={cuenta(rechazadas, (m) => m.causaRechazo ?? "")} total={rechazadas.length} /></Caja>
+          <Caja t="Resultados corregidos" def="Rectificaciones: informes validados que se reemplazaron por una nueva versión. Repeticiones: órdenes devueltas desde validación."><p className="text-sm">Rectificados: <b>{rectificadas}</b> ({pct(rectificadas, validadas.length)} de los validados)</p><p className="text-sm">Repeticiones o rechazos: <b>{repeticiones}</b></p></Caja>
+          <Caja t={`Alertas críticas: ${alertas.length}`} def="Tiempo desde que el sistema detecta el valor crítico hasta que se registra la recepción confirmada por el responsable."><p className="text-sm">Confirmadas: <b>{minsCom.length}</b> · mediana <b>{mediana(minsCom) !== undefined ? `${Math.round(mediana(minsCom)!)} min` : "—"}</b></p><p className="text-sm">Sin confirmar a tiempo (&gt; {config.escalarMin} min): <b>{minsCom.filter((m) => m > config.escalarMin).length + alertas.filter((a) => !a.intentos.some((x) => x.resultado === "Recepción confirmada") && (Date.now() - Date.parse(a.detectada)) / 60000 > config.escalarMin).length}</b></p></Caja>
+          <Caja t="Control de calidad analítico" def="Pendiente: registro de controles internos (Levey-Jennings, reglas de Westgard), calibraciones y evaluación externa del desempeño. No se muestran indicadores que el sistema todavía no registra."><p className="text-xs text-muted-foreground">Sin datos: el módulo aún no captura controles.</p></Caja>
+        </div>
+      )}
+      {vista === "tat" && (
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm"><thead><tr className="text-left text-[11px] uppercase tracking-wider text-muted-foreground"><th className="py-1.5">Prioridad</th><th>Validados</th><th>Meta</th><th>Mediana total</th><th>Promedio</th><th>Extracción → recepción</th><th>Recepción → validación</th><th>Dentro de la meta</th></tr></thead><tbody>
+            {tat.map((t) => <tr key={t.pr} className="border-t border-border/60"><td className="py-2"><Insignia className={COLOR_PRIO[t.pr]}>{t.pr}</Insignia></td><td>{t.n}</td><td>{config.tat[t.pr]} h</td><td>{hTxt(t.med)}</td><td>{hTxt(t.prom)}</td><td>{hTxt(t.extRec)}</td><td>{hTxt(t.recVal)}</td><td className={t.pct !== undefined && t.pct < 80 ? "font-bold text-orange-700" : ""}>{t.pct === undefined ? "—" : `${t.pct} %`}</td></tr>)}
+          </tbody></table>
+          <p className="mt-2 text-[11px] text-muted-foreground">Total = desde la emisión de la solicitud hasta la validación profesional. Las metas por prioridad se ajustan en Catálogo → Configuración.</p>
+        </div>
+      )}
+    </Seccion>
+  );
+}
+
+/* ═══════════════ CATÁLOGO Y CONFIGURACIÓN ═══════════════ */
+function Catalogo({ c }: { c: CtxLab }) {
+  const { catalogo, config } = c;
+  const edita = c.validador;
+  const [q, setQ] = useState("");
+  const [cat, setCat] = useState("");
+  const [inactivos, setInactivos] = useState(false);
+  const [editEx, setEditEx] = useState<ExamenLab | null>(null);
+  const [verConfig, setVerConfig] = useState(false);
+  const [importar, setImportar] = useState(false);
+  const vm = useVerMas(catalogo.filter((e) => (inactivos || e.activo) && (!cat || e.categoria === cat) && (q.trim().length < 2 || normTxt(`${e.nombre} ${e.codigo} ${e.cups ?? ""} ${e.loinc ?? ""} ${(e.sin ?? []).join(" ")}`).includes(normTxt(q)))), 40);
+  const guardarExamen = async (e: ExamenLab) => {
+    if (!e.nombre.trim() || !e.codigo.trim()) return void toast.error("Nombre y código interno son obligatorios.");
+    if (catalogo.some((x) => x.id !== e.id && normTxt(x.codigo) === normTxt(e.codigo))) return void toast.error("Ese código interno ya existe.");
+    if (catalogo.some((x) => x.id !== e.id && normTxt(x.nombre) === normTxt(e.nombre))) return void toast.error("Ya hay un examen con ese nombre.");
+    const limpio = JSON.parse(JSON.stringify({ ...e, nombre: e.nombre.trim(), codigo: e.codigo.trim() })) as ExamenLab;
+    if (await c.guardarCatalogo([limpio], "Catálogo actualizado.")) { c.log("Laboratorio: catálogo modificado", `${limpio.codigo} · ${limpio.nombre}`); setEditEx(null); }
+  };
+  return (
+    <Seccion icon={Search} titulo="Catálogo de exámenes" sub={`${catalogo.filter((e) => e.activo).length} estudios activos · los códigos CUPS y LOINC los carga la clínica desde las fuentes oficiales`} acciones={edita ? <div className="flex flex-wrap gap-2"><Button variant="outline" className="h-9 rounded-lg" onClick={() => setVerConfig(true)}><Columns3 className="size-4" /> Configuración</Button><Button variant="outline" className="h-9 rounded-lg" onClick={() => setImportar(true)}><FileText className="size-4" /> Importar CSV</Button><Button className="h-9 rounded-lg" onClick={() => setEditEx({ id: nuevoId(), nombre: "", codigo: "", categoria: CATEGORIAS_LAB[0]!, muestra: "Sangre", tipoResultado: "numerico", activo: true })}><Plus className="size-4" /> Nuevo examen</Button></div> : undefined}>
+      <div className="mb-3 grid gap-2 sm:grid-cols-[1fr_auto_auto]">
+        <div className="relative"><Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar por nombre, sinónimo, código interno, CUPS o LOINC" className={`${inp} pl-9`} aria-label="Buscar en el catálogo" /></div>
+        <select value={cat} onChange={(e) => setCat(e.target.value)} className={inp} aria-label="Categoría"><option value="">Todas las categorías</option>{CATEGORIAS_LAB.map((x) => <option key={x}>{x}</option>)}</select>
+        <label className="inline-flex items-center gap-1.5 text-xs"><input type="checkbox" checked={inactivos} onChange={(e) => setInactivos(e.target.checked)} /> Ver desactivados</label>
+      </div>
+      <div className="overflow-x-auto"><table className="w-full text-sm [&_td]:pr-3 [&_th]:pr-3"><thead><tr className="text-left text-[11px] uppercase tracking-wider text-muted-foreground"><th className="py-1.5">Código</th><th>Estudio</th><th>CUPS</th><th>Categoría</th><th>Muestra</th><th>Unidad</th><th>Referencia</th><th>Entrega</th><th /></tr></thead><tbody>
+        {vm.items.map((e) => <tr key={e.id} className={`border-t border-border/60 ${e.activo ? "" : "opacity-50"}`}><td className="py-2 font-mono text-xs">{e.codigo}</td><td className="font-medium">{e.nombre}{e.externo && <Insignia className="ml-1 bg-sky-100 text-sky-800">Externo</Insignia>}{e.preparacion && <span className="block text-[11px] text-muted-foreground">{e.preparacion}</span>}</td><td className="text-xs">{e.cups || <span className="text-muted-foreground">Sin cargar</span>}</td><td className="text-xs">{e.categoria}</td><td className="text-xs">{e.muestra}{e.recipiente ? ` · ${e.recipiente}` : ""}</td><td className="text-xs">{e.unidad ?? "—"}</td><td className="text-xs">{refExamen(e)}{(e.rangos ?? []).length ? ` (+${e.rangos!.length} por sexo/edad)` : ""}</td><td className="text-xs">{e.tiempo ?? "—"}</td><td>{edita && <button type="button" onClick={() => setEditEx(e)} className="rounded-lg p-1.5 text-muted-foreground hover:bg-secondary" aria-label={`Editar ${e.nombre}`}><Pencil className="size-3.5" /></button>}</td></tr>)}
+      </tbody></table></div>
+      {vm.boton}
+      {!edita && <p className="mt-3 text-[11px] text-muted-foreground">Editan el catálogo los profesionales con el permiso «Validación de laboratorio».</p>}
+      {editEx && <Modal titulo={catalogo.some((x) => x.id === editEx.id) ? `Editar · ${editEx.nombre}` : "Nuevo examen"} onCerrar={() => setEditEx(null)} ancho="max-w-4xl"><FormExamen e={editEx} config={config} onGuardar={(x) => void guardarExamen(x)} onCancelar={() => setEditEx(null)} /></Modal>}
+      {verConfig && <ConfigLabModal c={c} onCerrar={() => setVerConfig(false)} />}
+      {importar && <ImportarCatalogo c={c} onCerrar={() => setImportar(false)} />}
+    </Seccion>
+  );
+}
+function FormExamen({ e, config, onGuardar, onCancelar }: { e: ExamenLab; config: ConfigLab; onGuardar: (e: ExamenLab) => void; onCancelar: () => void }) {
   const [f, setF] = useState<ExamenLab>(e);
-  const t = (k: keyof ExamenLab) => (x: { target: { value: string } }) => setF({ ...f, [k]: x.target.value });
-  const n = (k: "min" | "max" | "critMin" | "critMax") => (x: { target: { value: string } }) => { const v = x.target.value.replace(",", "."); const c = { ...f } as Record<string, unknown>; if (v.trim() === "" || Number.isNaN(Number(v))) delete c[k]; else c[k] = Number(v); setF(c as ExamenLab); };
+  const [verHist, setVerHist] = useState(false);
+  const t = (k: keyof ExamenLab) => (x: { target: { value: string } }) => { const c = { ...f } as Record<string, unknown>; if (x.target.value === "") delete c[k]; else c[k] = x.target.value; setF(c as ExamenLab); };
+  const n = (k: "min" | "max" | "critMin" | "critMax" | "precio" | "deltaPct") => (x: { target: { value: string } }) => { const v = x.target.value.replace(",", "."); const c = { ...f } as Record<string, unknown>; if (v.trim() === "" || Number.isNaN(Number(v))) delete c[k]; else c[k] = Number(v); setF(c as ExamenLab); };
+  const rangos = f.rangos ?? [];
+  const setRango = (i: number, k: string, v: string) => setF({ ...f, rangos: rangos.map((r, j) => { if (j !== i) return r; const c = { ...r } as Record<string, unknown>; if (v.trim() === "") delete c[k]; else c[k] = k === "sexo" || k === "texto" ? v : Number(v.replace(",", ".")); return c as typeof r; }) });
   return (
     <div className="space-y-4">
-      <div className="grid gap-3 sm:grid-cols-3">
+      <div className="grid gap-3 sm:grid-cols-4">
         <Campo label="Nombre" className="sm:col-span-2"><input value={f.nombre} onChange={t("nombre")} className={inp} /></Campo>
-        <Campo label="Código"><input value={f.codigo} onChange={t("codigo")} className={inp} /></Campo>
-        <Campo label="Categoría"><select value={f.categoria} onChange={t("categoria")} className={inp}>{CATEGORIAS_LAB.map((c) => <option key={c}>{c}</option>)}</select></Campo>
-        <Campo label="Tipo de muestra"><select value={f.muestra} onChange={t("muestra")} className={inp}>{["Sangre", "Orina", "Materia fecal", "Cultivo", "Hisopado", "Secreción", "Otras muestras"].map((c) => <option key={c}>{c}</option>)}</select></Campo>
-        <Campo label="Tipo de resultado"><select value={f.tipoResultado} onChange={t("tipoResultado")} className={inp}><option value="numerico">Numérico</option><option value="cualitativo">Cualitativo</option><option value="descriptivo">Descriptivo</option></select></Campo>
+        <Campo label="Código interno"><input value={f.codigo} onChange={t("codigo")} className={inp} /></Campo>
+        <Campo label="Sinónimos (coma)"><input value={(f.sin ?? []).join(", ")} onChange={(x) => setF({ ...f, sin: x.target.value.split(",").map((s) => s.trim()).filter(Boolean) })} className={inp} /></Campo>
+        <Campo label="CUPS (fuente oficial)"><input value={f.cups ?? ""} onChange={t("cups")} className={inp} /></Campo>
+        <Campo label="LOINC (fuente oficial)"><input value={f.loinc ?? ""} onChange={t("loinc")} className={inp} /></Campo>
+        <Campo label="Categoría"><select value={f.categoria} onChange={t("categoria")} className={inp}>{CATEGORIAS_LAB.map((x) => <option key={x}>{x}</option>)}</select></Campo>
+        <Campo label="Subcategoría"><input value={f.subcategoria ?? ""} onChange={t("subcategoria")} className={inp} /></Campo>
+        <Campo label="Tipo de muestra"><select value={f.muestra} onChange={t("muestra")} className={inp}>{["Sangre", "Orina", "Materia fecal", "Cultivo", "Hisopado", "Secreción", "Otras muestras"].map((x) => <option key={x}>{x}</option>)}</select></Campo>
+        <Campo label="Recipiente / tubo"><input value={f.recipiente ?? ""} onChange={t("recipiente")} placeholder="Tubo tapa lila (EDTA)" className={inp} /></Campo>
+        <Campo label="Volumen"><input value={f.volumen ?? ""} onChange={t("volumen")} className={inp} /></Campo>
+        <Campo label="Tipo de resultado"><select value={f.tipoResultado} onChange={t("tipoResultado")} className={inp}><option value="numerico">Cuantitativo</option><option value="cualitativo">Cualitativo / semicuantitativo</option><option value="descriptivo">Descriptivo</option></select></Campo>
         <Campo label="Método"><input value={f.metodo ?? ""} onChange={t("metodo")} className={inp} /></Campo>
-        <Campo label="Unidades"><input value={f.unidad ?? ""} onChange={t("unidad")} className={inp} /></Campo>
-        <Campo label="Tiempo estimado"><input value={f.tiempo ?? ""} onChange={t("tiempo")} placeholder="24 horas" className={inp} /></Campo>
+        <Campo label="Equipo"><input value={f.equipo ?? ""} onChange={t("equipo")} className={inp} /></Campo>
+        <Campo label="Unidad"><input value={f.unidad ?? ""} onChange={t("unidad")} className={inp} /></Campo>
+        <Campo label="Tiempo de entrega"><input value={f.tiempo ?? ""} onChange={t("tiempo")} placeholder="24 horas" className={inp} /></Campo>
         <Campo label="Referencia mínima"><input defaultValue={f.min ?? ""} onChange={n("min")} inputMode="decimal" className={inp} /></Campo>
         <Campo label="Referencia máxima"><input defaultValue={f.max ?? ""} onChange={n("max")} inputMode="decimal" className={inp} /></Campo>
-        <Campo label="Referencia en texto (si no es un rango)"><input value={f.ref ?? ""} onChange={t("ref")} placeholder="Negativo" className={inp} /></Campo>
+        <Campo label="Referencia en texto"><input value={f.ref ?? ""} onChange={t("ref")} placeholder="Negativo" className={inp} /></Campo>
+        <Campo label="Delta check (% de cambio)"><input defaultValue={f.deltaPct ?? ""} onChange={n("deltaPct")} inputMode="decimal" className={inp} /></Campo>
         <Campo label="Crítico menor a"><input defaultValue={f.critMin ?? ""} onChange={n("critMin")} inputMode="decimal" className={inp} /></Campo>
         <Campo label="Crítico mayor a"><input defaultValue={f.critMax ?? ""} onChange={n("critMax")} inputMode="decimal" className={inp} /></Campo>
+        <Campo label="Estabilidad"><input value={f.estabilidad ?? ""} onChange={t("estabilidad")} className={inp} /></Campo>
+        <Campo label="Conservación"><input value={f.conservacion ?? ""} onChange={t("conservacion")} className={inp} /></Campo>
+        <Campo label="Transporte"><input value={f.transporte ?? ""} onChange={t("transporte")} className={inp} /></Campo>
+        <Campo label="Precio particular (COP)"><input defaultValue={f.precio ?? ""} onChange={n("precio")} inputMode="numeric" className={inp} /></Campo>
+        <Campo label="Vigente desde"><input type="date" value={f.vigencia ?? ""} onChange={t("vigencia")} className={inp} /></Campo>
+        <Campo label="Laboratorio de referencia"><input value={f.laboratorioRef ?? ""} onChange={t("laboratorioRef")} list="labs-ref" className={inp} /><datalist id="labs-ref">{config.laboratoriosExternos.map((x) => <option key={x.nombre} value={x.nombre} />)}</datalist></Campo>
       </div>
-      <Campo label="Instrucciones de preparación"><input value={f.preparacion ?? ""} onChange={t("preparacion")} placeholder="Ayuno de 8 horas" className={inp} /></Campo>
+      <Campo label="Preparación del paciente"><input value={f.preparacion ?? ""} onChange={t("preparacion")} placeholder="Ayuno de 8 horas" className={inp} /></Campo>
       <Campo label="Indicaciones especiales"><input value={f.indicaciones ?? ""} onChange={t("indicaciones")} className={inp} /></Campo>
+      <div className="rounded-2xl p-3 ring-1 ring-border/60">
+        <div className="mb-2 flex items-center justify-between"><p className="text-sm font-semibold">Intervalos de referencia por sexo y edad</p><button type="button" onClick={() => setF({ ...f, rangos: [...rangos, {}] })} className={btn}><Plus className="size-3.5" /> Agregar</button></div>
+        {rangos.length === 0 ? <p className="text-xs text-muted-foreground">Sin intervalos específicos: se usa la referencia general.</p> : rangos.map((r, i) => (
+          <div key={i} className="mb-1.5 grid grid-cols-[5rem_repeat(4,minmax(0,1fr))_1.5fr_auto] gap-1.5">
+            <select value={r.sexo ?? ""} onChange={(x) => setRango(i, "sexo", x.target.value)} className={`${inp} h-9 px-2`} aria-label="Sexo"><option value="">Ambos</option><option value="F">F</option><option value="M">M</option></select>
+            <input defaultValue={r.edadMin ?? ""} onChange={(x) => setRango(i, "edadMin", x.target.value)} placeholder="Edad desde" className={`${inp} h-9`} aria-label="Edad desde" />
+            <input defaultValue={r.edadMax ?? ""} onChange={(x) => setRango(i, "edadMax", x.target.value)} placeholder="Edad hasta" className={`${inp} h-9`} aria-label="Edad hasta" />
+            <input defaultValue={r.min ?? ""} onChange={(x) => setRango(i, "min", x.target.value)} placeholder="Mín." className={`${inp} h-9`} aria-label="Mínimo" />
+            <input defaultValue={r.max ?? ""} onChange={(x) => setRango(i, "max", x.target.value)} placeholder="Máx." className={`${inp} h-9`} aria-label="Máximo" />
+            <input defaultValue={r.texto ?? ""} onChange={(x) => setRango(i, "texto", x.target.value)} placeholder="o texto" className={`${inp} h-9`} aria-label="Texto" />
+            <button type="button" onClick={() => setF({ ...f, rangos: rangos.filter((_, j) => j !== i) })} className="rounded-lg p-2 text-muted-foreground hover:bg-secondary" aria-label="Quitar intervalo"><Trash2 className="size-3.5" /></button>
+          </div>
+        ))}
+      </div>
+      <div className="flex flex-wrap gap-4 text-sm"><label className="inline-flex items-center gap-1.5"><input type="checkbox" checked={!!f.requiereAutorizacion} onChange={(x) => setF({ ...f, requiereAutorizacion: x.target.checked })} /> Requiere autorización</label><label className="inline-flex items-center gap-1.5"><input type="checkbox" checked={!!f.externo} onChange={(x) => setF({ ...f, externo: x.target.checked })} /> Se procesa en laboratorio externo</label></div>
+      {(e.historial ?? []).length > 0 && <div><button type="button" onClick={() => setVerHist(!verHist)} className={btn}><History className="size-3.5" /> Historial de cambios ({e.historial!.length})</button>{verHist && <ol className="mt-2 max-h-48 space-y-1 overflow-y-auto border-l-2 border-border pl-3 text-xs">{[...e.historial!].reverse().map((h, i) => <li key={i}>{fechaHora(h.fecha)} · {h.por} · antes: {Object.entries(h.antes).filter(([k]) => !["historial", "modificado", "id"].includes(k)).map(([k, v]) => `${k}=${typeof v === "object" ? JSON.stringify(v) : String(v)}`).join(", ").slice(0, 300)}</li>)}</ol>}</div>}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <Interruptor on={f.activo} onChange={(v) => setF({ ...f, activo: v })} label={f.activo ? "Activo (se puede pedir)" : "Desactivado"} />
+        <Interruptor on={f.activo} onChange={(v) => setF({ ...f, activo: v })} label={f.activo ? "Activo (se puede solicitar)" : "Desactivado (se conserva el historial)"} />
         <div className="flex gap-2"><Button variant="ghost" className="rounded-xl" onClick={onCancelar}>Cancelar</Button><Button className="rounded-xl" onClick={() => onGuardar(f)}><Check className="size-4" /> Guardar</Button></div>
       </div>
+      <p className="text-[11px] text-muted-foreground">Los exámenes no se borran: se desactivan. Cada cambio guarda la versión anterior, quién lo hizo y cuándo.</p>
     </div>
+  );
+}
+function ConfigLabModal({ c, onCerrar }: { c: CtxLab; onCerrar: () => void }) {
+  const [f, setF] = useState<ConfigLab>(c.config);
+  const [proc, setProc] = useState(c.config.procedencias.join("\n"));
+  const [perf, setPerf] = useState(c.config.perfiles.map((p) => `${p.nombre}: ${p.examenes.join(", ")}`).join("\n"));
+  const [labs, setLabs] = useState(c.config.laboratoriosExternos.map((l) => [l.nombre, l.nit ?? "", l.habilitacion ?? ""].join(" | ")).join("\n"));
+  const guardar = async () => {
+    const perfiles = perf.split("\n").map((l) => l.trim()).filter(Boolean).map((l) => { const [nom, resto = ""] = l.split(":"); return { id: normTxt(nom ?? "").replace(/ /g, "-") || nuevoId(), nombre: (nom ?? "").trim(), examenes: resto.split(",").map((x) => x.trim()).filter(Boolean) }; });
+    const malos = perfiles.flatMap((p) => p.examenes.filter((x) => !c.catalogo.some((e) => normTxt(e.nombre) === normTxt(x))).map((x) => `${p.nombre}: ${x}`));
+    if (malos.length) return void toast.error(`Estos estudios no están en el catálogo: ${malos.slice(0, 4).join(" · ")}`);
+    const cfg: ConfigLab = JSON.parse(JSON.stringify({ ...f, id: ID_CONFIG_LAB, procedencias: proc.split("\n").map((x) => x.trim()).filter(Boolean), perfiles, laboratoriosExternos: labs.split("\n").map((l) => l.split("|").map((x) => x.trim())).filter((x) => x[0]).map(([nombre, nit, habilitacion]) => ({ nombre, nit: nit || undefined, habilitacion: habilitacion || undefined })) }));
+    if (await c.guardarCatalogo([cfg], "Configuración guardada.")) { c.log("Laboratorio: configuración modificada", ""); onCerrar(); }
+  };
+  return (
+    <Modal titulo="Configuración del laboratorio" onCerrar={onCerrar} ancho="max-w-3xl">
+      <div className="space-y-4">
+        <div className="grid gap-3 sm:grid-cols-3">
+          <Campo label="Modalidad"><select value={f.modalidad} onChange={(e) => setF({ ...f, modalidad: e.target.value as ConfigLab["modalidad"] })} className={inp}><option value="propio">Procesa en la clínica</option><option value="toma">Toma de muestras y remisión</option></select></Campo>
+          <Campo label="Escalar alerta crítica tras (min)"><input type="number" min={5} value={f.escalarMin} onChange={(e) => setF({ ...f, escalarMin: Math.max(5, Number(e.target.value) || 30) })} className={inp} /></Campo>
+        </div>
+        <div><p className="mb-1 text-xs text-muted-foreground">Meta de entrega por prioridad (horas)</p><div className="grid grid-cols-4 gap-2">{PRIORIDADES_LAB.map((p) => <Campo key={p} label={p}><input type="number" min={0.25} step={0.25} value={f.tat[p]} onChange={(e) => setF({ ...f, tat: { ...f.tat, [p]: Number(e.target.value) || 1 } })} className={inp} /></Campo>)}</div></div>
+        <Campo label="Procedencias (una por línea)"><textarea value={proc} onChange={(e) => setProc(e.target.value)} rows={4} className={`${inp} h-auto py-2`} /></Campo>
+        <Campo label="Perfiles rápidos (Nombre: estudio, estudio…)"><textarea value={perf} onChange={(e) => setPerf(e.target.value)} rows={7} className={`${inp} h-auto py-2 font-mono text-xs`} /></Campo>
+        <Campo label="Laboratorios externos (Nombre | NIT | código de habilitación)"><textarea value={labs} onChange={(e) => setLabs(e.target.value)} rows={3} placeholder="Escriba solo datos reales del laboratorio receptor" className={`${inp} h-auto py-2 font-mono text-xs`} /></Campo>
+        <div><p className="mb-1 text-xs text-muted-foreground">Categorías activas</p><div className="flex flex-wrap gap-x-4 gap-y-1">{CATEGORIAS_LAB.map((x) => <label key={x} className="inline-flex items-center gap-1.5 text-xs"><input type="checkbox" checked={!f.categoriasInactivas.includes(x)} onChange={(e) => setF({ ...f, categoriasInactivas: e.target.checked ? f.categoriasInactivas.filter((y) => y !== x) : [...f.categoriasInactivas, x] })} /> {x}</label>)}</div></div>
+        <div className="flex justify-end gap-2"><Button variant="ghost" onClick={onCerrar}>Cancelar</Button><Button onClick={() => void guardar()}><Check className="size-4" /> Guardar</Button></div>
+      </div>
+    </Modal>
+  );
+}
+/** Importación del catálogo desde CSV: vista previa, detección de duplicados y confirmación. */
+function ImportarCatalogo({ c, onCerrar }: { c: CtxLab; onCerrar: () => void }) {
+  const [filas, setFilas] = useState<{ e: ExamenLab; existe?: ExamenLab | undefined; error?: string | undefined }[]>([]);
+  const CAMPOS = ["codigo", "nombre", "categoria", "muestra", "tipoResultado", "unidad", "min", "max", "ref", "critMin", "critMax", "cups", "loinc", "metodo", "recipiente", "tiempo", "precio", "preparacion"];
+  const leer = async (file?: File) => {
+    if (!file) return;
+    const txt = (await file.text()).replace(/^\uFEFF/, "");
+    const sep = (txt.split("\n")[0] ?? "").includes(";") ? ";" : ",";
+    const parse = (l: string) => { const out: string[] = []; let cur = "", q = false; for (const ch of l) { if (ch === '"') q = !q; else if (ch === sep && !q) { out.push(cur); cur = ""; } else cur += ch; } out.push(cur); return out.map((x) => x.trim()); };
+    const [cab, ...resto] = txt.split(/\r?\n/).filter((l) => l.trim());
+    const cols = parse(cab ?? "").map((x) => normTxt(x).replace(/ /g, ""));
+    const idx = (k: string) => cols.indexOf(k.toLowerCase());
+    if (idx("nombre") < 0 || idx("codigo") < 0) return void toast.error("El CSV necesita al menos las columnas codigo y nombre.");
+    const vistos = new Set<string>();
+    setFilas(resto.slice(0, 2000).map((l) => {
+      const v = parse(l);
+      const g = (k: string) => (idx(k) >= 0 ? v[idx(k)] ?? "" : "");
+      const num = (k: string) => { const x = g(k).replace(",", "."); return x && !Number.isNaN(Number(x)) ? Number(x) : undefined; };
+      const existe = c.catalogo.find((x) => normTxt(x.codigo) === normTxt(g("codigo")) || normTxt(x.nombre) === normTxt(g("nombre")));
+      const tr = g("tiporesultado").toLowerCase();
+      const e = JSON.parse(JSON.stringify({ ...(existe ?? {}), id: existe?.id ?? nuevoId(), codigo: g("codigo"), nombre: g("nombre"), categoria: CATEGORIAS_LAB.find((x) => normTxt(x) === normTxt(g("categoria"))) ?? existe?.categoria ?? CATEGORIAS_LAB[0], muestra: g("muestra") || existe?.muestra || "Sangre", tipoResultado: tr.startsWith("cual") ? "cualitativo" : tr.startsWith("desc") ? "descriptivo" : existe?.tipoResultado ?? "numerico", unidad: g("unidad") || existe?.unidad, min: num("min") ?? existe?.min, max: num("max") ?? existe?.max, ref: g("ref") || existe?.ref, critMin: num("critmin") ?? existe?.critMin, critMax: num("critmax") ?? existe?.critMax, cups: g("cups") || existe?.cups, loinc: g("loinc") || existe?.loinc, metodo: g("metodo") || existe?.metodo, recipiente: g("recipiente") || existe?.recipiente, tiempo: g("tiempo") || existe?.tiempo, precio: num("precio") ?? existe?.precio, preparacion: g("preparacion") || existe?.preparacion, activo: existe?.activo ?? true })) as ExamenLab;
+      const clave = normTxt(e.codigo);
+      const error = !e.codigo || !e.nombre ? "Falta código o nombre" : vistos.has(clave) ? "Código repetido dentro del archivo" : undefined;
+      vistos.add(clave);
+      return { e, existe, error };
+    }));
+  };
+  const validas = filas.filter((f) => !f.error);
+  const confirmar = async () => {
+    for (let i = 0; i < validas.length; i += 100) if (!(await c.guardarCatalogo(validas.slice(i, i + 100).map((f) => f.e), i + 100 >= validas.length ? `Catálogo importado: ${validas.length} estudios.` : "Importando…"))) return;
+    c.log("Laboratorio: catálogo importado desde CSV", `${validas.filter((f) => !f.existe).length} nuevos · ${validas.filter((f) => f.existe).length} actualizados`);
+    onCerrar();
+  };
+  return (
+    <Modal titulo="Importar catálogo (CSV)" onCerrar={onCerrar} ancho="max-w-4xl">
+      <div className="space-y-3 text-sm">
+        <p className="text-xs text-muted-foreground">Columnas reconocidas: {CAMPOS.join(", ")}. Separador coma o punto y coma. Si el código o el nombre ya existe, se actualiza esa ficha (queda la versión anterior en su historial); nada se borra.</p>
+        <input type="file" accept=".csv,text/csv,text/plain" onChange={(e) => void leer(e.target.files?.[0])} className="text-sm" aria-label="Archivo CSV" />
+        {filas.length > 0 && (
+          <>
+            <p><b>{validas.filter((f) => !f.existe).length}</b> nuevos · <b>{validas.filter((f) => f.existe).length}</b> se actualizan · <b className="text-red-700">{filas.length - validas.length}</b> con error</p>
+            <div className="max-h-80 overflow-auto rounded-xl ring-1 ring-border/60"><table className="w-full text-xs"><thead className="sticky top-0 bg-card"><tr className="text-left text-muted-foreground"><th className="p-1.5">Código</th><th>Nombre</th><th>Categoría</th><th>CUPS</th><th>Unidad</th><th>Acción</th></tr></thead><tbody>
+              {filas.slice(0, 300).map((f, i) => <tr key={i} className={`border-t border-border/60 ${f.error ? "bg-red-50" : ""}`}><td className="p-1.5 font-mono">{f.e.codigo}</td><td>{f.e.nombre}</td><td>{f.e.categoria}</td><td>{f.e.cups ?? ""}</td><td>{f.e.unidad ?? ""}</td><td>{f.error ?? (f.existe ? `Actualiza «${f.existe.nombre}»` : "Nuevo")}</td></tr>)}
+            </tbody></table></div>
+          </>
+        )}
+        <div className="flex justify-end gap-2"><Button variant="ghost" onClick={onCerrar}>Cancelar</Button><Button disabled={!validas.length} onClick={() => void confirmar()}><Check className="size-4" /> Importar {validas.length || ""}</Button></div>
+      </div>
+    </Modal>
   );
 }
 
 /** Laboratorio del paciente dentro de la historia clínica: estado de cada orden e informe de lo validado (queda registrado quién lo consulta). */
 export function LabsDePaciente({ labs, dni, log }: { labs: PedidoLab[]; dni?: string | undefined; log: LogFn }) {
   const [catalogo] = useCatalogoLab();
-  const lista = labs.slice().sort((a, b) => b.fecha.localeCompare(a.fecha));
+  const lista = labs.filter((p) => p.estado !== "Borrador").sort((a, b) => b.fecha.localeCompare(a.fecha));
   const vm = useVerMas(lista, 4);
   if (!lista.length) return null;
   return (
@@ -1371,15 +2061,16 @@ export function LabsDePaciente({ labs, dni, log }: { labs: PedidoLab[]; dni?: st
       <ul className="space-y-2">
         {vm.items.map((p) => {
           const cerrado = LAB_CERRADO.includes(p.estado);
-          const fuera = cerrado ? itemsDeOrden(p, catalogo).filter((it) => flagItem(it, valorDe(p, it)) !== "ok").map((it) => `${it.nombre} ${valorDe(p, it)}`) : [];
+          const fuera = cerrado ? itemsDeOrden(p, catalogo).filter((it) => { const i = interpretar(it, valorDe(p, it), undefined, p.detalles?.[it.clave]); return i !== "ok" && i !== "pendiente"; }).map((it) => `${it.nombre} ${valorDe(p, it)}`) : [];
+          const est = estadoSolicitud(p, catalogo);
           return (
             <li key={p.id} className="flex flex-wrap items-center gap-3 rounded-2xl border border-border/70 bg-card px-4 py-3 text-sm">
               <div className="min-w-0 flex-1">
-                <p className="flex flex-wrap items-center gap-2 font-semibold">{nombresPedidoLab(p).slice(0, 4).join(", ")}{nombresPedidoLab(p).length > 4 ? "…" : ""} <ChipEtapa p={p} /></p>
+                <p className="flex flex-wrap items-center gap-2 font-semibold">{nombresPedidoLab(p).slice(0, 4).join(", ")}{nombresPedidoLab(p).length > 4 ? "…" : ""} <Insignia className={COLOR_SOL[est]}>{cerrado ? "Resultado validado" : est}</Insignia>{(p.versiones ?? []).length > 0 && <Insignia className="bg-orange-100 text-orange-800">Rectificado</Insignia>}</p>
                 <p className="text-xs text-muted-foreground">{numeroLab(p)} · {fechaHora(p.fecha)} · {nombreCorto(p.doctor)}{p.validacion ? ` · Validó ${p.validacion.por}` : ""}</p>
                 {fuera.length > 0 && <p className="mt-1 text-xs font-semibold text-red-700">Fuera de rango: {fuera.join(" · ")}</p>}
               </div>
-              {cerrado && <button type="button" onClick={() => { log("Laboratorio: informe consultado", `${p.paciente} · ${numeroLab(p)}`); imprimirHtml(htmlInformeLab(p, catalogo, { dni })); }} className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold ring-1 ring-border hover:bg-secondary"><FileText className="size-3.5" /> Informe</button>}
+              {cerrado && <button type="button" onClick={() => { log("Laboratorio: informe consultado", `${p.paciente} · ${numeroLab(p)}`); imprimirHtml(htmlInformeLab(p, catalogo, { dni })); }} className={btn}><FileText className="size-3.5" /> Informe</button>}
             </li>
           );
         })}

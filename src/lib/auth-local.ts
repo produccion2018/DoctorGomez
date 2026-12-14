@@ -1452,7 +1452,7 @@ export const KEY_FIRMAS = "gb_firmas";
 
 /* ---------- Laboratorio ---------- */
 /** Estados del circuito de laboratorio. «Pedido», «En proceso» y «Resultado» son de los pedidos anteriores (Resultado = ya publicado). */
-export const ESTADOS_LAB = ["Orden recibida", "Muestra pendiente", "Muestra recibida", "Muestra aceptada", "Muestra rechazada", "En procesamiento", "Pendiente de validación", "Corrección solicitada", "Validada", "Publicada", "Anulada"] as const;
+export const ESTADOS_LAB = ["Borrador", "Orden recibida", "Muestra pendiente", "Muestra recibida", "Muestra aceptada", "Muestra rechazada", "En procesamiento", "Pendiente de validación", "Corrección solicitada", "Validada", "Publicada", "Anulada"] as const;
 export type EstadoLab = "Pedido" | "En proceso" | "Resultado" | (typeof ESTADOS_LAB)[number];
 /** Ya validado por un profesional: el resultado no se cambia sin dejar la versión anterior. */
 export const LAB_CERRADO: readonly string[] = ["Validada", "Publicada", "Resultado"];
@@ -1509,14 +1509,40 @@ export type PedidoLab = {
   adjuntos?: { id: string; nombre: string }[];
   /** Sello del validador (lo pone el servidor al validar). */
   sello?: { alg: string; k?: string; fecha: string; por: string; usuarioId?: string; huella: string };
+  /** Revisión del registro: evita que dos personas se pisen al editar la misma orden. */
+  rev?: number;
+  prioridad?: PrioridadLab;
+  procedencia?: string;
+  especialidad?: string;
+  diagnosticos?: { codigo: string; descripcion: string }[];
+  justificacion?: string;
+  /** Entidad responsable de pago al momento de la solicitud (EPS, prepagada, particular…). */
+  entidad?: string;
+  /** Extracción programada (fecha y hora local). */
+  programada?: string;
+  /** Instrucciones para el paciente (preparación, horario, recolección). */
+  indicaciones?: string;
+  medicacion?: string;
+  /** Solicitud de la que se tomó como base (con confirmación del médico). */
+  basadaEn?: string;
+  /** Alertas de valores críticos (las crea y registra el servidor). */
+  alertas?: AlertaCriticaLab[];
+  /** Estudios remitidos a laboratorios externos. */
+  remisiones?: RemisionLab[];
 };
+export const PRIORIDADES_LAB = ["Rutina", "Preferente", "Urgente", "Inmediata"] as const;
+export type PrioridadLab = (typeof PRIORIDADES_LAB)[number];
+export type AlertaCriticaLab = { id: string; examen: string; estado: "Pendiente de comunicación" | "Comunicación realizada" | "Recepción confirmada" | "Escalada" | "Cerrada"; detectada: string; detectadaPor: string; intentos: { id: string; fecha?: string; por?: string; medio: string; receptor: string; resultado?: string; nota?: string }[]; cierre?: { por?: string; fecha?: string; nota: string }; escalada?: { por?: string; fecha?: string; nota: string } };
+export type RemisionLab = { id: string; examenes: string[]; muestraId?: string; laboratorio: string; nit?: string; habilitacion?: string; numeroExterno?: string; fechaEnvio: string; responsableEnvio: string; responsableRecepcion?: string; condiciones?: string; tiempoEstimado?: string; estado: "Enviada" | "Recibida por el laboratorio externo" | "Resultado recibido" | "Cancelada"; fechaResultado?: string; profesionalExterno?: string; informeDocId?: string; costo?: number; incidencias?: string };
 export const KEY_LAB = "gb_laboratorio";
-export type EstadoMuestra = "Pendiente" | "Recibida" | "Aceptada" | "Rechazada";
-export type MuestraLab = { id: string; codigo?: string; tipo: string; estado: EstadoMuestra; examenes?: string[]; fecha?: string; por?: string; obs?: string; motivoRechazo?: string };
-export type DetalleResultadoLab = { nombre: string; tipo: "numerico" | "cualitativo" | "descriptivo"; unidad?: string; ref?: string; metodo?: string; obs?: string; fecha?: string; por?: string; flag?: "alto" | "bajo" | "critico" };
+export const ESTADOS_MUESTRA = ["Pendiente de extracción", "Extraída", "En transporte", "Recibida", "Aceptada", "Rechazada", "Pendiente de nueva extracción", "Remitida", "Procesada", "Desechada"] as const;
+export type EstadoMuestra = (typeof ESTADOS_MUESTRA)[number] | "Pendiente";
+export const CAUSAS_RECHAZO = ["Hemólisis", "Muestra coagulada", "Volumen insuficiente", "Identificación incorrecta", "Recipiente inadecuado", "Contaminación", "Transporte inadecuado", "Temperatura incorrecta", "Tiempo de estabilidad superado", "Otra causa"] as const;
+export type MuestraLab = { id: string; codigo?: string; tipo: string; estado: EstadoMuestra; examenes?: string[]; fecha?: string; por?: string; obs?: string; motivoRechazo?: string; causaRechazo?: string; recipiente?: string; volumen?: string; conservacion?: string; destino?: string; extraidaPor?: string; fechaExtraccion?: string; recibidaPor?: string; fechaRecepcion?: string; reemplazaA?: string };
+export type DetalleResultadoLab = { nombre: string; tipo: "numerico" | "cualitativo" | "descriptivo"; unidad?: string; ref?: string; metodo?: string; obs?: string; fecha?: string; por?: string; flag?: "alto" | "bajo" | "critico"; equipo?: string; lote?: string; externo?: string; delta?: string; previo?: { valor: string; fecha: string }; noProcesable?: boolean };
 /* ---------- Catálogo de exámenes del laboratorio (editable desde Laboratorio → Catálogo) ---------- */
 export const KEY_LAB_CATALOGO = "gb_lab_catalogo";
-export const CATEGORIAS_LAB = ["Hematología", "Bioquímica", "Orina", "Parasitología", "Microbiología", "Inmunología", "Serología", "Hormonas", "Coagulación", "Estudios especiales", "Otras prácticas"] as const;
+export const CATEGORIAS_LAB = ["Hematología", "Bioquímica clínica", "Química sanguínea", "Coagulación y hemostasia", "Inmunología", "Serología", "Microbiología", "Endocrinología", "Cardiología", "Función renal", "Función hepática", "Uroanálisis", "Parasitología", "Biología molecular", "Marcadores tumorales", "Toxicología", "Estudios especializados", "Estudios remitidos a laboratorios externos"] as const;
 export type ExamenLab = {
   id: string;
   nombre: string;
@@ -1539,6 +1565,44 @@ export type ExamenLab = {
   indicaciones?: string;
   sin?: string[];
   activo: boolean;
+  /** Códigos oficiales: los carga la clínica desde las fuentes oficiales (nunca se inventan). */
+  cups?: string;
+  loinc?: string;
+  subcategoria?: string;
+  recipiente?: string;
+  volumen?: string;
+  equipo?: string;
+  estabilidad?: string;
+  conservacion?: string;
+  transporte?: string;
+  /** Precio particular en pesos. */
+  precio?: number;
+  requiereAutorizacion?: boolean;
+  /** Se procesa en un laboratorio externo. */
+  externo?: boolean;
+  laboratorioRef?: string;
+  /** Delta check: % de cambio frente al resultado anterior que pide revisión profesional. */
+  deltaPct?: number;
+  /** Intervalos por sexo y edad (si no hay, vale el general). */
+  rangos?: { sexo?: "F" | "M"; edadMin?: number; edadMax?: number; min?: number; max?: number; texto?: string }[];
+  vigencia?: string;
+  historial?: { fecha: string; por: string; antes: Record<string, unknown> }[];
+  modificado?: { por: string; fecha: string };
+};
+/** Configuración del laboratorio (se guarda en el mismo catálogo, en una fila aparte). */
+export const ID_CONFIG_LAB = "__config__";
+export type ConfigLab = {
+  id: typeof ID_CONFIG_LAB;
+  /** «propio»: procesa en la clínica; «toma»: toma muestras y remite todo a un laboratorio externo habilitado. */
+  modalidad: "propio" | "toma";
+  /** Horas de entrega por prioridad. */
+  tat: Record<PrioridadLab, number>;
+  /** Minutos sin confirmación antes de pedir escalar una alerta crítica. */
+  escalarMin: number;
+  procedencias: string[];
+  perfiles: { id: string; nombre: string; examenes: string[] }[];
+  categoriasInactivas: string[];
+  laboratoriosExternos: { nombre: string; nit?: string; habilitacion?: string }[];
 };
 
 /* ---------- Facturación ---------- */

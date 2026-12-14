@@ -53,6 +53,8 @@ export const SEED_PERMISOS: Permisos = {
 // Médicos invitados: atienden pacientes, pero no ven finanzas ni administración
 export const PERMISOS_MEDICO_INVITADO = mk({ "Enfermería – Triage": "ver", Turnos: "ver", Pacientes: "ver", "Historias clínicas": "editar", Recetas: "editar", Laboratorio: "editar", Estudios: "editar", Horarios: "ver" });
 SEED_PERMISOS[AREA_DIRECCION] = mk(Object.fromEntries(MODULOS.map((m) => [m, "editar" as Nivel])));
+// La validación clínica de laboratorio no viene con el cargo: se le asigna a quien está habilitado (bacteriólogo)
+SEED_PERMISOS[AREA_DIRECCION]["Validación de laboratorio"] = "ninguno";
 AREAS_MEDICAS.forEach((n) => {
   SEED_PERMISOS[n] = PERMISOS_MEDICO_INVITADO;
 });
@@ -77,7 +79,7 @@ export const MODULO_COLECCION: Record<string, { ver: string[]; editar: string[] 
   gb_laboratorio: { ver: ["Laboratorio", "Estudios", "Historias clínicas"], editar: ["Laboratorio"] },
   gb_estudios: { ver: ["Estudios", "Historias clínicas"], editar: ["Estudios"] },
   /** Catálogo de exámenes del laboratorio: lo usan el laboratorio, los médicos y Recepción; lo administran los validadores. */
-  gb_lab_catalogo: { ver: ["Laboratorio", "Historias clínicas", "Recepción", "Validación de laboratorio"], editar: ["Validación de laboratorio"] },
+  gb_lab_catalogo: { ver: ["Laboratorio", "Historias clínicas", "Recepción", "Validación de laboratorio"], editar: ["Validación de laboratorio", "Permisos"] },
   /** Estudios diagnósticos de la historia clínica (MAPA y los que se integren después). */
   gb_estudios_dx: { ver: ["Historias clínicas", "Estudios"], editar: ["Historias clínicas", "Estudios"] },
   gb_autorizaciones: { ver: ["Pacientes", "Facturación", "Portal del paciente"], editar: ["Pacientes", "Facturación", "Portal del paciente"] },

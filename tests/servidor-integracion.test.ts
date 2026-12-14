@@ -919,9 +919,13 @@ describe("Laboratorio: circuito completo, validación y trazabilidad (datos fict
     expect(l[0].resultados).toEqual({});
   });
 
-  it("sello alterado en la base: se detecta", async () => {
+  it("sello alterado en la base: se detecta (y ser dueño o Dirección no da permiso de validar)", async () => {
     await entrarComo("alonso");
-    const x = await leerLab("lab-o1");
+    let x = await leerLab("lab-o1");
+    const sinPermiso = await enviar({ ...x, estado: "Publicada" });
+    expect(sinPermiso.ok).toBe(false); // el administrador no valida por serlo
+    await entrarComo("bac1");
+    x = await leerLab("lab-o1");
     expect((await enviar({ ...x, estado: "Publicada" })).ok).toBe(true);
     await sqlCrudo(`UPDATE registros SET valor = jsonb_set(valor, '{resultados,potasio}', '9.9') WHERE coleccion = 'gb_laboratorio' AND id = 'lab-o1'`);
     const v = await S.verificarSello({ data: { coleccion: "gb_laboratorio", id: "lab-o1" } });
@@ -953,5 +957,125 @@ describe("Laboratorio: circuito completo, validación y trazabilidad (datos fict
     await entrarComo("lab1");
     const r = await S.leerColeccion({ data: { coleccion: "gb_lab_catalogo" } });
     expect(r.ok && JSON.parse(r.json).map((x: any) => x.id)).toContain("ex-prueba");
+  });
+});
+
+
+describe("Laboratorio: seguridad clínica (concurrencia, duplicados, muestras, alertas, verificación pública)", () => {
+  const PAC = { pacienteId: "plab2", paciente: "Mario Muestra Ficticio" };
+  const leerLab = async (id: string) => (await C.uno("gb_laboratorio", id)) as Record<string, any>;
+  const enviar = (f: Record<string, unknown>) => S.aplicarCambios({ data: { coleccion: "gb_laboratorio", upserts: [JSON.stringify(f)], borrar: [] } });
+  beforeAll(async () => {
+    await crearUsuario("lab2", "Tito Técnico", "personal", "Estudios y laboratorio");
+    await crearUsuario("bac2", "Bea Bacterióloga", "personal", "Estudios y laboratorio");
+    await crearUsuario("dir2", "Dora Dirección", "personal", "Dirección general");
+    await sqlCrudo(`INSERT INTO datos (clave, valor) VALUES ('gb_permisos', $1::jsonb) ON CONFLICT (clave) DO UPDATE SET valor = EXCLUDED.valor`, [JSON.stringify({ "persona:bac2": { Laboratorio: "editar", "Validación de laboratorio": "editar" } })]);
+    h.estado.ip = "10.0.66.66";
+  });
+  afterAll(async () => { await sqlCrudo(`DELETE FROM datos WHERE clave = 'gb_permisos'`); });
+  const base = { ...PAC, doctor: "Dr. Carlos Alonso Gómez Bolaño", doctorId: "alonso", paneles: [], urgente: false, ayuno: false, estado: "Orden recibida", resultados: {} };
+
+  it("3. doble clic o reintento: no se crea la misma solicitud dos veces", async () => {
+    await entrarComo("lab2");
+    expect((await enviar({ ...base, id: "dup-1", examenes: ["Sodio", "Potasio"] })).ok).toBe(true);
+    const r = await enviar({ ...base, id: "dup-2", examenes: ["Potasio", "Sodio"] });
+    expect(r.ok).toBe(false);
+    expect(await C.uno("gb_laboratorio", "dup-2")).toBeNull();
+    // Reenviar la misma (mismo id) no duplica: es la misma orden
+    expect((await enviar({ ...(await leerLab("dup-1")) })).ok).toBe(true);
+    expect((await sqlCrudo(`SELECT count(*)::int n FROM registros WHERE coleccion = 'gb_laboratorio' AND valor->>'pacienteId' = 'plab2'`))[0]!["n"]).toBe(1);
+  });
+
+  it("32. dos personas editan la misma orden: la segunda no pisa a la primera", async () => {
+    await entrarComo("lab2");
+    const o = await leerLab("dup-1");
+    expect((await enviar({ ...o, nota: "Primera edición" })).ok).toBe(true);
+    const r = await enviar({ ...o, nota: "Edición vieja" }); // trae la revisión anterior
+    expect(r.ok).toBe(false);
+    expect((await leerLab("dup-1")).nota).toBe("Primera edición");
+  });
+
+  it("7-9. extracción y recepción firmadas por el servidor; rechazo con causa; una rechazada no se reactiva; nueva extracción", async () => {
+    await entrarComo("lab2");
+    let o = await leerLab("dup-1");
+    expect((await enviar({ ...o, estado: "Muestra pendiente", muestras: [{ id: "m1", tipo: "Sangre", estado: "Extraída", extraidaPor: "Falso", fechaExtraccion: "2000-01-01" }] })).ok).toBe(true);
+    o = await leerLab("dup-1");
+    expect(o.muestras[0]).toMatchObject({ estado: "Extraída", extraidaPor: "Tito Técnico" });
+    expect(o.muestras[0].fechaExtraccion).not.toBe("2000-01-01");
+    expect((await enviar({ ...o, muestras: [{ ...o.muestras[0], estado: "Rechazada" }] })).ok).toBe(false); // sin causa
+    expect((await enviar({ ...o, estado: "Muestra rechazada", motivo: "Hemólisis", muestras: [{ ...o.muestras[0], estado: "Rechazada", causaRechazo: "Hemólisis" }] })).ok).toBe(true);
+    o = await leerLab("dup-1");
+    expect(o.muestras[0]).toMatchObject({ estado: "Rechazada", recibidaPor: "Tito Técnico", causaRechazo: "Hemólisis" });
+    expect((await enviar({ ...o, muestras: [{ ...o.muestras[0], estado: "Aceptada" }] })).ok).toBe(false);
+    expect((await enviar({ ...o, estado: "Muestra aceptada", muestras: [...o.muestras, { id: "m2", tipo: "Sangre", estado: "Aceptada", reemplazaA: "m1" }] })).ok).toBe(true);
+    o = await leerLab("dup-1");
+    expect(o.muestras.map((m: any) => [m.codigo.endsWith("-M1"), m.estado])).toEqual([[true, "Rechazada"], [false, "Aceptada"]]);
+    expect(o.muestras[1].reemplazaA).toBe("m1");
+  });
+
+  it("12-14. valor crítico: alerta persistente; comunicación con medio y receptor; no se cierra sin confirmación; escalamiento", async () => {
+    await entrarComo("lab2");
+    let o = await leerLab("dup-1");
+    expect((await enviar({ ...o, estado: "Pendiente de validación", resultados: { sodio: 118, potasio: 6.8 }, criticos: ["Sodio 118 mEq/l", "Potasio 6.8 mEq/l"] })).ok).toBe(true);
+    o = await leerLab("dup-1");
+    expect(o.alertas.map((a: any) => [a.examen, a.estado])).toEqual([["Sodio 118 mEq/l", "Pendiente de comunicación"], ["Potasio 6.8 mEq/l", "Pendiente de comunicación"]]);
+    const [a1, a2] = o.alertas;
+    // No se borra una alerta mandando la lista vacía
+    expect((await enviar({ ...o, alertas: [] })).ok).toBe(true);
+    o = await leerLab("dup-1");
+    expect(o.alertas).toHaveLength(2);
+    // Cerrar sin comunicar: no
+    expect((await enviar({ ...o, alertas: [{ ...a1, estado: "Cerrada", cierre: { nota: "x" } }, a2] })).ok).toBe(false);
+    // Comunicación sin receptor: no
+    expect((await enviar({ ...o, alertas: [{ ...a1, intentos: [{ id: "i1", medio: "Teléfono" }] }, a2] })).ok).toBe(false);
+    expect((await enviar({ ...o, alertas: [{ ...a1, intentos: [{ id: "i1", medio: "Teléfono", receptor: "Dr. Carlos Alonso", resultado: "Recepción confirmada", por: "Falso" }] }, a2] })).ok).toBe(true);
+    o = await leerLab("dup-1");
+    expect(o.alertas[0]).toMatchObject({ estado: "Recepción confirmada" });
+    expect(o.alertas[0].intentos[0]).toMatchObject({ por: "Tito Técnico", medio: "Teléfono", receptor: "Dr. Carlos Alonso" });
+    expect((await enviar({ ...o, alertas: [{ ...o.alertas[0], estado: "Cerrada", cierre: { nota: "Médico avisado, ajusta tratamiento" } }, o.alertas[1]] })).ok).toBe(true);
+    o = await leerLab("dup-1");
+    expect(o.alertas[0]).toMatchObject({ estado: "Cerrada", cierre: { por: "Tito Técnico" } });
+    // Escalar la que no se pudo comunicar
+    expect((await enviar({ ...o, alertas: [o.alertas[0], { ...o.alertas[1], estado: "Escalada", escalada: { nota: "No contesta el médico: se avisa a Dirección médica" } }] })).ok).toBe(true);
+    o = await leerLab("dup-1");
+    expect(o.alertas[1]).toMatchObject({ estado: "Escalada", escalada: { por: "Tito Técnico" } });
+    expect((await sqlCrudo(`SELECT count(*)::int n FROM registros WHERE coleccion = 'gb_audit' AND valor->>'accion' LIKE 'Laboratorio: valor crítico detectado'`))[0]!["n"]).toBeGreaterThanOrEqual(2);
+  });
+
+  it("27. Dirección general no valida por su cargo; el bacteriólogo con permiso sí", async () => {
+    await entrarComo("dir2");
+    const o = await leerLab("dup-1");
+    expect((await enviar({ ...o, estado: "Validada" })).ok).toBe(false);
+    await entrarComo("bac2");
+    expect((await enviar({ ...(await leerLab("dup-1")), estado: "Publicada" })).ok).toBe(true);
+  });
+
+  it("17. verificación pública del informe por código: auténtico, sin datos clínicos; alterado se detecta", async () => {
+    const o = await leerLab("dup-1");
+    h.jar.clear();
+    const v = await S.verificarInformeLab({ data: { c: o.codigo } });
+    expect(v.ok && v.informe).toMatchObject({ estado: "Auténtico", paciente: "M. M. F.", validador: "Bea Bacterióloga", version: 1 });
+    expect(JSON.stringify(v)).not.toMatch(/118|Sodio|Potasio|Mario/);
+    expect((await S.verificarInformeLab({ data: { c: "LAB-0000000000" } })).ok).toBe(false);
+    await sqlCrudo(`UPDATE registros SET valor = jsonb_set(valor, '{resultados,sodio}', '140') WHERE coleccion = 'gb_laboratorio' AND id = 'dup-1'`);
+    const v2 = await S.verificarInformeLab({ data: { c: o.codigo } });
+    expect(v2.ok && v2.informe.estado).toBe("Alterado");
+  });
+
+  it("borrador: no lo ve el paciente; catálogo: no se borra y guarda historial de cambios", async () => {
+    await entrarComo("lab2");
+    expect((await enviar({ ...base, id: "bor-1", pacienteId: "plab", paciente: "Lucía Laboratorio Ficticia", examenes: ["TSH"], estado: "Borrador" })).ok).toBe(true);
+    h.jar.clear();
+    expect((await S.ingresarPacienteServidor({ data: { usuario: "70707070", codigo: "555000" } })).ok).toBe(true);
+    const r = await S.leerColeccion({ data: { coleccion: "gb_laboratorio" } });
+    expect(r.ok && JSON.parse(r.json).some((x: any) => x.id === "bor-1")).toBe(false);
+    await entrarComo("bac2");
+    const ex = { id: "ex-h", nombre: "Examen historial", codigo: "BIO-998", categoria: "Bioquímica clínica", muestra: "Sangre", tipoResultado: "numerico", activo: true, max: 10 };
+    expect((await S.aplicarCambios({ data: { coleccion: "gb_lab_catalogo", upserts: [JSON.stringify(ex)], borrar: [] } })).ok).toBe(true);
+    expect((await S.aplicarCambios({ data: { coleccion: "gb_lab_catalogo", upserts: [JSON.stringify({ ...ex, max: 12 })], borrar: [] } })).ok).toBe(true);
+    const c = (await C.uno("gb_lab_catalogo", "ex-h")) as any;
+    expect(c.max).toBe(12);
+    expect(c.historial[0]).toMatchObject({ por: "Bea Bacterióloga", antes: { max: 10 } });
+    expect((await S.aplicarCambios({ data: { coleccion: "gb_lab_catalogo", upserts: [], borrar: ["ex-h"] } })).ok).toBe(false);
   });
 });

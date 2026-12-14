@@ -23,7 +23,7 @@ async function cargarCie() {
   return estadoPanel.cacheCie;
 }
 
-function BuscadorCie({ seleccion, onChange }: { seleccion: Cie[]; onChange: (v: Cie[]) => void }) {
+export function BuscadorCie({ seleccion, onChange }: { seleccion: Cie[]; onChange: (v: Cie[]) => void }) {
   const [q, setQ] = useState("");
   const [datos, setDatos] = useState<[string, string][] | null>(estadoPanel.cacheCie);
   const [abierto, setAbierto] = useState(false);
