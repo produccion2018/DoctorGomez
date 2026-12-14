@@ -1100,7 +1100,7 @@ export function LaboratorioTab({ user, log, turnos, inicial }: { user: SessionUs
   const pacDet = detalle ? pacDe(detalle.pacienteId) : undefined;
   return (
     <div className="space-y-6">
-      <div className="pn-card flex gap-1 overflow-x-auto p-1.5">
+      <div className="pn-card flex flex-wrap gap-1 p-1.5">
         {pestanas.map((t) => (
           <button key={t.id} type="button" onClick={() => setPestana(t.id)} className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-2 text-sm font-semibold transition ${pestana === t.id ? "bg-[rgb(var(--acc))] text-white shadow" : "text-muted-foreground hover:bg-secondary"}`}>
             <t.icon className="size-4" /> {t.l}
