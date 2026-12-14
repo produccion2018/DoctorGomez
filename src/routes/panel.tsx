@@ -185,7 +185,7 @@ const TITULOS: Record<Tab, [string, string]> = {
   triage: ["Controles", "Toma de signos vitales y clasificación de pacientes antes de la consulta médica."],
   padron: ["Pacientes", "Padrón de pacientes: datos, cobertura, antecedentes y accesos rápidos."],
   recetas: ["Receta digital", "Recetas con su firma digitalizada, código de verificación y envío por WhatsApp."],
-  laboratorio: ["Laboratorio", "Pedidos, órdenes firmadas y resultados con valores fuera de rango marcados."],
+  laboratorio: ["Laboratorio", "Órdenes, muestras, procesamiento, resultados y validación profesional, con trazabilidad completa."],
   estudios: ["Estudios", "MAPA de 24 horas y monitoreo de presión en casa de todos los pacientes, con su informe."],
   facturacion: ["Facturación", "Comprobantes, cobros por facturar y liquidación de EPS."],
   analitica: ["Analítica y reportes", "Indicadores de la clínica, clínicos y reportes para descargar."],
@@ -347,6 +347,8 @@ function Panel() {
   const TABS_ENF: Tab[] = [
     ...(areaUsuario === "Dirección general" ? (["resumen", "ministerio"] as Tab[]) : []),
     ...Object.entries(MODULO_TAB).filter(([m]) => nivelEnf(m) !== "ninguno").map(([, t]) => t!),
+    // Recepción genera órdenes de laboratorio (solo eso: el resto lo hace el laboratorio)
+    ...(nivelEnf("Recepción") === "editar" && nivelEnf("Laboratorio") === "ninguno" ? (["laboratorio"] as Tab[]) : []),
     "comunicacion" as Tab,
   ];
   // «padron» (enlaces viejos) abre Historia Clínica en la sección Padrón de pacientes

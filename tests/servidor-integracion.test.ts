@@ -4,7 +4,7 @@
  * Todos los datos son ficticios.
  */
 import { PGlite } from "@electric-sql/pglite";
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => {
   const jar = new Map<string, string>();
@@ -801,5 +801,157 @@ describe("Firmas históricas (sellos de la versión a722768, sin campo «k»)", 
     expect(await C.uno("gb_recetas", "hist-rx")).not.toBeNull();
     const v = await verificar("gb_recetas", "hist-rx");
     expect(v.ok && v.estado).toBe("valido");
+  });
+});
+
+describe("Laboratorio: circuito completo, validación y trazabilidad (datos ficticios)", () => {
+  const PAC = { pacienteId: "plab", paciente: "Lucía Laboratorio Ficticia" };
+  const leerLab = async (id: string) => (await C.uno("gb_laboratorio", id)) as Record<string, any>;
+  const enviar = (f: Record<string, unknown>, borrar: string[] = []) => S.aplicarCambios({ data: { coleccion: "gb_laboratorio", upserts: [JSON.stringify(f)], borrar } });
+  beforeAll(async () => {
+    await crearUsuario("lab1", "Tomás Técnico", "personal", "Estudios y laboratorio");
+    await crearUsuario("bac1", "Berta Bacterióloga", "personal", "Estudios y laboratorio");
+    await sqlCrudo(`INSERT INTO datos (clave, valor) VALUES ('gb_permisos', $1::jsonb) ON CONFLICT (clave) DO UPDATE SET valor = EXCLUDED.valor`, [JSON.stringify({ "persona:bac1": { Laboratorio: "editar", "Validación de laboratorio": "editar" } })]);
+    await C.guardar("gb_pacientes", { id: "plab", nombre: PAC.paciente, dni: "70707070", codigo: "555000", estado: "Invitado" });
+    h.estado.ip = "10.0.55.55"; // el portal limita ingresos por IP: este bloque usa la suya
+  });
+  afterAll(async () => { await sqlCrudo(`DELETE FROM datos WHERE clave = 'gb_permisos'`); });
+
+  it("1-2. Recepción genera la orden: número correlativo, código y origen; no puede tocar nada más", async () => {
+    await entrarComo("recep1");
+    const r = await enviar({ id: "lab-o1", ...PAC, doctor: "Dr. Carlos Alonso Gómez Bolaño", doctorId: "alonso", paneles: [], examenes: ["Potasio", "Hemograma completo"], urgente: false, ayuno: true, estado: "Publicada", resultados: { potasio: 9 } });
+    expect(r.ok).toBe(false); // con resultados: no
+    const ok = await enviar({ id: "lab-o1", ...PAC, doctor: "Dr. Carlos Alonso Gómez Bolaño", doctorId: "alonso", paneles: [], examenes: ["Potasio", "Hemograma completo"], urgente: false, ayuno: true, estado: "Publicada", resultados: {} });
+    expect(ok.ok).toBe(true);
+    const o = await leerLab("lab-o1");
+    expect(o.estado).toBe("Orden recibida");
+    expect(o.origen).toBe("Recepción");
+    expect(typeof o.numero).toBe("number");
+    expect(o.codigo).toMatch(/^LAB-[0-9A-F]{10}$/);
+    expect(o.historial[0]).toMatchObject({ estado: "Orden recibida", por: "Rosa Recepción" });
+    // Recepción no modifica ni borra una orden existente
+    expect((await enviar({ ...o, estado: "En procesamiento" })).ok).toBe(false);
+    expect((await enviar(o, ["lab-o1"])).ok).toBe(false);
+    // Sin médico solicitante no se genera
+    expect((await enviar({ id: "lab-o0", ...PAC, paneles: [], examenes: ["Potasio"], urgente: false, ayuno: false, estado: "Orden recibida", resultados: {} })).ok).toBe(false);
+  });
+
+  it("3-7. el técnico recibe muestras (firmadas por el servidor), procesa y carga resultados; no puede validar ni publicar", async () => {
+    await entrarComo("lab1");
+    const o = await leerLab("lab-o1");
+    expect((await enviar({ ...o, estado: "Muestra recibida", muestras: [{ id: "mu1", tipo: "Sangre", estado: "Rechazada", por: "Otro" }] })).ok).toBe(false); // rechazo sin motivo
+    expect((await enviar({ ...o, estado: "Muestra aceptada", muestras: [{ id: "mu1", tipo: "Sangre", estado: "Aceptada", por: "Alguien falso", fecha: "2000-01-01" }] })).ok).toBe(true);
+    let x = await leerLab("lab-o1");
+    expect(x.muestras[0]).toMatchObject({ codigo: `${o.codigo}-M1`, estado: "Aceptada", por: "Tomás Técnico" });
+    expect(x.muestras[0].fecha).not.toBe("2000-01-01");
+    // Una muestra registrada no se borra
+    expect((await enviar({ ...x, muestras: [] })).ok).toBe(false);
+    expect((await enviar({ ...x, estado: "En procesamiento" })).ok).toBe(true);
+    x = await leerLab("lab-o1");
+    const conRes = { ...x, estado: "Pendiente de validación", resultados: { potasio: 6.9 }, resultadosTexto: { "Hemograma completo": "Sin alteraciones" }, criticos: ["Potasio 6.9 mEq/l"], validacion: { por: "falso" }, historial: [] };
+    expect((await enviar(conRes)).ok).toBe(true);
+    x = await leerLab("lab-o1");
+    expect(x.validacion).toBeUndefined(); // lo pone solo el servidor
+    expect(x.historial.map((h: any) => h.estado)).toEqual(expect.arrayContaining(["Orden recibida", "Muestra aceptada", "En procesamiento", "Pendiente de validación"]));
+    // Aviso de valor crítico al médico solicitante
+    const msgs = await sqlCrudo(`SELECT valor FROM registros WHERE coleccion = 'gb_mensajes' AND valor->>'canal' = 'dm:alonso|lab1'`);
+    expect(String(msgs[0]?.["valor"] && (msgs[0]["valor"] as any).texto)).toMatch(/VALOR CRÍTICO.*Potasio 6.9/);
+    // El técnico no valida ni publica, y no borra una orden con resultados
+    expect((await enviar({ ...x, estado: "Validada" })).ok).toBe(false);
+    expect((await enviar({ ...x, estado: "Publicada" })).ok).toBe(false);
+    expect((await enviar(x, ["lab-o1"])).ok).toBe(false);
+    expect((await leerLab("lab-o1")).estado).toBe("Pendiente de validación");
+  });
+
+  it("10 (antes de publicar). el paciente no ve resultados pendientes de validación", async () => {
+    h.jar.clear();
+    expect((await S.ingresarPacienteServidor({ data: { usuario: "70707070", codigo: "555000" } })).ok).toBe(true);
+    const r = await S.leerColeccion({ data: { coleccion: "gb_laboratorio" } });
+    const l = r.ok ? JSON.parse(r.json) : [];
+    expect(l.map((x: any) => [x.id, x.estado])).toEqual([["lab-o1", "En proceso"]]); // ve el estado de su orden…
+    expect(l[0].resultados).toEqual({}); // …pero nunca los resultados sin validar
+    expect(l[0].resultadosTexto).toBeUndefined();
+    expect(l[0].criticos).toBeUndefined();
+  });
+
+  it("8-9. el validador (permiso propio) aprueba con sello verificable y publica; el paciente ve solo lo publicado, sin registro interno", async () => {
+    await entrarComo("bac1");
+    const x = await leerLab("lab-o1");
+    expect((await enviar({ ...x, estado: "Validada" })).ok).toBe(true);
+    let v = await leerLab("lab-o1");
+    expect(v.validacion).toMatchObject({ por: "Berta Bacterióloga", usuarioId: "bac1" });
+    expect(v.sello).toMatchObject({ alg: "HMAC-SHA256", por: "Berta Bacterióloga" });
+    const ver = await S.verificarSello({ data: { coleccion: "gb_laboratorio", id: "lab-o1" } });
+    expect(ver.ok && ver.estado).toBe("valido");
+    expect((await enviar({ ...v, estado: "Publicada" })).ok).toBe(true);
+    v = await leerLab("lab-o1");
+    expect(v.publicada).toMatchObject({ por: "Berta Bacterióloga" });
+    expect(v.validacion.por).toBe("Berta Bacterióloga");
+    h.jar.clear();
+    expect((await S.ingresarPacienteServidor({ data: { usuario: "70707070", codigo: "555000" } })).ok).toBe(true);
+    const r = await S.leerColeccion({ data: { coleccion: "gb_laboratorio" } });
+    const lista = r.ok ? JSON.parse(r.json) : [];
+    expect(lista.map((l: any) => l.id)).toEqual(["lab-o1"]);
+    expect(lista[0].historial).toBeUndefined();
+    expect(lista[0].criticos).toBeUndefined();
+    expect(lista[0].resultados.potasio).toBe(6.9);
+  });
+
+  it("resultado validado: el técnico no lo cambia; el validador lo corrige con motivo, se guarda la versión original y vuelve a validación", async () => {
+    await entrarComo("lab1");
+    const x = await leerLab("lab-o1");
+    expect((await enviar({ ...x, resultados: { potasio: 4.1 } })).ok).toBe(false);
+    await entrarComo("bac1");
+    expect((await enviar({ ...x, resultados: { potasio: 4.1 } })).ok).toBe(false); // sin motivo
+    expect((await enviar({ ...x, resultados: { potasio: 4.1 }, motivo: "Muestra hemolizada: se repitió" })).ok).toBe(true);
+    const c = await leerLab("lab-o1");
+    expect(c.estado).toBe("Pendiente de validación");
+    expect(c.versiones[0]).toMatchObject({ resultados: { potasio: 6.9 }, motivo: "Muestra hemolizada: se repitió", por: "Berta Bacterióloga" });
+    expect(c.versiones[0].validacion.por).toBe("Berta Bacterióloga");
+    expect(c.sello).toBeUndefined();
+    expect(c.validacion).toBeUndefined();
+    // Despublicado: el paciente deja de verlo hasta que se valide de nuevo
+    h.jar.clear();
+    expect((await S.ingresarPacienteServidor({ data: { usuario: "70707070", codigo: "555000" } })).ok).toBe(true);
+    const r = await S.leerColeccion({ data: { coleccion: "gb_laboratorio" } });
+    const l = r.ok ? JSON.parse(r.json) : [];
+    expect(l[0].estado).toBe("En proceso");
+    expect(l[0].resultados).toEqual({});
+  });
+
+  it("sello alterado en la base: se detecta", async () => {
+    await entrarComo("alonso");
+    const x = await leerLab("lab-o1");
+    expect((await enviar({ ...x, estado: "Publicada" })).ok).toBe(true);
+    await sqlCrudo(`UPDATE registros SET valor = jsonb_set(valor, '{resultados,potasio}', '9.9') WHERE coleccion = 'gb_laboratorio' AND id = 'lab-o1'`);
+    const v = await S.verificarSello({ data: { coleccion: "gb_laboratorio", id: "lab-o1" } });
+    expect(v.ok && v.estado).toBe("alterado");
+  });
+
+  it("orden del médico: el solicitante es quien tiene la sesión; sede separada para el personal de otra sede", async () => {
+    await sqlCrudo(`UPDATE usuarios SET totp_ok = true WHERE id = 'alberto'`);
+    await entrarComo("alberto");
+    const r0 = await enviar({ id: "lab-o2", ...PAC, doctor: "Otro Nombre", paneles: [], examenes: ["Creatinina"], urgente: false, ayuno: false, estado: "Orden recibida", resultados: {}, sucursalId: "s2" });
+    expect(r0).toEqual({ ok: true });
+    const o2 = await leerLab("lab-o2");
+    expect(o2).toMatchObject({ doctor: "Dr. Carlos Alberto Gómez Bolaño", doctorId: "alberto", origen: "Médico" });
+    expect(o2.numero).toBeGreaterThan((await leerLab("lab-o1")).numero);
+    await sqlCrudo(`INSERT INTO datos (clave, valor) VALUES ('gb_sucursales', $1::jsonb) ON CONFLICT (clave) DO UPDATE SET valor = EXCLUDED.valor`, [JSON.stringify([{ id: "s1", nombre: "Norte", personal: ["lab1"] }, { id: "s2", nombre: "Sur", personal: [] }])]);
+    await entrarComo("lab1");
+    const r = await S.leerColeccion({ data: { coleccion: "gb_laboratorio" } });
+    expect(r.ok && JSON.parse(r.json).some((l: any) => l.id === "lab-o2")).toBe(false);
+    expect((await enviar({ ...o2, estado: "En procesamiento" })).ok).toBe(false);
+    await sqlCrudo(`DELETE FROM datos WHERE clave = 'gb_sucursales'`);
+  });
+
+  it("catálogo: lo ve el laboratorio; lo administra solo el validador", async () => {
+    const ex = { id: "ex-prueba", nombre: "Examen ficticio", codigo: "BIO-999", categoria: "Bioquímica", muestra: "Sangre", tipoResultado: "numerico", activo: true };
+    await entrarComo("lab1");
+    expect((await S.aplicarCambios({ data: { coleccion: "gb_lab_catalogo", upserts: [JSON.stringify(ex)], borrar: [] } })).ok).toBe(false);
+    await entrarComo("bac1");
+    expect((await S.aplicarCambios({ data: { coleccion: "gb_lab_catalogo", upserts: [JSON.stringify(ex)], borrar: [] } })).ok).toBe(true);
+    await entrarComo("lab1");
+    const r = await S.leerColeccion({ data: { coleccion: "gb_lab_catalogo" } });
+    expect(r.ok && JSON.parse(r.json).map((x: any) => x.id)).toContain("ex-prueba");
   });
 });

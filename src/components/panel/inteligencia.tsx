@@ -7,7 +7,7 @@ import { GRUPOS_NOTIF, NOTIFICACIONES, ACTIVAS_POR_DEFECTO, type CanalNotif, typ
 import { toast } from "sonner";
 import { confirmar as preguntar } from "@/components/confirmar";
 import { Button } from "@/components/ui/button";
-import { ADMINS, refrescarAgendaYCitas, hora12, useDato, KEY_ESTUDIOS, indicacionesTexto, KEY_CONTROLES, KEY_RECETAS, KEY_LAB, KEY_FACTURAS, saldoFactura, KEY_AUTOS, KEY_AUTOS_HECHAS, type Receta, type PedidoLab, type Factura, estadioRenal, KEY_EVOLUCIONES, type Evolucion, type Estudio, type Control, type ValoresEstudio, isoDe, KEY_COBROS, pagadoDe, saldoDe, type Cobro, metodoTxt, type Evento, type SessionUser } from "@/lib/auth-local";
+import { LAB_PUBLICADO, LAB_CERRADO, ADMINS, refrescarAgendaYCitas, hora12, useDato, KEY_ESTUDIOS, indicacionesTexto, KEY_CONTROLES, KEY_RECETAS, KEY_LAB, KEY_FACTURAS, saldoFactura, KEY_AUTOS, KEY_AUTOS_HECHAS, type Receta, type PedidoLab, type Factura, estadioRenal, KEY_EVOLUCIONES, type Evolucion, type Estudio, type Control, type ValoresEstudio, isoDe, KEY_COBROS, pagadoDe, saldoDe, type Cobro, metodoTxt, type Evento, type SessionUser } from "@/lib/auth-local";
 import { nivelDe, type Permisos } from "@/lib/permisos";
 import { AREAS, Avatar, Estado, Interruptor, Kpi, LogFn, Mov, PacienteHC, ROL_ADMIN, Seccion, Tab, Turno, Vacio, descargarExcel, diaLocal, dinero, dxDe, edadDe, esNefro, fechaCorta, fechaDe, fechaHora, hoy, imprimirHtml, inp, nombreCorto, nombresPedidoLab, norm, responder, uid, useDatoSede, usePacientesClinica, waDe } from "./comun";
 
@@ -732,12 +732,12 @@ function calcularAcciones(activas: Record<string, boolean>, d: {
       if (tl) out.push({ key: `ren-${r.id}`, auto: "renovacion", titulo: `Renovar medicación de ${r.paciente}`, detalle: `Receta N° ${r.numero} de hace 25 días`, tipo: "wa", tel: tl, msg: `Hola ${nom(r.paciente)}, se está por terminar su medicación (${r.items.map((i) => i.droga).join(", ")}). ¿Quiere que le preparemos la nueva receta?` });
     });
   if (on("labListo"))
-    d.labs.filter((l) => l.estado === "Resultado" && (l.fechaResultado ?? "").slice(0, 10) >= isoDe(new Date(Date.now() - 3 * 86400000))).forEach((l) => {
+    d.labs.filter((l) => LAB_PUBLICADO.includes(l.estado) && (l.fechaResultado ?? "").slice(0, 10) >= isoDe(new Date(Date.now() - 3 * 86400000))).forEach((l) => {
       const tl = tel(l.paciente);
       if (tl) out.push({ key: `labok-${l.id}`, auto: "labListo", titulo: `Resultados listos: ${l.paciente}`, detalle: "Avisar que están en el portal", tipo: "wa", tel: tl, msg: `Hola ${nom(l.paciente)}, ya están sus resultados de laboratorio. Puede verlos en su portal del Centro HEGO.` });
     });
   if (on("labDemorado"))
-    d.labs.filter((l) => l.estado !== "Resultado" && l.fecha.slice(0, 10) < isoDe(new Date(Date.now() - 7 * 86400000))).forEach((l) => out.push({ key: `labdem-${l.id}`, auto: "labDemorado", titulo: `Laboratorio demorado: ${l.paciente}`, detalle: `Pedido el ${fechaDe(l.fecha)}`, tipo: "alerta", ir: "laboratorio" }));
+    d.labs.filter((l) => !LAB_CERRADO.includes(l.estado) && l.estado !== "Anulada" && l.fecha.slice(0, 10) < isoDe(new Date(Date.now() - 7 * 86400000))).forEach((l) => out.push({ key: `labdem-${l.id}`, auto: "labDemorado", titulo: `Laboratorio demorado: ${l.paciente}`, detalle: `Pedido el ${fechaDe(l.fecha)}`, tipo: "alerta", ir: "laboratorio" }));
   if (on("saldo"))
     d.cobros.filter((c) => saldoDe(c) > 0).forEach((c) => {
       const tl = tel(c.paciente);

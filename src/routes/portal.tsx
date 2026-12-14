@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { activarEscrituraAsistida } from "@/components/panel/comun";
+import { activarEscrituraAsistida, flagExamen, refExamen, imprimirHtml, nombresPedidoLab } from "@/components/panel/comun";
+import { useCatalogoLab, itemsDeOrden, htmlInformeLab } from "@/components/panel/recetas-laboratorio";
 import type { LucideIcon } from "lucide-react";
 import {
   Activity,
@@ -68,6 +69,8 @@ import { KEY_MDPA, GUIAS_MDPA, GUIA_POR_DEFECTO, clasificarDomiciliaria, PROTOCO
 import { GuiaMedicion, Svg, svgSerie } from "@/components/mdpa";
 import { KEY_ESTUDIOS_DX, type EstudioDx } from "@/lib/estudios";
 import {
+  KEY_LAB,
+  type PedidoLab,
   ADMINS,
   ANTECEDENTES,
   KEY_AGENDA,
@@ -137,7 +140,7 @@ export const Route = createFileRoute("/portal")({
 /* Utilidades                                                              */
 /* ===================================================================== */
 
-type Seccion = "inicio" | "turnos" | "mdpa" | "controles" | "medicacion" | "recetas" | "estudios" | "pagos" | "autorizaciones" | "ficha";
+type Seccion = "inicio" | "turnos" | "mdpa" | "controles" | "medicacion" | "recetas" | "laboratorio" | "estudios" | "pagos" | "autorizaciones" | "ficha";
 type Tono = "verde" | "ambar" | "naranja" | "rojo" | "critico" | "azul" | "violeta" | "gris";
 
 /** Secciones visibles pero deshabilitadas para el paciente (preparadas para una etapa futura). */
@@ -150,6 +153,7 @@ const SECCIONES: { id: Seccion; label: string; icon: LucideIcon; grupo: string }
   { id: "controles", label: "Signos vitales", icon: Gauge, grupo: "Mi salud" },
   { id: "medicacion", label: "Medicación", icon: Pill, grupo: "Mi salud" },
   { id: "recetas", label: "Mis recetas", icon: ClipboardList, grupo: "Mi salud" },
+  { id: "laboratorio", label: "Mis estudios de laboratorio", icon: FlaskConical, grupo: "Mi salud" },
   { id: "estudios", label: "Estudios y resultados", icon: FileText, grupo: "Mi salud" },
   { id: "pagos", label: "Mis pagos", icon: Wallet, grupo: "Trámites" },
   { id: "autorizaciones", label: "Autorizaciones", icon: ShieldCheck, grupo: "Trámites" },
@@ -400,6 +404,7 @@ type Ctx = {
   informes: ItemEstudio[];
   cobros: Cobro[];
   recetas: Receta[];
+  labs: PedidoLab[];
   mdpa: MonitoreoMdpa[];
   setMdpa: (fn: (p: MonitoreoMdpa[]) => MonitoreoMdpa[]) => void;
   ir: (s: Seccion) => void;
@@ -422,6 +427,7 @@ function Interior({ paciente, onSalir, vista = false }: { paciente: PacientePort
   const [todosCob] = useDato<Cobro[]>(KEY_COBROS, []);
   const [todosMdpa, setMdpa] = useDato<MonitoreoMdpa[]>(KEY_MDPA, []);
   const [todasR] = useDato<Receta[]>(KEY_RECETAS, []);
+  const [todosLab] = useDato<PedidoLab[]>(KEY_LAB, []);
 
   const id = paciente.id;
   const ctx: Ctx = {
@@ -436,12 +442,13 @@ function Interior({ paciente, onSalir, vista = false }: { paciente: PacientePort
     setMeds,
     estudios: todosE.filter((e) => e.pacienteId === id).sort((a, b) => b.fecha.localeCompare(a.fecha)),
     informes: unificarEstudios(
-      todosE.filter((e) => e.pacienteId === id),
+      todosE.filter((e) => e.pacienteId === id && !e.labPedidoId),
       todosDx.filter((e) => e.pacienteId === id || (!!e.dni && e.dni === paciente.dni)),
       todosDocs.filter((d) => d.pacienteId === id),
     ),
     cobros: todosCob.filter((c) => !c.anulado && (c.pacienteId === id || (!!c.dni && c.dni === paciente.dni))),
     recetas: todasR.filter((r) => r.pacienteId === id && !r.anulada).sort((a, b) => b.fecha.localeCompare(a.fecha)),
+    labs: todosLab.filter((l) => l.pacienteId === id).sort((a, b) => b.fecha.localeCompare(a.fecha)),
     mdpa: todosMdpa.filter((m) => m.pacienteId === id).sort((a, b) => b.creado.localeCompare(a.creado)),
     setMdpa,
     ir: (s) => {
@@ -621,6 +628,7 @@ function Interior({ paciente, onSalir, vista = false }: { paciente: PacientePort
             {sec === "controles" && <Controles ctx={ctx} />}
             {sec === "medicacion" && <Medicacion ctx={ctx} />}
             {sec === "recetas" && <Recetas ctx={ctx} />}
+            {sec === "laboratorio" && <MisLaboratorios ctx={ctx} />}
             {sec === "estudios" && <Estudios ctx={ctx} />}
             {sec === "pagos" && <Pagos ctx={ctx} />}
             {sec === "autorizaciones" && !DESHABILITADAS.includes("autorizaciones") && <Autorizaciones ctx={ctx} />}
@@ -2005,6 +2013,80 @@ function FilaResultado({ e, ctx }: { e: ItemEstudio; ctx: Ctx }) {
         </div>
       )}
       <p className="mt-2 text-[11px] text-muted-foreground">Cargado por {e.informadoPor}</p>
+    </div>
+  );
+}
+
+/* ---------- Mis estudios de laboratorio: solo lo validado y publicado por el laboratorio ---------- */
+function MisLaboratorios({ ctx }: { ctx: Ctx }) {
+  const [catalogo] = useCatalogoLab();
+  const [abierto, setAbierto] = useState<string | null>(null);
+  const publicados = ctx.labs.filter((l) => ["Publicada", "Resultado"].includes(l.estado));
+  const enCurso = ctx.labs.filter((l) => l.estado === "En proceso");
+  const informe = (l: PedidoLab) => imprimirHtml(htmlInformeLab(l, catalogo, { dni: ctx.paciente.dni }));
+  return (
+    <div className="space-y-6">
+      <Titulo icon={FlaskConical} titulo="Mis estudios de laboratorio" sub="Sus resultados validados por el laboratorio de la clínica." desc="Los resultados aparecen aquí cuando un profesional los valida. Puede verlos, imprimirlos o guardarlos en PDF." />
+      {enCurso.length > 0 && (
+        <Tarjeta>
+          <Subtitulo icon={Clock}>Órdenes en proceso</Subtitulo>
+          <ul className="space-y-2">
+            {enCurso.map((l) => (
+              <li key={l.id} className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-slate-50 px-4 py-3 text-sm ring-1 ring-slate-200/70 dark:bg-white/[.04] dark:ring-white/10">
+                <span><b>{nombresPedidoLab(l).slice(0, 4).join(", ")}{nombresPedidoLab(l).length > 4 ? "…" : ""}</b><span className="block text-xs text-muted-foreground">Pedido el {fechaHoraDe(l.fecha)} · {l.doctor}</span></span>
+                <Pastilla tono="azul">En proceso</Pastilla>
+              </li>
+            ))}
+          </ul>
+        </Tarjeta>
+      )}
+      {publicados.length === 0 ? (
+        <Tarjeta><p className="text-sm text-muted-foreground">Todavía no tiene resultados de laboratorio publicados. Cuando el laboratorio los valide, los verá aquí.</p></Tarjeta>
+      ) : (
+        <div className="space-y-4">
+          {publicados.map((l) => {
+            const items = itemsDeOrden(l, catalogo);
+            const abiertoAhora = abierto === l.id || publicados[0]!.id === l.id && abierto === null;
+            const fuera = items.filter((it) => { const v = it.numerico ? l.resultados?.[it.clave] : undefined; return typeof v === "number" && it.ex && flagExamen(it.ex, v) !== "ok"; }).length;
+            return (
+              <Tarjeta key={l.id}>
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <button type="button" onClick={() => setAbierto(abiertoAhora ? "" : l.id)} className="min-w-0 flex-1 text-left">
+                    <p className="font-semibold">{nombresPedidoLab(l).slice(0, 5).join(", ")}{nombresPedidoLab(l).length > 5 ? "…" : ""}</p>
+                    <p className="text-xs text-muted-foreground">Realizado el {fechaHoraDe(l.publicada?.fecha ?? l.fechaResultado ?? l.fecha)} · Pedido por {l.doctor}{l.validacion ? ` · Validado por ${l.validacion.por}` : ""}</p>
+                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {fuera > 0 && <Pastilla tono="ambar">{fuera} fuera de rango</Pastilla>}
+                    <Button size="sm" variant="outline" className="rounded-xl" onClick={() => informe(l)}><Download className="size-4" /> PDF</Button>
+                    <Button size="sm" variant="outline" className="rounded-xl" onClick={() => informe(l)}><Printer className="size-4" /> Imprimir</Button>
+                  </div>
+                </div>
+                {abiertoAhora && (
+                  <div className="mt-4 overflow-x-auto">
+                    <table className="w-full text-sm">
+                      <thead><tr className="text-left text-[11px] uppercase tracking-wider text-muted-foreground"><th className="py-2">Examen</th><th>Resultado</th><th>Valores de referencia</th></tr></thead>
+                      <tbody>
+                        {items.map((it) => {
+                          const v = it.numerico ? l.resultados?.[it.clave] : l.resultadosTexto?.[it.clave.startsWith("tx:") ? it.clave.slice(3) : it.clave] ?? l.resultadosTexto?.[it.nombre];
+                          const f = typeof v === "number" && it.ex ? flagExamen(it.ex, v) : "ok";
+                          return (
+                            <tr key={it.clave} className="border-t border-slate-200/70 dark:border-white/10">
+                              <td className="py-2.5 font-medium">{it.nombre}{l.detalles?.[it.clave]?.obs && <span className="block text-xs font-normal text-muted-foreground">{l.detalles[it.clave]!.obs}</span>}</td>
+                              <td className={f !== "ok" ? "font-semibold text-rose-700 dark:text-rose-300" : ""}>{v ?? "—"} <span className="text-xs font-normal text-muted-foreground">{it.ex?.unidad}</span>{f !== "ok" && <span className="ml-1.5 text-xs">({f === "critico" ? "fuera de rango" : f})</span>}</td>
+                              <td className="text-xs text-muted-foreground">{it.ex ? refExamen(it.ex) : "—"}</td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                    <p className="mt-3 text-xs text-muted-foreground">Los resultados los interpreta su médico. Ante cualquier duda, consúltelo en su próxima cita.</p>
+                  </div>
+                )}
+              </Tarjeta>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

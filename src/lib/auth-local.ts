@@ -574,7 +574,7 @@ const COLECCIONES = [
   "gb_controles", "gb_medicacion", "gb_autorizaciones",
   "gb_facturas", "gb_cobros", "gb_equipo", "gb_cierres", "gb_movs",
   "gb_audit", "gb_mensajes", "gb_documentos", "gb_mdpa", "gb_estudios_dx",
-  "gb_empleados", "gb_nomina", "gb_nomina_param", "gb_prestaciones", "gb_inv_productos", "gb_inv_movimientos", "gb_inv_proveedores", "gb_derivaciones", "gb_ingresos",
+  "gb_empleados", "gb_nomina", "gb_nomina_param", "gb_prestaciones", "gb_inv_productos", "gb_inv_movimientos", "gb_inv_proveedores", "gb_derivaciones", "gb_ingresos", "gb_lab_catalogo",
 ];
 type ConId = { id: string };
 const hayQuien = () => !!sesionActual() || !!localStorage.getItem("gb_sesion_paciente");
@@ -671,6 +671,24 @@ async function enviarCambios(key: string, antes: ConId[], despues: ConId[]) {
     marcas.delete(`${quienEsta()}|${key}`); // se rechazó: se vuelve a bajar todo para descartar el cambio local
     void traerColeccion(key);
   }
+}
+
+/**
+ * Guarda filas en el servidor y vuelve a bajar la colección: así se ve lo que el servidor completó o corrigió
+ * (número de orden, historial, validación). Si el servidor lo rechaza, no queda nada a medias en pantalla.
+ */
+export async function guardarEnColeccion<T extends ConId>(key: string, filas: T[]): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (!(await iniciarBackend())) {
+    const ids = new Set(filas.map((f) => f.id));
+    guardarLocal(key, JSON.stringify([...filas, ...leerDato<ConId[]>(key, []).filter((x) => !ids.has(x.id))]));
+    window.dispatchEvent(new CustomEvent(EVT, { detail: key }));
+    return { ok: true };
+  }
+  const r = await aplicarCambios({ data: { coleccion: key, upserts: filas.map((f) => JSON.stringify(f)), borrar: [] } }).catch((e: Error) => ({ ok: false as const, error: e.message || "Sin conexión" }));
+  if (!r.ok) return r;
+  marcas.delete(`${quienEsta()}|${key}`);
+  await traerColeccion(key);
+  return { ok: true };
 }
 
 /** Borra un registro de una colección en el servidor y confirma que ya no esté (no alcanza con ocultarlo en pantalla). */
@@ -1285,7 +1303,7 @@ export type Derivacion = {
 };
 export const KEY_DERIVACIONES = "gb_derivaciones";
 export type ValoresEstudio = { creatinina?: number; egfr?: number; potasio?: number; urea?: number; proteinuria?: number; hemoglobina?: number; ldl?: number; fevi?: number };
-export type Estudio = { id: string; pacienteId: string; tipo: string; fecha: string; titulo: string; informe: string; valores: ValoresEstudio; cargadoPor: string; creado: string };
+export type Estudio = { id: string; pacienteId: string; tipo: string; fecha: string; titulo: string; informe: string; valores: ValoresEstudio; cargadoPor: string; creado: string; /** Copia de una orden de laboratorio publicada. */ labPedidoId?: string };
 /* ---------- Padrón de pacientes de la clínica ---------- */
 export type PacienteClinica = {
   id: string;
@@ -1433,7 +1451,17 @@ export function codigoRecetaUnico(existentes: { codigo: string }[]): string {
 export const KEY_FIRMAS = "gb_firmas";
 
 /* ---------- Laboratorio ---------- */
-export type EstadoLab = "Pedido" | "En proceso" | "Resultado";
+/** Estados del circuito de laboratorio. «Pedido», «En proceso» y «Resultado» son de los pedidos anteriores (Resultado = ya publicado). */
+export const ESTADOS_LAB = ["Orden recibida", "Muestra pendiente", "Muestra recibida", "Muestra aceptada", "Muestra rechazada", "En procesamiento", "Pendiente de validación", "Corrección solicitada", "Validada", "Publicada", "Anulada"] as const;
+export type EstadoLab = "Pedido" | "En proceso" | "Resultado" | (typeof ESTADOS_LAB)[number];
+/** Ya validado por un profesional: el resultado no se cambia sin dejar la versión anterior. */
+export const LAB_CERRADO: readonly string[] = ["Validada", "Publicada", "Resultado"];
+/** Lo ve el paciente en su portal (Resultado = pedidos anteriores al circuito de validación). */
+export const LAB_PUBLICADO: readonly string[] = ["Publicada", "Resultado"];
+/** Tiene resultados cargados (validados o no). */
+export const labConResultado = (p: { resultados?: Record<string, unknown>; resultadosTexto?: Record<string, unknown> }) => Object.keys(p.resultados ?? {}).length + Object.keys(p.resultadosTexto ?? {}).length > 0;
+export type TransicionLab = { estado: string; por: string; fecha: string; nota?: string };
+export type VersionLab = { resultados: Record<string, number>; resultadosTexto?: Record<string, string>; validacion?: { por: string; fecha: string }; fecha: string; por: string; motivo: string };
 export type PedidoLab = {
   id: string;
   fecha: string;
@@ -1452,8 +1480,66 @@ export type PedidoLab = {
   /** Resultados de esos exámenes (texto libre: valor, unidad o "negativo"). */
   resultadosTexto?: Record<string, string>;
   evolucionId?: string;
+  /** Código de solicitud (lo pone el servidor al crear la orden). */
+  codigo?: string;
+  /** Sede donde se atiende la orden (vacío = sede principal). */
+  sucursalId?: string;
+  /** Cada cambio de estado, con quién y cuándo (lo lleva el servidor). */
+  historial?: TransicionLab[];
+  /** Profesional que validó (lo pone el servidor). */
+  validacion?: { por: string; usuarioId: string; fecha: string };
+  publicada?: { por: string; fecha: string };
+  /** Resultados anteriores a cada corrección de un resultado ya validado (lo lleva el servidor). */
+  versiones?: VersionLab[];
+  /** Motivo al corregir un resultado validado, al rechazar o al pedir corrección. */
+  motivo?: string;
+  /** Número de orden correlativo (lo da el servidor). */
+  numero?: number;
+  /** Quién generó la orden: el médico, Recepción o el propio laboratorio (lo pone el servidor). */
+  origen?: "Médico" | "Recepción" | "Laboratorio";
+  creadoPor?: string;
+  doctorId?: string;
+  /** Muestras de la orden (una orden puede llevar varias). */
+  muestras?: MuestraLab[];
+  /** Detalle de cada resultado (por id de examen): unidad, referencia, método, observación, fecha y responsable. */
+  detalles?: Record<string, DetalleResultadoLab>;
+  /** Exámenes con valores críticos (se avisa al médico solicitante). */
+  criticos?: string[];
+  /** Informes en PDF adjuntos (documentos del paciente). */
+  adjuntos?: { id: string; nombre: string }[];
+  /** Sello del validador (lo pone el servidor al validar). */
+  sello?: { alg: string; k?: string; fecha: string; por: string; usuarioId?: string; huella: string };
 };
 export const KEY_LAB = "gb_laboratorio";
+export type EstadoMuestra = "Pendiente" | "Recibida" | "Aceptada" | "Rechazada";
+export type MuestraLab = { id: string; codigo?: string; tipo: string; estado: EstadoMuestra; examenes?: string[]; fecha?: string; por?: string; obs?: string; motivoRechazo?: string };
+export type DetalleResultadoLab = { nombre: string; tipo: "numerico" | "cualitativo" | "descriptivo"; unidad?: string; ref?: string; metodo?: string; obs?: string; fecha?: string; por?: string; flag?: "alto" | "bajo" | "critico" };
+/* ---------- Catálogo de exámenes del laboratorio (editable desde Laboratorio → Catálogo) ---------- */
+export const KEY_LAB_CATALOGO = "gb_lab_catalogo";
+export const CATEGORIAS_LAB = ["Hematología", "Bioquímica", "Orina", "Parasitología", "Microbiología", "Inmunología", "Serología", "Hormonas", "Coagulación", "Estudios especiales", "Otras prácticas"] as const;
+export type ExamenLab = {
+  id: string;
+  nombre: string;
+  codigo: string;
+  categoria: string;
+  muestra: string;
+  tipoResultado: "numerico" | "cualitativo" | "descriptivo";
+  metodo?: string;
+  unidad?: string;
+  min?: number;
+  max?: number;
+  /** Valores críticos: por debajo / por encima se avisa al médico. */
+  critMin?: number;
+  critMax?: number;
+  /** Valores de referencia en texto (cuando no son un rango numérico). */
+  ref?: string;
+  /** Tiempo estimado de entrega. */
+  tiempo?: string;
+  preparacion?: string;
+  indicaciones?: string;
+  sin?: string[];
+  activo: boolean;
+};
 
 /* ---------- Facturación ---------- */
 export type TipoComprobante = "Factura de venta" | "Cuenta de cobro" | "Recibo de caja" | "Nota crédito" | "Factura B" | "Factura C" | "Recibo"; // los tres últimos: datos viejos

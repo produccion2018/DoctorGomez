@@ -2,9 +2,9 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import { createPortal } from "react-dom";
 import type { LucideIcon } from "lucide-react";
 import { Activity, Accessibility, Apple, Baby, Bone, Brain, BrainCircuit, Dna, Ear, HandHeart, Hospital, PersonStanding, Ribbon, Smile, Sparkle, Venus, Wind, X, ArrowRight, Building2, CalendarDays, Check, ChevronDown, Clock, ConciergeBell, Droplets, Eye, FlaskConical, Headphones, HeartPulse, NotebookPen, Pill, Receipt, ScanLine, Server, Stethoscope, Syringe, UserCog, Crown, Megaphone, MessagesSquare } from "lucide-react";
-import { type TipoMuestra } from "@/data/examenes";
+import { type TipoMuestra, EXAMENES, buscarExamenes, normExamen } from "@/data/examenes";
 import { buscarMedicamentos, type Medicamento as MedCatalogo } from "@/data/medicamentos";
-import { ADMINS, profesionalesAgenda, hora12, bloquesDe, horasDeBloque, useDato, leerDato, agendaDe, KEY_AGENDA, KEY_PACIENTES, SUCURSAL_PRINCIPAL, agendaEnSucursal, type Sucursal, KEY_PAPELERA, type ItemPapelera, nombrePropio, limpiarDoc, clasificarPresion, KEY_PADRON, type PacienteClinica, type Receta, type PedidoLab, type EstadoLab, type Factura, type NotaEnfermeria, type Triage, type Evolucion, isoDe, type Agendas, type PacientePortal, type Evento, type SessionUser } from "@/lib/auth-local";
+import { type ExamenLab, ADMINS, profesionalesAgenda, hora12, bloquesDe, horasDeBloque, useDato, leerDato, agendaDe, KEY_AGENDA, KEY_PACIENTES, SUCURSAL_PRINCIPAL, agendaEnSucursal, type Sucursal, KEY_PAPELERA, type ItemPapelera, nombrePropio, limpiarDoc, clasificarPresion, KEY_PADRON, type PacienteClinica, type Receta, type PedidoLab, type EstadoLab, type Factura, type NotaEnfermeria, type Triage, type Evolucion, isoDe, type Agendas, type PacientePortal, type Evento, type SessionUser } from "@/lib/auth-local";
 import { DOCTORS, ESPECIALIDADES } from "@/data/clinic";
 import { ESPECIALIDADES_CONSULTA, sugerirFrase } from "@/data/sugerencias";
 import fotoAlberto from "@/assets/doctor-alberto.jpg";
@@ -1054,6 +1054,17 @@ export const ESTADO_LAB: Record<EstadoLab, string> = {
   Pedido: "bg-amber-100 text-amber-800 ring-amber-200",
   "En proceso": "bg-sky-100 text-sky-800 ring-sky-200",
   Resultado: "bg-emerald-100 text-emerald-800 ring-emerald-200",
+  "Orden recibida": "bg-amber-100 text-amber-800 ring-amber-200",
+  "Muestra pendiente": "bg-amber-100 text-amber-800 ring-amber-200",
+  "Muestra recibida": "bg-sky-100 text-sky-800 ring-sky-200",
+  "Muestra aceptada": "bg-sky-100 text-sky-800 ring-sky-200",
+  "Muestra rechazada": "bg-red-100 text-red-800 ring-red-200",
+  "En procesamiento": "bg-sky-100 text-sky-800 ring-sky-200",
+  "Pendiente de validación": "bg-violet-100 text-violet-800 ring-violet-200",
+  "Corrección solicitada": "bg-orange-100 text-orange-800 ring-orange-200",
+  Validada: "bg-teal-100 text-teal-800 ring-teal-200",
+  Publicada: "bg-emerald-100 text-emerald-800 ring-emerald-200",
+  Anulada: "bg-slate-100 text-slate-600 ring-slate-200",
 };
 
 /* ═══════════════════════ PAGOS Y FACTURACIÓN ═══════════════════════ */
@@ -1374,4 +1385,79 @@ export function activarEscrituraAsistida(): () => void {
     document.removeEventListener("change", alConfirmar, true);
     lista.remove();
   };
+}
+
+/* ═══════════════════════ CATÁLOGO BASE DEL LABORATORIO ═══════════════════════
+ * Se arma con lo que ya usaba la clínica (determinaciones con rangos + catálogo de exámenes de Colombia).
+ * Es el punto de partida: desde Laboratorio → Catálogo se agregan, editan y desactivan prácticas sin tocar el código. */
+const CATEGORIA_DE_GRUPO: Record<string, string> = {
+  "Hematología": "Hematología", "Glucosa y diabetes": "Bioquímica", "Función renal y electrolitos": "Bioquímica", "Perfil lipídico": "Bioquímica",
+  "Hígado y páncreas": "Bioquímica", "Corazón y músculo": "Bioquímica", "Gases y medio interno": "Bioquímica", "Niveles de medicamentos": "Estudios especiales",
+  "Inflamación e infección": "Bioquímica", "Hierro y vitaminas": "Bioquímica", "Coagulación": "Coagulación", "Tiroides y hormonas": "Hormonas",
+  "Marcadores tumorales": "Estudios especiales", "Inmunología y reumatología": "Inmunología", "Serologías e infecciosas": "Serología",
+  "Orina": "Orina", "Materia fecal": "Parasitología", "Cultivos y microbiología": "Microbiología", "Otras muestras": "Otras prácticas",
+};
+/** Valores críticos de partida (se ajustan en Laboratorio → Configuración). */
+export const CRITICOS_BASE: Record<string, { critMin?: number; critMax?: number }> = {
+  potasio: { critMin: 2.8, critMax: 6.2 }, sodio: { critMin: 120, critMax: 160 }, glucemia: { critMin: 50, critMax: 400 }, hemoglobina: { critMin: 7, critMax: 20 },
+  plaquetas: { critMin: 20, critMax: 1000 }, leucocitos: { critMin: 2, critMax: 30 }, calcio: { critMin: 6.5, critMax: 13 }, inr: { critMax: 5 }, creatinina: { critMax: 10 }, troponina: { critMax: 100 },
+};
+/** Prácticas que son un conjunto de valores o un informe (no un solo número). */
+const ES_DESCRIPTIVO = /^(hemograma|perfil|extendido|gota gruesa|electroforesis|coprol|copros|urocultivo|uroan|cultivo|antibiograma|gram\b|koh|citolog|espermograma|parcial de orina)/i;
+const ES_CUALITATIVO = /^(grupo sangu|prueba de embarazo|hcg cualitativa|test de|vdrl|rpr|antigeno|antígeno|prueba rapida|prueba rápida)/i;
+const tipoPorGrupo = (g: string, nombre = ""): ExamenLab["tipoResultado"] => ES_DESCRIPTIVO.test(nombre) ? "descriptivo" : ES_CUALITATIVO.test(nombre) ? "cualitativo" : (["Serologías e infecciosas"].includes(g) ? "cualitativo" : ["Orina", "Materia fecal", "Cultivos y microbiología", "Otras muestras"].includes(g) ? "descriptivo" : "numerico");
+const slugLab = (s: string) => s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 60);
+/** Determinaciones de los paneles cuyo nombre no coincide directo con el del catálogo (para no duplicarlas). */
+const EQUIVALE: Record<string, string> = { acido_urico: "Ácido úrico", calcio: "Calcio total", ast: "Aspartato aminotransferasa (AST/TGO)", alt: "Alanina aminotransferasa (ALT/TGP)", troponina: "Troponina" };
+let catalogoBaseMemo: ExamenLab[] | null = null;
+export function catalogoLabBase(): ExamenLab[] {
+  if (catalogoBaseMemo) return catalogoBaseMemo;
+  const usados = new Set<string>();
+  const out: ExamenLab[] = [];
+  const cuenta: Record<string, number> = {};
+  const codigo = (cat: string) => { cuenta[cat] = (cuenta[cat] ?? 0) + 1; return `${slugLab(cat).slice(0, 3).toUpperCase()}-${String(cuenta[cat]).padStart(3, "0")}`; };
+  for (const p of PANELES_LAB) for (const d of p.det) {
+    if (out.some((x) => x.id === d.id)) continue;
+    const ex = (EQUIVALE[d.id] ? EXAMENES.find((e) => e.nombre === EQUIVALE[d.id]) : undefined) ?? buscarExamenes(d.nombre, { max: 1 })[0];
+    if (ex) usados.add(normExamen(ex.nombre));
+    const cat = ex ? (CATEGORIA_DE_GRUPO[ex.grupo] ?? "Bioquímica") : p.id === "hemograma" ? "Hematología" : "Bioquímica";
+    out.push(JSON.parse(JSON.stringify({ id: d.id, nombre: d.nombre, codigo: codigo(cat), categoria: cat, muestra: ex?.muestra ?? "Sangre", tipoResultado: "numerico", unidad: d.unidad, min: d.min, max: d.max, ...CRITICOS_BASE[d.id], sin: ex ? [ex.nombre, ...ex.sin] : [], tiempo: "24 horas", activo: true })) as ExamenLab);
+  }
+  for (const e of EXAMENES) {
+    if (usados.has(normExamen(e.nombre))) continue;
+    const cat = CATEGORIA_DE_GRUPO[e.grupo] ?? "Otras prácticas";
+    const id = slugLab(e.nombre);
+    if (out.some((x) => x.id === id)) continue;
+    out.push(JSON.parse(JSON.stringify({ id, nombre: e.nombre, codigo: codigo(cat), categoria: e.remision ? "Estudios especiales" : cat, muestra: e.muestra, tipoResultado: tipoPorGrupo(e.grupo, e.nombre), sin: e.sin, tiempo: e.remision ? "3 a 8 días (laboratorio de referencia)" : "24 a 48 horas", indicaciones: e.nota, activo: true })) as ExamenLab);
+  }
+  catalogoBaseMemo = out;
+  return out;
+}
+/** Marca de un resultado numérico frente al catálogo: crítico, alto, bajo u ok. */
+export function flagExamen(e: Pick<ExamenLab, "min" | "max" | "critMin" | "critMax">, v: number): "critico" | "alto" | "bajo" | "ok" {
+  if ((e.critMin !== undefined && v < e.critMin) || (e.critMax !== undefined && v > e.critMax)) return "critico";
+  if (e.max !== undefined && v > e.max) return "alto";
+  if (e.min !== undefined && v < e.min) return "bajo";
+  return "ok";
+}
+export const refExamen = (e: Pick<ExamenLab, "min" | "max" | "unidad" | "ref">) =>
+  e.ref?.trim() ? e.ref : e.min !== undefined && e.max !== undefined ? `${e.min} – ${e.max} ${e.unidad ?? ""}`.trim() : e.max !== undefined ? `Hasta ${e.max} ${e.unidad ?? ""}`.trim() : e.min !== undefined ? `Desde ${e.min} ${e.unidad ?? ""}`.trim() : "—";
+/** Búsqueda predictiva en el catálogo (desde 3 letras): nombre, código o sinónimo, sin tildes. */
+export function buscarEnCatalogo(cat: ExamenLab[], q: string, max = 10): ExamenLab[] {
+  const t = slugLab(q).replace(/_/g, " ");
+  if (t.length < 3) return [];
+  const pal = t.split(" ");
+  const conDigito = /\d/.test(t);
+  const puntaje = (e: ExamenLab) => {
+    const nom = slugLab(e.nombre).replace(/_/g, " ");
+    const sin = (e.sin ?? []).map((x) => slugLab(x).replace(/_/g, " "));
+    const cod = slugLab(e.codigo).replace(/_/g, " ");
+    if (conDigito && cod.startsWith(t)) return 6; // «HEM-014»: búsqueda por código
+    if (nom.startsWith(t)) return 5;
+    if (sin.some((x) => x.startsWith(t))) return 4;
+    if ([nom, ...sin].some((x) => x.split(" ").some((w) => w.startsWith(pal[0] ?? "")) && pal.every((p) => x.includes(p)))) return 3;
+    if ([nom, ...sin].some((x) => x.includes(t))) return 2;
+    return cod.startsWith(t) ? 1 : 0;
+  };
+  return cat.filter((e) => e.activo).map((e) => ({ e, p: puntaje(e) })).filter((x) => x.p > 0).sort((a, b) => b.p - a.p || a.e.nombre.localeCompare(b.e.nombre)).slice(0, max).map((x) => x.e);
 }

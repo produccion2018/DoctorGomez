@@ -10,6 +10,7 @@ export const MODULOS = [
   "Historias clínicas",
   "Recetas",
   "Laboratorio",
+  "Validación de laboratorio",
   "Estudios",
   "Finanzas",
   "Facturación",
@@ -41,7 +42,7 @@ export const SEED_PERMISOS: Permisos = {
   "Enfermería": mk({ "Enfermería – Triage": "editar", Turnos: "ver", Pacientes: "ver", "Historias clínicas": "ver", Estudios: "ver", Laboratorio: "ver", Inventario: "editar" }),
   "Cardiología": mk({ Turnos: "ver", Pacientes: "ver", "Historias clínicas": "ver", Estudios: "editar", "Asistente IA": "ver" }),
   "Nefrología": mk({ Turnos: "ver", Pacientes: "ver", "Historias clínicas": "ver", Estudios: "editar", "Asistente IA": "ver" }),
-  "Estudios y laboratorio": mk({ Turnos: "ver", Pacientes: "ver", Estudios: "editar", "Asistente IA": "ver" }),
+  "Estudios y laboratorio": mk({ Turnos: "ver", Pacientes: "ver", Estudios: "editar", Laboratorio: "editar", "Asistente IA": "ver" }),
   "Diagnóstico por imágenes": mk({ Turnos: "ver", Pacientes: "ver", Estudios: "editar", "Asistente IA": "ver" }),
   "Farmacia e insumos": mk({ Inventario: "editar", Finanzas: "ver", Reportes: "ver" }),
   "Administración": mk({ "Recepción": "editar", Turnos: "editar", Pacientes: "ver", Finanzas: "ver", Inventario: "ver", Reportes: "ver", "Asistente IA": "ver" }),
@@ -75,6 +76,8 @@ export const MODULO_COLECCION: Record<string, { ver: string[]; editar: string[] 
   gb_recetas: { ver: ["Recetas", "Historias clínicas"], editar: ["Recetas"] },
   gb_laboratorio: { ver: ["Laboratorio", "Estudios", "Historias clínicas"], editar: ["Laboratorio"] },
   gb_estudios: { ver: ["Estudios", "Historias clínicas"], editar: ["Estudios"] },
+  /** Catálogo de exámenes del laboratorio: lo usan el laboratorio, los médicos y Recepción; lo administran los validadores. */
+  gb_lab_catalogo: { ver: ["Laboratorio", "Historias clínicas", "Recepción", "Validación de laboratorio"], editar: ["Validación de laboratorio"] },
   /** Estudios diagnósticos de la historia clínica (MAPA y los que se integren después). */
   gb_estudios_dx: { ver: ["Historias clínicas", "Estudios"], editar: ["Historias clínicas", "Estudios"] },
   gb_autorizaciones: { ver: ["Pacientes", "Facturación", "Portal del paciente"], editar: ["Pacientes", "Facturación", "Portal del paciente"] },

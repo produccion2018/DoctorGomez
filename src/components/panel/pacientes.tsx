@@ -6,7 +6,7 @@ import { Sparkles, Loader2, Upload, Phone, Activity, AlertTriangle, PenLine, Sca
 import { toast } from "sonner";
 import { confirmar as preguntar } from "@/components/confirmar";
 import { Button } from "@/components/ui/button";
-import { ADMINS, profesionalesAgenda, hora12, useDato, leerDato, nuevoCodigo, nuevoId, KEY_AGENDA, KEY_PACIENTES, KEY_AUT, TIPOS_AUT, ETAPAS_ORDEN, type EtapaOrden, TIPOS_ESTUDIO, KEY_ESTUDIOS, invitarPortalPorCorreo, KEY_DOCUMENTOS, type DocumentoPaciente, ahoraClinica, yaPaso, GRACIA_CITA_MIN, KEY_PAPELERA, type ItemPapelera, nombrePropio, limpiarDoc, KEY_CONTROLES, clasificarPresion, ANTECEDENTES, KEY_PADRON, KEY_RECETAS, KEY_FIRMAS, KEY_LAB, KEY_FACTURAS, siglaComp, TIPOS_DOC, type PacienteClinica, type Receta, type PedidoLab, type Factura, KEY_MEDICACION, KEY_EVOLUCIONES, KEY_TRIAGE, KEY_NOTAS_ENF, type NotaEnfermeria, type Triage, type Evolucion, type Medicamento, type Estudio, type Control, type ValoresEstudio, isoDe, KEY_COBROS, pagadoDe, saldoDe, type Cobro, type Agendas, type Autorizacion, type EstadoAcceso, type EstadoAut, type PacientePortal, type SessionUser, TIPOS_USUARIO_RIPS, faltanParaRips, KEY_INGRESOS, PORTALES_AFILIACION, type Ingreso, type VerificacionAfiliacion } from "@/lib/auth-local";
+import { LAB_CERRADO, ADMINS, profesionalesAgenda, hora12, useDato, leerDato, nuevoCodigo, nuevoId, KEY_AGENDA, KEY_PACIENTES, KEY_AUT, TIPOS_AUT, ETAPAS_ORDEN, type EtapaOrden, TIPOS_ESTUDIO, KEY_ESTUDIOS, invitarPortalPorCorreo, KEY_DOCUMENTOS, type DocumentoPaciente, ahoraClinica, yaPaso, GRACIA_CITA_MIN, KEY_PAPELERA, type ItemPapelera, nombrePropio, limpiarDoc, KEY_CONTROLES, clasificarPresion, ANTECEDENTES, KEY_PADRON, KEY_RECETAS, KEY_FIRMAS, KEY_LAB, KEY_FACTURAS, siglaComp, TIPOS_DOC, type PacienteClinica, type Receta, type PedidoLab, type Factura, KEY_MEDICACION, KEY_EVOLUCIONES, KEY_TRIAGE, KEY_NOTAS_ENF, type NotaEnfermeria, type Triage, type Evolucion, type Medicamento, type Estudio, type Control, type ValoresEstudio, isoDe, KEY_COBROS, pagadoDe, saldoDe, type Cobro, type Agendas, type Autorizacion, type EstadoAcceso, type EstadoAut, type PacientePortal, type SessionUser, TIPOS_USUARIO_RIPS, faltanParaRips, KEY_INGRESOS, PORTALES_AFILIACION, type Ingreso, type VerificacionAfiliacion } from "@/lib/auth-local";
 import { AREAS_MEDICAS } from "@/lib/permisos";
 import { Avatar, COLOR_NOTA, Campo, ChipsSignos, DET_TODAS, ESTADO_FACT, ESTADO_LAB, Estadito, Kpi, LogFn, Modal, NOMBRES_ESPECIALIDADES, PacienteHC, SecCarpeta, Seccion, Tab, Turno, Vacio, aMinutos, calcularImc, diaLocal, datosMedico, dinero, dxDe, edadDe, esAreaMedica, esNefro, especialidadDe, estadoPanel, fechaCorta, fechaDe, fechaHora, flagDe, horaDeIso, hoy, htmlReceta, imprimirHtml, iniciales, inp, limpiarTextoNota, nombreCorto, nombresPedidoLab, norm, num, responder, usePacientesClinica, useVerMas, waDe } from "./comun";
 import { EstudiosHC, MonitoreoMdpaPanel } from "./estudios";
@@ -1286,7 +1286,7 @@ function HistorialAtenciones({ p, turnos }: { p: PacienteHC; turnos: Turno[] }) 
       detalle: <>{lineaDato("Resultado / informe", e.informe || "Sin informe cargado")}</>,
     })),
     ...labs.filter((l) => esDe(l.pacienteId)).map((l) => ({
-      id: `l-${l.id}`, f: l.fecha, tipo: "Estudios", titulo: `Laboratorio · ${nombresPedidoLab(l).slice(0, 3).join(", ")}${nombresPedidoLab(l).length > 3 ? "…" : ""}`, quien: l.doctor, estado: { t: l.estado, c: l.estado === "Resultado" ? "est-atendido" : "est-programado" },
+      id: `l-${l.id}`, f: l.fecha, tipo: "Estudios", titulo: `Laboratorio · ${nombresPedidoLab(l).slice(0, 3).join(", ")}${nombresPedidoLab(l).length > 3 ? "…" : ""}`, quien: l.doctor, estado: { t: l.estado, c: ["Resultado", "Publicada", "Validada"].includes(l.estado) ? "est-atendido" : "est-programado" },
       detalle: <>{lineaDato("Exámenes solicitados", nombresPedidoLab(l).join(", "))}{Object.keys(l.resultadosTexto ?? {}).length > 0 && lineaDato("Resultados de exámenes", Object.entries(l.resultadosTexto!).map(([k, v]) => `${k}: ${v}`).join(" · "))}{Object.keys(l.resultados ?? {}).length > 0 && lineaDato("Resultados", Object.entries(l.resultados).map(([k, v]) => `${k}: ${v}`).join(" · "))}{lineaDato("Nota", l.nota)}</>,
     })),
     ...recetas.filter((r) => !r.anulada && esDe(r.pacienteId)).map((r) => ({
@@ -1717,7 +1717,7 @@ function CarpetaPaciente({ p, user, log, turnos, abrir, onEditar, soloLectura = 
 
           {sec === "laboratorio" && (
             <>
-              <SeguimientoLab labs={labs} />
+              <SeguimientoLab labs={labs.filter((l) => LAB_CERRADO.includes(l.estado))} />
               <Cab t="Laboratorio" s="Pedidos y resultados con valores fuera de rango" accion={<Button size="sm" className="rounded-xl" onClick={() => abrir("laboratorio", p.id)}><Plus className="size-3.5" /> Nuevo pedido</Button>} />
               {labs.length === 0 ? <Vacio icon={FlaskConical} texto="Sin pedidos de laboratorio." /> : (
                 <ul className="space-y-3">

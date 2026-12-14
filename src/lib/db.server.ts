@@ -156,6 +156,12 @@ export async function db(): Promise<Sql> {
         visto timestamptz NOT NULL DEFAULT now(),
         PRIMARY KEY (sala, de)
       )`;
+      // Una sola vez: el área «Estudios y laboratorio» trabaja en el módulo Laboratorio (antes no tenía acceso; no se pisa si ya lo tenía)
+      await sql`WITH m AS (
+        INSERT INTO registros (coleccion, id, valor) VALUES ('gb_sistema', 'lab-permiso-area-20261214', '{"motivo":"Área de laboratorio con acceso al módulo Laboratorio"}'::jsonb)
+        ON CONFLICT (coleccion, id) DO NOTHING RETURNING 1
+      ) UPDATE datos SET valor = jsonb_set(valor, '{"Estudios y laboratorio","Laboratorio"}', '"editar"')
+        WHERE clave = 'gb_permisos' AND COALESCE(valor->'Estudios y laboratorio'->>'Laboratorio', 'ninguno') = 'ninguno' AND valor ? 'Estudios y laboratorio' AND EXISTS (SELECT 1 FROM m)`;
       // Una sola vez (14/12/2026, pedido de la Dirección): se borra la verificación en dos pasos del Dr. Carlos Alonso para que vuelva a escanear el QR
       await sql`WITH m AS (
         INSERT INTO registros (coleccion, id, valor) VALUES ('gb_sistema', 'reset-2fa-alonso-20261214', '{"motivo":"Restablecer verificación en dos pasos del Dr. Carlos Alonso"}'::jsonb)

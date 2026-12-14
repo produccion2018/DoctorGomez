@@ -11,12 +11,12 @@ import { medicamentoPorNombre, MEDICAMENTOS as MEDICAMENTOS_CAT, type Medicament
 import { toast } from "sonner";
 import { confirmar as preguntar } from "@/components/confirmar";
 import { Button } from "@/components/ui/button";
-import { ADMINS, hora12, profesionalesAgenda, useDato, ahoraClinica, yaPaso, GRACIA_CITA_MIN, KEY_DERIVACIONES, type Derivacion, KEY_PADRON, ANTECEDENTES, type PacienteClinica, type AntecedentesHC, type CirugiaHC, nuevoId, KEY_AGENDA, KEY_ESTUDIOS, KEY_DOCUMENTOS, CATEGORIAS_DOC, subirDocumento, abrirDocumento, codigoReceta, codigoRecetaUnico, tokenVerificacion, exportarPaciente, borrarDocumento, type DocumentoPaciente, nombrePropio, KEY_CONTROLES, clasificarPresion, KEY_RECETAS, KEY_FIRMAS, KEY_LAB, type Receta, type ItemReceta, type PedidoLab, KEY_MEDICACION, KEY_EVOLUCIONES, KEY_TRIAGE, KEY_NOTAS_ENF, type NotaEnfermeria, type Triage, type NivelTriage, type Evolucion, type Medicamento, type Estudio, type Control, isoDe, type Agendas, type SessionUser } from "@/lib/auth-local";
+import { LAB_CERRADO, ADMINS, hora12, profesionalesAgenda, useDato, ahoraClinica, yaPaso, GRACIA_CITA_MIN, KEY_DERIVACIONES, type Derivacion, KEY_PADRON, ANTECEDENTES, type PacienteClinica, type AntecedentesHC, type CirugiaHC, nuevoId, KEY_AGENDA, KEY_ESTUDIOS, KEY_DOCUMENTOS, CATEGORIAS_DOC, subirDocumento, abrirDocumento, codigoReceta, codigoRecetaUnico, tokenVerificacion, exportarPaciente, borrarDocumento, type DocumentoPaciente, nombrePropio, KEY_CONTROLES, clasificarPresion, KEY_RECETAS, KEY_FIRMAS, KEY_LAB, type Receta, type ItemReceta, type PedidoLab, KEY_MEDICACION, KEY_EVOLUCIONES, KEY_TRIAGE, KEY_NOTAS_ENF, type NotaEnfermeria, type Triage, type NivelTriage, type Evolucion, type Medicamento, type Estudio, type Control, isoDe, type Agendas, type SessionUser } from "@/lib/auth-local";
 import { listaAlergias, ACCIONES_ENF, AccionEnf, Avatar, BuscadorMedicamento, COLOR_NOTA, Campo, ChipsSignos, Cie, EstadoNota, GrillaSignos, Kpi, LogFn, Modal, NOMBRES_ESPECIALIDADES, PacienteHC, SIN_ESPECIALIDAD, Seccion, type Tab, TONO_HC, TextoPredictivo, Turno, Vacio, calcularImc, datosMedico, diaLocal, dxDe, edadDe, especialidadDe, estadoPanel, sugerirEspecialidad, fechaCorta, fechaDe, fechaHora, fueraDeRango, horaDeIso, htmlReceta, imprimirHtml, iniciales, inp, limpiarTextoNota, nombreCorto, norm, num, puede, usePacientesClinica, useVerMas } from "./comun";
 import { VentanaRegistroEnf, VentanaSignos } from "./enfermeria";
 import { EstudiosHC, MonitoreoMdpaPanel } from "./estudios";
 import { PadronTab, estadoVivo, turnoDePaciente } from "./pacientes";
-import { SeguimientoLab } from "./recetas-laboratorio";
+import { SeguimientoLab, LabsDePaciente } from "./recetas-laboratorio";
 
 async function cargarCie() {
   if (!estadoPanel.cacheCie) estadoPanel.cacheCie = (await import("@/data/cie10.json")).default as [string, string][];
@@ -1247,7 +1247,8 @@ export function FichaHC({
       )}
 
       <DocumentosPaciente p={p} user={user} log={log} soloLectura={soloLectura} compacto />
-      {labsHC.some((l) => Object.keys(l.resultados ?? {}).length) && <SeguimientoLab labs={labsHC} />}
+      <LabsDePaciente labs={labsHC} dni={p.dni} log={log} />
+      {labsHC.some((l) => LAB_CERRADO.includes(l.estado) && Object.keys(l.resultados ?? {}).length) && <SeguimientoLab labs={labsHC.filter((l) => LAB_CERRADO.includes(l.estado))} />}
 
       <RegistrarEnHC p={p} user={user} log={log} turnos={turnosHC} pacientes={pacientesHC.length ? pacientesHC : [p]} puede={notasEnf && !soloLectura} />
 
@@ -2154,7 +2155,7 @@ function FormEvolucion({ p, user, onGuardar, onCancelar, tallaPrevia, triage }: 
     }
     const labs = estudiosSel.filter((x) => x.tipo === "Laboratorio clínico").map((x) => x.nombre);
     if (labs.length) {
-      const ped = JSON.parse(JSON.stringify({ id: nuevoId(), fecha: ahora, pacienteId: p.id, paciente: p.nombre, doctor: user.nombre, paneles: [], examenes: labs, urgente: false, ayuno: labs.some((x) => /gluc|glic|lip|colest|triglic|perfil/i.test(x)), estado: "Pedido", resultados: {}, nota: `Solicitado en la consulta${servicio.trim() ? ` de ${servicio.trim()}` : ""}`, evolucionId: id })) as PedidoLab;
+      const ped = JSON.parse(JSON.stringify({ id: nuevoId(), fecha: ahora, pacienteId: p.id, paciente: p.nombre, doctor: user.nombre, paneles: [], examenes: labs, urgente: false, ayuno: labs.some((x) => /gluc|glic|lip|colest|triglic|perfil/i.test(x)), estado: "Orden recibida", resultados: {}, nota: `Solicitado en la consulta${servicio.trim() ? ` de ${servicio.trim()}` : ""}`, evolucionId: id })) as PedidoLab;
       setPedidosLab((prev) => [ped, ...prev]);
     }
     const ev = JSON.parse(

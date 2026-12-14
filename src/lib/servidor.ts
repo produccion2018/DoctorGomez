@@ -1035,6 +1035,20 @@ export const leerColeccion = createServerFn({ method: "GET" })
       else filas = [];
       // Estudios diagnósticos (MAPA, Holter, eco…): el paciente los ve recién cuando el médico los informó, nunca los anulados
       if (data.coleccion === "gb_estudios_dx") filas = filas.filter((e) => e["informadoPor"] && !e["anulado"]).map(({ auditoria: _a, ...e }) => e);
+      // Laboratorio: el paciente ve solo lo validado y publicado, sin el registro interno del laboratorio
+      // Lo no publicado: solo el estado de la orden (nunca resultados sin validar)
+      if (data.coleccion === "gb_laboratorio")
+        filas = filas.map((l) => {
+          if (["Publicada", "Resultado"].includes(String(l["estado"]))) {
+            const { historial: _h, versiones: _v, motivo: _m, criticos: _c, muestras: _mu, ...pub } = l;
+            return pub as typeof l;
+          }
+          return { id: l.id, pacienteId: l["pacienteId"], paciente: l["paciente"], fecha: l["fecha"], doctor: l["doctor"], numero: l["numero"], codigo: l["codigo"], paneles: l["paneles"] ?? [], examenes: l["examenes"] ?? [], urgente: l["urgente"], ayuno: l["ayuno"], estado: l["estado"] === "Anulada" ? "Anulada" : "En proceso", resultados: {} } as typeof l;
+        });
+      if (data.coleccion === "gb_estudios" && filas.some((e) => e["labPedidoId"])) {
+        const publicados = new Set((await c.leer("gb_laboratorio")).filter((l) => l["pacienteId"] === q.id && ["Publicada", "Resultado"].includes(String(l["estado"]))).map((l) => l.id));
+        filas = filas.filter((e) => !e["labPedidoId"] || publicados.has(String(e["labPedidoId"])));
+      }
     }
     filas = sinDocs(filas);
     if (typeof data.pagina === "number" && data.pagina >= 0) {
@@ -1119,7 +1133,10 @@ export const aplicarCambios = createServerFn({ method: "POST" })
     }
 
     if (q.tipo === "staff") {
-      if (!(await areaPermite(q, data.coleccion, "editar"))) {
+      const permiteArea = await areaPermite(q, data.coleccion, "editar");
+      // Recepción no trabaja en el laboratorio, pero sí genera órdenes (solo crearlas: el servidor lo controla en reglasLaboratorio)
+      const soloAltaLab = !permiteArea && data.coleccion === "gb_laboratorio" && nivelPersona(await permisosGuardados(), q.id, q.area, "Recepción") === "editar";
+      if (!permiteArea && !soloAltaLab) {
         await (await acceso()).auditar(q.nombre, "Cambio bloqueado por permisos", `${q.area || "Sin área"} · ${data.coleccion.replace("gb_", "")}`);
         return { ok: false, error: `Su área (${q.area || "sin área"}) no tiene permiso para modificar esto. Pídaselo a un médico administrador.` };
       }
@@ -1178,6 +1195,11 @@ export const aplicarCambios = createServerFn({ method: "POST" })
           Object.assign(f, previo, nuevas.length || antes.length ? { aclaraciones: [...antes, ...nuevas] } : {});
           if (nuevas.length) await (await acceso()).auditar(q.nombre, "Aclaración en evolución firmada", `${String(previo["paciente"] ?? "")} · ${String(previo["doctor"] ?? "")}`);
         }
+      }
+      // Laboratorio: circuito con estados, validación profesional e historial que lleva el servidor
+      if (data.coleccion === "gb_laboratorio") {
+        const r = await reglasLaboratorio(c, q, filas, data.borrar, !permiteArea);
+        if (!r.ok) return r;
       }
       // Médicos invitados: solo cambian o borran lo que cargaron ellos (nunca lo de otra especialidad)
       const AUTOR: Record<string, string> = { gb_derivaciones: "doctor", gb_evoluciones: "doctor", gb_recetas: "doctor", gb_laboratorio: "doctor", gb_estudios: "cargadoPor", gb_estudios_dx: "cargadoPor" };
@@ -1391,7 +1413,160 @@ async function yaTieneCitaEseDia(doctor: string, fecha: string, quien: { dni?: s
 
 /** Guarda una cita y traduce el choque con el índice único en un mensaje claro. */
 /** Colecciones que se separan por sede. */
-const POR_SEDE = ["gb_turnos", "gb_cobros", "gb_cierres", "gb_movs", "gb_inv_movimientos"];
+const POR_SEDE = ["gb_turnos", "gb_cobros", "gb_cierres", "gb_movs", "gb_inv_movimientos", "gb_laboratorio"];
+
+/* ---------- Laboratorio: reglas que hace cumplir el servidor ----------
+ * - Cada cambio de estado queda en el historial con quién y cuándo (el historial lo escribe solo el servidor).
+ * - Validar y publicar: solo un profesional validador (médicos dueños, Dirección general o quien tenga «Validación de laboratorio»).
+ * - Un resultado validado no se cambia en silencio: corregirlo exige motivo, guarda la versión anterior y vuelve a validación.
+ * - Las órdenes con resultados no se borran (se anulan).
+ */
+const LAB_ESTADOS_VALIDOS = ["Pedido", "En proceso", "Resultado", "Orden recibida", "Muestra pendiente", "Muestra recibida", "Muestra aceptada", "Muestra rechazada", "En procesamiento", "Pendiente de validación", "Corrección solicitada", "Validada", "Publicada", "Anulada"];
+const LAB_CERRADOS = ["Validada", "Publicada", "Resultado"];
+const LAB_DE_VALIDADOR = ["Validada", "Publicada", "Resultado", "Corrección solicitada"];
+const conResultadosLab = (f: Record<string, unknown>) => Object.keys((f["resultados"] as object) ?? {}).length + Object.keys((f["resultadosTexto"] as object) ?? {}).length > 0;
+const mismoJson = (a: unknown, b: unknown) => JSON.stringify(a ?? {}) === JSON.stringify(b ?? {});
+async function esValidadorLab(q: NonNullable<Quien> & { tipo: "staff" }) {
+  return q.medico || q.area === AREA_DIRECCION || nivelPersona(await permisosGuardados(), q.id, q.area, "Validación de laboratorio") === "editar";
+}
+/** Lo que se sella al validar: el contenido clínico de la orden (no el estado ni el historial, que siguen cambiando). */
+function contenidoLab(f: Record<string, unknown>) {
+  return { id: f["id"], codigo: f["codigo"], numero: f["numero"], pacienteId: f["pacienteId"], paciente: f["paciente"], examenes: f["examenes"] ?? [], paneles: f["paneles"] ?? [], resultados: f["resultados"] ?? {}, resultadosTexto: f["resultadosTexto"] ?? {}, detalles: f["detalles"] ?? {} };
+}
+type MuestraLabSrv = { id: string; codigo?: string; tipo?: string; estado?: string; por?: string; fecha?: string; motivoRechazo?: string; obs?: string };
+async function reglasLaboratorio(c: Awaited<ReturnType<typeof colecciones>>, q: NonNullable<Quien> & { tipo: "staff" }, filas: { id: string; [k: string]: unknown }[], borrar: string[], soloAlta = false): Promise<{ ok: true } | { ok: false; error: string }> {
+  const a = await acceso();
+  const validador = await esValidadorLab(q);
+  const ahora = new Date().toISOString();
+  const esMedico = q.medico || AREAS_MEDICAS.includes(q.area);
+  if (soloAlta) {
+    // Recepción: solo genera órdenes nuevas, sin resultados (no modifica ni borra nada del laboratorio)
+    if (borrar.length) return { ok: false, error: "Recepción no puede eliminar órdenes de laboratorio." };
+    for (const f of filas) {
+      if (await c.uno("gb_laboratorio", f.id)) return { ok: false, error: "Recepción solo puede generar órdenes nuevas; el resto lo hace el laboratorio." };
+      if (conResultadosLab(f)) return { ok: false, error: "Recepción no carga resultados." };
+      f["estado"] = "Orden recibida";
+    }
+  }
+  for (const id of borrar) {
+    const previo = await c.uno("gb_laboratorio", id);
+    if (!previo) continue;
+    if (conResultadosLab(previo) || LAB_CERRADOS.includes(String(previo["estado"]))) {
+      await a.auditar(q.nombre, "Laboratorio: intento de borrar una orden con resultados (bloqueado)", String(previo["paciente"] ?? ""));
+      return { ok: false, error: "Las órdenes con resultados no se eliminan: anúlela con un motivo." };
+    }
+    await a.auditar(q.nombre, "Laboratorio: orden eliminada (sin resultados)", String(previo["paciente"] ?? ""));
+  }
+  for (const f of filas) {
+    const previo = await c.uno("gb_laboratorio", f.id);
+    const estado = String(f["estado"] ?? previo?.["estado"] ?? "Orden recibida");
+    if (!LAB_ESTADOS_VALIDOS.includes(estado)) return { ok: false, error: `Estado de laboratorio inválido: ${estado}.` };
+    const antes = previo ? String(previo["estado"]) : "";
+    const cambiaEstado = estado !== antes;
+    const cambiaResultados = !!previo && (!mismoJson(f["resultados"], previo["resultados"]) || !mismoJson(f["resultadosTexto"], previo["resultadosTexto"]));
+    const motivo = String(f["motivo"] ?? "").trim().slice(0, 500);
+    // Lo que escribe solo el servidor: no se acepta del navegador
+    f["historial"] = (previo?.["historial"] as unknown[] | undefined) ?? [];
+    f["versiones"] = (previo?.["versiones"] as unknown[] | undefined) ?? [];
+    if (previo?.["validacion"]) f["validacion"] = previo["validacion"]; else delete f["validacion"];
+    if (previo?.["publicada"]) f["publicada"] = previo["publicada"]; else delete f["publicada"];
+    if (previo) {
+      f["codigo"] = previo["codigo"] ?? f["codigo"];
+      f["numero"] = previo["numero"] ?? f["numero"];
+      f["fecha"] = previo["fecha"];
+      f["pacienteId"] = previo["pacienteId"];
+      f["paciente"] = previo["paciente"];
+      for (const k of ["origen", "creadoPor", "doctor", "doctorId", "sello"]) if (previo[k] !== undefined) f[k] = previo[k]; else delete f[k];
+    } else {
+      // Orden nueva: número correlativo del servidor (no se repite) y quién la generó
+      const sql = await (await modulo()).db();
+      const r = (await sql`INSERT INTO consecutivos (clave, valor) VALUES ('LAB|orden', 1) ON CONFLICT (clave) DO UPDATE SET valor = consecutivos.valor + 1 RETURNING valor`) as { valor: number }[];
+      f["numero"] = Number(r[0]?.valor ?? 1);
+      f["fecha"] = ahora;
+      f["creadoPor"] = q.nombre;
+      if (esMedico) { f["doctor"] = q.nombre; f["doctorId"] = q.id; f["origen"] = "Médico"; }
+      else {
+        f["origen"] = soloAlta ? "Recepción" : "Laboratorio";
+        if (!String(f["doctor"] ?? "").trim()) return { ok: false, error: "Indique el médico que solicita la orden." };
+      }
+      delete f["sello"];
+    }
+    if (!f["codigo"]) f["codigo"] = `LAB-${(await import("node:crypto")).randomBytes(5).toString("hex").toUpperCase()}`;
+    // Muestras: cada cambio de estado lo firma quien tiene la sesión, con la hora del servidor
+    const muestrasAntes = ((previo?.["muestras"] as MuestraLabSrv[] | undefined) ?? []);
+    const muestras = (Array.isArray(f["muestras"]) ? (f["muestras"] as MuestraLabSrv[]) : []).filter((m) => m && typeof m.id === "string").slice(0, 30);
+    for (const [i, m] of muestras.entries()) {
+      const ant = muestrasAntes.find((x) => x.id === m.id);
+      m.codigo = ant?.codigo ?? `${String(f["codigo"])}-M${muestrasAntes.length + i + 1}`;
+      if (!["Pendiente", "Recibida", "Aceptada", "Rechazada"].includes(String(m.estado))) m.estado = "Pendiente";
+      if (m.estado === "Rechazada" && !String(m.motivoRechazo ?? "").trim()) return { ok: false, error: "Indique el motivo del rechazo de la muestra." };
+      if (!ant || ant.estado !== m.estado) {
+        m.por = q.nombre;
+        m.fecha = ahora;
+        (f["historial"] as unknown[]).push(JSON.parse(JSON.stringify({ estado: `Muestra ${m.codigo} (${m.tipo ?? "muestra"}): ${m.estado}`, por: q.nombre, fecha: ahora, nota: m.estado === "Rechazada" ? m.motivoRechazo : undefined })));
+        if (previo) await a.auditar(q.nombre, `Laboratorio: muestra ${String(m.estado).toLowerCase()}`, `${String(f["paciente"] ?? "")} · ${m.codigo}`);
+      } else { if (ant.por) m.por = ant.por; if (ant.fecha) m.fecha = ant.fecha; }
+    }
+    if (muestrasAntes.some((x) => !muestras.some((m) => m.id === x.id))) return { ok: false, error: "Las muestras registradas no se eliminan: márquelas como rechazadas con un motivo." };
+    f["muestras"] = muestras;
+    if (LAB_DE_VALIDADOR.includes(estado) && cambiaEstado && !validador) {
+      await a.auditar(q.nombre, "Laboratorio: validación o publicación bloqueada (sin permiso de validador)", `${String(f["paciente"] ?? "")} · ${estado}`);
+      return { ok: false, error: "Solo un profesional validador puede validar, publicar o pedir correcciones de resultados." };
+    }
+    if (["Validada", "Publicada"].includes(estado) && !conResultadosLab(f)) return { ok: false, error: "No se puede validar una orden sin resultados." };
+    if (["Muestra rechazada", "Corrección solicitada", "Anulada"].includes(estado) && cambiaEstado && !motivo) return { ok: false, error: `Indique el motivo (${estado.toLowerCase()}).` };
+    // Resultado ya validado: solo el validador lo corrige, con motivo, guardando la versión anterior y volviendo a validación
+    if (previo && LAB_CERRADOS.includes(antes)) {
+      if (cambiaResultados) {
+        if (!validador) {
+          await a.auditar(q.nombre, "Laboratorio: intento de cambiar un resultado validado (bloqueado)", String(previo["paciente"] ?? ""));
+          return { ok: false, error: "Ese resultado ya está validado: solo el profesional validador puede corregirlo." };
+        }
+        if (!motivo) return { ok: false, error: "Para corregir un resultado validado indique el motivo." };
+        (f["versiones"] as unknown[]).push(JSON.parse(JSON.stringify({ resultados: previo["resultados"] ?? {}, resultadosTexto: previo["resultadosTexto"], validacion: previo["validacion"], fecha: ahora, por: q.nombre, motivo })));
+        if (["Validada", "Publicada", "Resultado"].includes(estado)) f["estado"] = "Pendiente de validación";
+        delete f["validacion"];
+        delete f["publicada"];
+        delete f["sello"];
+        await a.auditar(q.nombre, "Laboratorio: resultado validado corregido (se guarda la versión anterior)", `${String(previo["paciente"] ?? "")} · ${motivo}`);
+      } else if (cambiaEstado && !validador && estado !== "Anulada") {
+        return { ok: false, error: "Ese resultado ya está validado: solo el profesional validador puede cambiar su estado." };
+      } else if (estado === "Anulada" && cambiaEstado && !validador) {
+        return { ok: false, error: "Un resultado validado solo lo puede anular el profesional validador." };
+      }
+    }
+    const final = String(f["estado"]);
+    if (final !== antes) {
+      if (final === "Validada" || final === "Publicada") {
+        if (!f["validacion"]) {
+          f["validacion"] = { por: q.nombre, usuarioId: q.id, fecha: ahora };
+          // Autorización del validador: sello verificable sobre el contenido clínico (no es firma digital certificada)
+          const sello = await sellarRegistro(contenidoLab(f), q);
+          if (!sello) {
+            await a.auditar(q.nombre, "Firma bloqueada: falta FIRMA_CLAVE", `Validación de laboratorio de ${String(f["paciente"] ?? "")} no guardada`);
+            return { ok: false, error: ERROR_FIRMA_SIN_CLAVE };
+          }
+          f["sello"] = sello;
+        }
+        if (final === "Publicada") f["publicada"] = { por: q.nombre, fecha: ahora };
+      }
+      if (!["Validada", "Publicada"].includes(final)) delete f["sello"];
+      // Valores críticos: aviso inmediato al médico que pidió la orden (Comunicación interna)
+      const criticos = (Array.isArray(f["criticos"]) ? (f["criticos"] as unknown[]) : []).map(String).filter(Boolean).slice(0, 20);
+      const avisar = String(f["doctorId"] ?? "");
+      if (final === "Pendiente de validación" && criticos.length && avisar && avisar !== q.id) {
+        await c.guardar("gb_mensajes", { id: `lab-critico-${f.id}-${Date.now()}`, canal: `dm:${[q.id, avisar].sort().join("|")}`, deId: q.id, de: q.nombre, area: "Laboratorio", importante: true, fecha: ahora, texto: `⚠️ VALOR CRÍTICO · ${String(f["paciente"] ?? "")} (orden ${String(f["numero"] ?? f["codigo"])}): ${criticos.join(", ")}. Resultado pendiente de validación.` });
+        await a.auditar(q.nombre, "Laboratorio: aviso de valor crítico al médico", `${String(f["paciente"] ?? "")} · ${criticos.join(", ")}`);
+      }
+      (f["historial"] as unknown[]).push(JSON.parse(JSON.stringify({ estado: final, por: q.nombre, fecha: ahora, nota: motivo || undefined })));
+      if (previo) await a.auditar(q.nombre, `Laboratorio: ${antes} → ${final}`, `${String(f["paciente"] ?? "")} · ${String(f["codigo"])}`);
+      else await a.auditar(q.nombre, "Laboratorio: orden creada", `${String(f["paciente"] ?? "")} · ${String(f["codigo"])}`);
+    } else if (cambiaResultados && !LAB_CERRADOS.includes(antes)) {
+      await a.auditar(q.nombre, "Laboratorio: resultados cargados o modificados", `${String(f["paciente"] ?? "")} · ${String(f["codigo"])}`);
+    }
+  }
+  return { ok: true };
+}
 /** Sedes que puede ver una persona del equipo: null = todas (médicos, Dirección y quien no está asignado a ninguna). */
 async function sedesDe(q: NonNullable<Quien>): Promise<{ ids: string[]; principal: string } | null> {
   if (q.tipo !== "staff" || q.medico || q.area === AREA_DIRECCION) return null;
@@ -1886,10 +2061,11 @@ export const verificarSello = createServerFn({ method: "POST" })
   .handler(async ({ data }): Promise<Resultado<{ estado: "valido" | "alterado" | "sin-sello" | "no-confiable"; por?: string; fecha?: string; alg?: string }>> => {
     const q = await quienSoy();
     if (!q || q.tipo !== "staff") return { ok: false, error: "Su sesión venció. Vuelva a ingresar." };
-    if (!["gb_evoluciones", "gb_recetas"].includes(data.coleccion)) return { ok: false, error: "Ese registro no lleva firma." };
+    if (!["gb_evoluciones", "gb_recetas", "gb_laboratorio"].includes(data.coleccion)) return { ok: false, error: "Ese registro no lleva firma." };
     if (!q.medico && !(await areaPermite(q, data.coleccion, "ver"))) return { ok: false, error: "No tiene permiso para ver ese registro." };
-    const reg = await (await colecciones()).uno(data.coleccion as "gb_evoluciones", String(data.id ?? ""));
-    if (!reg) return { ok: false, error: "No se encontró el registro." };
+    const registro = await (await colecciones()).uno(data.coleccion as "gb_evoluciones", String(data.id ?? ""));
+    if (!registro) return { ok: false, error: "No se encontró el registro." };
+    const reg: Record<string, unknown> = data.coleccion === "gb_laboratorio" ? { ...contenidoLab(registro), sello: registro["sello"] } : registro;
     const sello = reg["sello"] as { alg?: string; k?: string; fecha?: string; por?: string; usuarioId?: string; huella?: string } | undefined;
     if (!sello?.huella || !sello.fecha || !sello.por) return { ok: true, estado: "sin-sello" };
     const meta = { fecha: sello.fecha, por: sello.por, usuarioId: String(sello.usuarioId ?? "") };
