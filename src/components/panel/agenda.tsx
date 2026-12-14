@@ -952,7 +952,7 @@ function SelectorHora({ value, onChange, label }: { value: string; onChange: (v:
 export function HorariosTab({ user, log, puedeEditarOtros, inicial = null }: { user: SessionUser; log: LogFn; puedeEditarOtros: boolean; inicial?: string | null }) {
   const { lista: sedesAg, principal: principalAg } = useContext(SedeCtx);
   const [agendas, setAgendas] = useDato<Agendas>(KEY_AGENDA, {});
-  const [personal] = useDato<Personal[]>(KEY_ENFERMERIA, []);
+  const [personal, setPersonal] = useDato<Personal[]>(KEY_ENFERMERIA, []);
   const esAdmin = ADMIN_IDS.includes(user.id);
   // Profesionales con agenda + médicos del equipo (Permisos y accesos) que todavía no tienen horarios
   const todosConAgenda = profesionalesAgenda(agendas);
@@ -1092,17 +1092,30 @@ export function HorariosTab({ user, log, puedeEditarOtros, inicial = null }: { u
     setSel(id);
     toast.success("Profesional agregado. Ahora carga sus días y horarios.");
   };
-  const quitarProfesional = async () => {
-    if (ADMIN_IDS.includes(sel) || !propia) return;
-    if (!(await preguntar({ titulo: `¿Quitar a ${prof.nombre} de la agenda?`, texto: "Deja de aparecer para pedir citas.", aceptar: "Sí, quitar" }))) return;
+  /* ----- Eliminar un profesional (tacho de la tarjeta). Los dueños no se eliminan. ----- */
+  const puedeEliminar = user.rol === "medico" || user.area === "Dirección general";
+  const eliminarProfesional = async (a: { id: string; nombre: string }) => {
+    if (ADMIN_IDS.includes(a.id) || !puedeEliminar) return;
+    const delEquipo = personal.find((p) => p.activo && !p.archivado && (p.id === a.id || claveNombre(p.nombre) === claveNombre(a.nombre)));
+    if (!(await preguntar({
+      titulo: `¿Eliminar a ${a.nombre}?`,
+      texto: delEquipo
+        ? "Sale de la agenda y del equipo: deja de aparecer para pedir citas y ya no puede entrar al panel. Sus datos y lo que registró se conservan en «Personal archivado» (Recursos humanos), desde donde se puede reactivar."
+        : "Sale de la agenda y deja de aparecer para pedir citas. Las citas ya registradas se conservan.",
+      aceptar: "Sí, eliminar",
+    }))) return;
     setAgendas((p) => {
       const c = { ...p };
-      delete c[sel];
+      for (const k of Object.keys(c)) if (!ADMIN_IDS.includes(k) && (k === a.id || claveNombre(c[k]?.nombre ?? "") === claveNombre(a.nombre))) delete c[k];
       return c;
     });
-    log("Profesional quitado de la agenda", prof.nombre);
-    setSel(ADMINS[0]!.id);
+    if (delEquipo)
+      setPersonal((l) => l.map((x) => (x.id === delEquipo.id ? (JSON.parse(JSON.stringify({ ...x, activo: false, invitacion: undefined, archivado: new Date().toISOString(), archivadoPor: user.nombre, motivoBaja: "Eliminado desde Agenda" })) as Personal) : x)));
+    log("Profesional eliminado", `${a.nombre}${delEquipo ? " · archivado en Recursos humanos" : " · quitado de la agenda"}`);
+    toast.success(`${a.nombre} se eliminó.`);
+    if (sel === a.id) setSel(ADMINS[0]!.id);
   };
+  const quitarProfesional = () => void eliminarProfesional(prof);
 
   /* ----- Especialidades del perfil (agregar / quitar) ----- */
   const agregarEspecialidad = () => {
@@ -1242,11 +1255,11 @@ export function HorariosTab({ user, log, puedeEditarOtros, inicial = null }: { u
           const f = fotoDe(a.id);
           const etiqueta = a.id === user.id ? "Sus horarios" : editable(a.id) ? "Puede editar" : "Solo ver";
           return (
+            <div key={a.id} className="group relative">
             <button
-              key={a.id}
               type="button"
               onClick={() => setSel(a.id)}
-              className={`pn-card pn-up flex items-center gap-4 p-4 text-left transition-all ${on ? "ring-4 ring-[rgba(var(--acc),.18)]" : "opacity-80 hover:opacity-100"}`}
+              className={`pn-card pn-up flex w-full items-center gap-4 p-4 text-left transition-all ${on ? "ring-4 ring-[rgba(var(--acc),.18)]" : "opacity-80 hover:opacity-100"}`}
             >
               {f ? <img src={f} alt="" className="size-14 rounded-2xl object-cover object-top" /> : <span className="pn-acc-tile flex size-14 shrink-0 items-center justify-center rounded-2xl text-lg font-semibold text-white">{iniciales(a.nombre)}</span>}
               <div className="min-w-0 flex-1">
@@ -1259,6 +1272,12 @@ export function HorariosTab({ user, log, puedeEditarOtros, inicial = null }: { u
               </div>
               <span className={`size-2.5 shrink-0 rounded-full ${ag.activo && ag.dias.length ? "bg-emerald-500" : "bg-slate-400"}`} />
             </button>
+            {puedeEliminar && !ADMIN_IDS.includes(a.id) && (
+              <button type="button" onClick={() => void eliminarProfesional(a)} title="Eliminar profesional" aria-label={`Eliminar a ${a.nombre}`} className="absolute right-2 top-2 grid size-8 place-items-center rounded-lg text-muted-foreground transition hover:bg-red-50 hover:text-red-600">
+                <Trash2 className="size-4" />
+              </button>
+            )}
+            </div>
           );
         })}
         {(esAdmin || puedeEditarOtros) && (
