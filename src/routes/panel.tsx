@@ -272,7 +272,7 @@ function Panel() {
     // Con backend: la sesión tiene que seguir vigente en el servidor
     void validarSesion().then((v) => {
       if (!v) {
-        toast.error("Su sesión venció. Vuelva a ingresar.");
+        toast.message("Por seguridad, ingrese de nuevo con su usuario y contraseña.", { id: "sesion" });
         navigate({ to: "/login" });
         return;
       }
@@ -286,7 +286,7 @@ function Panel() {
 
   // Sesión vencida o revocada mientras se usaba el panel: los datos locales ya se borraron, volver al ingreso
   useEffect(() => {
-    const f = () => { toast.error("Su sesión venció. Vuelva a ingresar."); navigate({ to: "/login" }); };
+    const f = () => { toast.message("Por seguridad, ingrese de nuevo con su usuario y contraseña.", { id: "sesion" }); navigate({ to: "/login" }); };
     window.addEventListener(EVT_SESION_PERDIDA, f);
     return () => window.removeEventListener(EVT_SESION_PERDIDA, f);
   }, [navigate]);

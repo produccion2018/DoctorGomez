@@ -50,6 +50,14 @@ import {
  * para que vuelva al ingreso. Así no quedan datos clínicos en el navegador sin una sesión válida.
  */
 export const EVT_SESION_PERDIDA = "gb-sesion-perdida";
+// Nunca un aviso rojo por sesión vencida: se cambia por uno neutro (una sola vez) y se vuelve al ingreso
+if (typeof window !== "undefined") {
+  const errorOriginal = toast.error;
+  toast.error = ((m: unknown, o?: unknown) =>
+    typeof m === "string" && (m === "Sin sesión." || m.startsWith("Su sesión venció"))
+      ? toast.message("Por seguridad, ingrese de nuevo con su usuario y contraseña.", { id: "sesion" })
+      : errorOriginal(m as never, o as never)) as typeof toast.error;
+}
 const esSinSesion = (e: unknown) => typeof e === "string" && (e === "Sin sesión." || e.startsWith("Su sesión venció"));
 let perdiendo = false;
 export function perderSesion() {
@@ -1802,12 +1810,15 @@ export async function estadoSeguridad() {
 }
 export async function iniciar2fa() {
   if (!(await iniciarBackend())) return sinServidor;
-  return iniciar2faServidor().catch(err);
+  const r = await iniciar2faServidor().catch(err);
+  if (!r.ok && esSinSesion(r.error)) perderSesion();
+  return r;
 }
 export async function confirmar2fa(codigo: string) {
   if (!(await iniciarBackend())) return sinServidor;
   const r = await confirmar2faServidor({ data: { codigo } }).catch(err);
   if (r.ok) localStorage.removeItem(FALTA2FA_KEY);
+  else if (esSinSesion(r.error)) perderSesion();
   return r;
 }
 export async function desactivar2fa(codigo: string) {

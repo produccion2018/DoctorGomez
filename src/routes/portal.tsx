@@ -253,7 +253,7 @@ function Portal() {
   const [sesion, setSesion] = useState<string | null>(null);
   // Si el servidor da la sesión por vencida, ya se borraron los datos locales: volver al ingreso
   useEffect(() => {
-    const f = () => { setSesion(null); toast.error("Su sesión venció. Vuelva a ingresar."); };
+    const f = () => { setSesion(null); toast.message("Por seguridad, ingrese de nuevo con su usuario y contraseña.", { id: "sesion" }); };
     window.addEventListener(EVT_SESION_PERDIDA, f);
     return () => window.removeEventListener(EVT_SESION_PERDIDA, f);
   }, []);

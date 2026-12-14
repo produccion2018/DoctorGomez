@@ -1740,7 +1740,7 @@ export function Activar2FA({ onListo }: { onListo: () => void }) {
     setCargando(true);
     const r = await iniciar2fa();
     setCargando(false);
-    if (!r.ok) return void toast.error(r.error);
+    if (!r.ok) return void (/sesión venció|Sin sesión/.test(r.error) ? null : toast.error(r.error));
     setQr({ qr: r.qr, secreto: r.secreto });
   };
   const confirmar = async (e: FormEvent) => {
@@ -1748,7 +1748,7 @@ export function Activar2FA({ onListo }: { onListo: () => void }) {
     setCargando(true);
     const r = await confirmar2fa(codigo);
     setCargando(false);
-    if (!r.ok) return void toast.error(r.error);
+    if (!r.ok) return void (/sesión venció|Sin sesión/.test(r.error) ? null : toast.error(r.error));
     setRespaldo(r.respaldo);
     toast.success("Verificación en dos pasos activada.");
   };
