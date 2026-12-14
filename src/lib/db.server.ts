@@ -156,6 +156,11 @@ export async function db(): Promise<Sql> {
         visto timestamptz NOT NULL DEFAULT now(),
         PRIMARY KEY (sala, de)
       )`;
+      // Una sola vez (14/12/2026, pedido de la Dirección): se borra la verificación en dos pasos del Dr. Carlos Alonso para que vuelva a escanear el QR
+      await sql`WITH m AS (
+        INSERT INTO registros (coleccion, id, valor) VALUES ('gb_sistema', 'reset-2fa-alonso-20261214', '{"motivo":"Restablecer verificación en dos pasos del Dr. Carlos Alonso"}'::jsonb)
+        ON CONFLICT (coleccion, id) DO NOTHING RETURNING 1
+      ) UPDATE usuarios SET totp = NULL, totp_ok = false, respaldo = NULL WHERE id = 'alonso' AND EXISTS (SELECT 1 FROM m)`;
       await sql`CREATE TABLE IF NOT EXISTS auditoria (
         id bigserial PRIMARY KEY,
         fecha timestamptz NOT NULL DEFAULT now(),
