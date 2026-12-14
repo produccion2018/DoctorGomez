@@ -698,7 +698,7 @@ ${p.nota ? `<p class="m" style="margin-top:14px"><b>Nota:</b> ${p.nota}</p>` : "
  * las reglas (quién valida, historial, versiones, sedes); esta pantalla solo las muestra.
  * La IA no carga, completa ni modifica resultados.
  * ═══════════════════════════════════════════════════════════════════════════ */
-type PestanaLab = "panel" | "ordenes" | "muestras" | "proceso" | "resultados" | "validacion" | "historial" | "informes" | "catalogo" | "config";
+type PestanaLab = "panel" | "ordenes" | "muestras" | "resultados" | "validacion" | "historial" | "informes" | "catalogo";
 const ETAPAS_TABLERO = ["Orden recibida", "Muestra pendiente", "Muestra recibida", "Muestra aceptada", "Muestra rechazada", "En procesamiento", "Corrección solicitada", "Pendiente de validación", "Validada", "Publicada"] as const;
 /** Estado del circuito (los pedidos anteriores se muestran con su equivalente). */
 export const etapaLab = (p: PedidoLab): string => (p.estado === "Pedido" ? "Orden recibida" : p.estado === "En proceso" ? "En procesamiento" : p.estado === "Resultado" ? "Publicada" : p.estado);
@@ -784,6 +784,17 @@ async function imprimirEtiquetas(p: PedidoLab, muestras: MuestraLab[]) {
   imprimirHtml(`<!doctype html><html><head><meta charset="utf-8"><title>Etiquetas</title><style>body{font-family:system-ui,sans-serif;margin:12px}.et{display:inline-flex;gap:8px;align-items:center;border:1px dashed #94a3b8;border-radius:8px;padding:8px;margin:5px;width:300px;font-size:11px}.et img{width:72px;height:72px}span{color:#64748b}</style></head><body>${html.join("")}<script>setTimeout(()=>window.print(),300)</script></body></html>`);
 }
 
+/** Indicador chico (las tarjetas grandes ocupaban media pantalla). */
+function Mini({ icon: Icon, label, value, sub, tono, onClick }: { icon: typeof FlaskConical; label: string; value: number | string; sub?: string | undefined; tono?: "rojo" | "ambar" | "verde"; onClick?: () => void }) {
+  const color = tono === "rojo" ? "text-red-600" : tono === "ambar" ? "text-amber-600" : tono === "verde" ? "text-emerald-600" : "text-[rgb(var(--acc))]";
+  return (
+    <button type="button" onClick={onClick} disabled={!onClick} className="pn-card flex items-center gap-3 px-3 py-2.5 text-left transition enabled:hover:-translate-y-0.5">
+      <Icon className={`size-4 shrink-0 ${color}`} />
+      <span className="min-w-0"><span className="block text-lg font-semibold leading-tight tabular-nums">{value}</span><span className="block truncate text-[11px] text-muted-foreground">{label}{sub ? ` · ${sub}` : ""}</span></span>
+    </button>
+  );
+}
+
 /** Lista con «Ver más» (fuera de la pantalla principal para que no se reinicie al escribir en los filtros). */
 function ListaLab({ items, vacio, render }: { items: PedidoLab[]; vacio: string; render: (p: PedidoLab) => ReactNode }) {
   const vm = useVerMas(items, 8);
@@ -817,12 +828,11 @@ export function LaboratorioTab({ user, log, turnos, inicial }: { user: SessionUs
   const pestanas = ([
     { id: "panel", l: "Panel", icon: Activity },
     { id: "ordenes", l: "Órdenes", icon: ClipboardList },
-    ...(tecnico ? [{ id: "muestras" as const, l: "Muestras", icon: Droplets }, { id: "proceso" as const, l: "Procesamiento", icon: Clock }, { id: "resultados" as const, l: "Resultados", icon: Pencil }] : []),
+    ...(tecnico ? [{ id: "muestras" as const, l: "Muestras", icon: Droplets }, { id: "resultados" as const, l: "Resultados", icon: Pencil }] : []),
     ...(validador ? [{ id: "validacion" as const, l: "Validación", icon: Check }] : []),
     { id: "historial", l: "Historial", icon: FileText },
     ...(tecnico ? [{ id: "informes" as const, l: "Informes", icon: TrendingUp }] : []),
     { id: "catalogo", l: "Catálogo", icon: Search },
-    ...(validador ? [{ id: "config" as const, l: "Configuración", icon: Landmark }] : []),
   ] as { id: PestanaLab; l: string; icon: typeof FlaskConical }[]).filter((t) => !recepcion || t.id === "ordenes" || t.id === "catalogo");
   const [pestana, setPestana] = useState<PestanaLab>(recepcion || inicial ? "ordenes" : "panel");
   const [abierta, setAbierta] = useState<string | null>(null);
@@ -861,7 +871,7 @@ export function LaboratorioTab({ user, log, turnos, inicial }: { user: SessionUs
   const filtros = (estados = true) => (
     <div className="mb-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
       <div className="relative lg:col-span-2"><Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Paciente, documento, N.º de orden o código" className={`${inp} pl-9`} /></div>
-      <div className="flex gap-2"><input type="date" value={desde} onChange={(e) => setDesde(e.target.value)} className={inp} aria-label="Desde" /><input type="date" value={hasta} onChange={(e) => setHasta(e.target.value)} className={inp} aria-label="Hasta" /></div>
+      <div className="grid min-w-0 grid-cols-2 gap-2"><input type="date" value={desde} onChange={(e) => setDesde(e.target.value)} className={`${inp} min-w-0 px-2`} aria-label="Desde" /><input type="date" value={hasta} onChange={(e) => setHasta(e.target.value)} className={`${inp} min-w-0 px-2`} aria-label="Hasta" /></div>
       {estados && <select value={fEstado} onChange={(e) => setFEstado(e.target.value)} className={inp} aria-label="Estado"><option value="">Todos los estados</option>{[...ETAPAS_TABLERO, "Anulada"].map((e) => <option key={e}>{e}</option>)}</select>}
       <select value={fProf} onChange={(e) => setFProf(e.target.value)} className={inp} aria-label="Profesional"><option value="">Todos los profesionales</option>{profesionales.map((x) => <option key={x}>{x}</option>)}</select>
     </div>
@@ -1100,10 +1110,10 @@ export function LaboratorioTab({ user, log, turnos, inicial }: { user: SessionUs
   const pacDet = detalle ? pacDe(detalle.pacienteId) : undefined;
   return (
     <div className="space-y-6">
-      <div className="pn-card flex flex-wrap gap-1 p-1.5">
+      <div className="pn-card grid grid-flow-col auto-cols-fr gap-1 p-1.5">
         {pestanas.map((t) => (
-          <button key={t.id} type="button" onClick={() => setPestana(t.id)} className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-2 text-sm font-semibold transition ${pestana === t.id ? "bg-[rgb(var(--acc))] text-white shadow" : "text-muted-foreground hover:bg-secondary"}`}>
-            <t.icon className="size-4" /> {t.l}
+          <button key={t.id} type="button" title={t.l} aria-label={t.l} onClick={() => setPestana(t.id)} className={`inline-flex min-w-0 items-center justify-center gap-1.5 rounded-xl px-1 py-2 text-[13px] font-semibold transition ${pestana === t.id ? "bg-[rgb(var(--acc))] text-white shadow-sm" : "text-muted-foreground hover:bg-secondary hover:text-foreground"}`}>
+            <t.icon className="size-4 shrink-0" /> <span className="hidden truncate md:inline">{t.l}</span>
             {t.id === "validacion" && porEtapa("Pendiente de validación").length > 0 && <span className="rounded-full bg-white/90 px-1.5 text-[11px] text-violet-700">{porEtapa("Pendiente de validación").length}</span>}
           </button>
         ))}
@@ -1111,16 +1121,13 @@ export function LaboratorioTab({ user, log, turnos, inicial }: { user: SessionUs
 
       {pestana === "panel" && (
         <>
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <Kpi icon={ClipboardList} label="Órdenes pendientes" value={String(porEtapa("Orden recibida", "Muestra pendiente").length)} hint="Sin muestra recibida" tono="ambar" onClick={() => setFEstado("Orden recibida")} />
-            <Kpi icon={Droplets} label="Muestras recibidas" value={String(pedidos.flatMap((p) => p.muestras ?? []).filter((m) => m.estado === "Recibida" || m.estado === "Aceptada").length)} hint={`${pedidos.flatMap((p) => p.muestras ?? []).filter((m) => m.estado === "Rechazada").length} rechazadas`} delay={0.03} />
-            <Kpi icon={Clock} label="En procesamiento" value={String(porEtapa("En procesamiento", "Muestra aceptada", "Corrección solicitada").length)} hint="En la bandeja de trabajo" delay={0.06} onClick={() => setFEstado("En procesamiento")} />
-            <Kpi icon={AlertTriangle} label="Pendientes de validación" value={String(porEtapa("Pendiente de validación").length)} hint={`${pedidos.filter((p) => etapaLab(p) === "Pendiente de validación" && p.criticos?.length).length} con valores críticos`} tono="rojo" delay={0.09} onClick={() => setFEstado("Pendiente de validación")} />
-          </div>
-          <div className="grid gap-4 sm:grid-cols-3">
-            <Kpi icon={Ban} label="Muestras rechazadas" value={String(porEtapa("Muestra rechazada").length)} hint="Órdenes esperando nueva muestra" tono="rojo" onClick={() => setFEstado("Muestra rechazada")} />
-            <Kpi icon={Check} label="Validados" value={String(porEtapa("Validada").length)} hint="Falta publicarlos" delay={0.03} onClick={() => setFEstado("Validada")} />
-            <Kpi icon={CalendarCheck} label="Publicados" value={String(porEtapa("Publicada").length)} hint="Visibles en el portal" tono="verde" delay={0.06} onClick={() => setFEstado("Publicada")} />
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+            <Mini icon={ClipboardList} label="Órdenes pendientes" value={porEtapa("Orden recibida", "Muestra pendiente").length} onClick={() => setFEstado("Orden recibida")} />
+            <Mini icon={Droplets} label="Muestras recibidas" value={pedidos.flatMap((p) => p.muestras ?? []).filter((m) => m.estado === "Recibida" || m.estado === "Aceptada").length} />
+            <Mini icon={Ban} label="Muestras rechazadas" value={porEtapa("Muestra rechazada").length} tono="rojo" onClick={() => setFEstado("Muestra rechazada")} />
+            <Mini icon={Clock} label="En procesamiento" value={porEtapa("En procesamiento", "Muestra aceptada", "Corrección solicitada").length} onClick={() => setFEstado("En procesamiento")} />
+            <Mini icon={AlertTriangle} label="Por validar" value={porEtapa("Pendiente de validación", "Validada").length} tono="ambar" onClick={() => setFEstado("Pendiente de validación")} />
+            <Mini icon={CalendarCheck} label="Publicados" value={porEtapa("Publicada").length} tono="verde" onClick={() => setFEstado("Publicada")} />
           </div>
           <Seccion icon={FlaskConical} titulo="Órdenes del laboratorio" sub="Filtre por fecha, estado, paciente o profesional responsable">
             {filtros()}
@@ -1165,18 +1172,6 @@ export function LaboratorioTab({ user, log, turnos, inicial }: { user: SessionUs
         </Seccion>
       )}
 
-      {pestana === "proceso" && (
-        <Seccion icon={Clock} titulo="Bandeja de trabajo" sub="Muestras aceptadas, en procesamiento y correcciones pedidas por el validador. Lo urgente primero.">
-          {filtros(false)}
-          {lista(ordenadas(porEtapa("Muestra aceptada", "En procesamiento", "Corrección solicitada").filter(coincide)), "La bandeja está vacía.", (p) => (
-            <>
-              {etapaLab(p) === "Muestra aceptada" && <button onClick={() => void guardar({ ...p, estado: "En procesamiento" }, "En procesamiento.").then((ok) => ok && log("Laboratorio: inicio de procesamiento", p.paciente))} className={btn}><ArrowRight className="size-3.5" /> Iniciar</button>}
-              {p.estado === "Corrección solicitada" && p.motivo && <span className="max-w-xs truncate rounded-lg bg-orange-50 px-2 py-1 text-xs text-orange-800" title={p.motivo}>{p.motivo}</span>}
-              <button onClick={() => abrirCarga(p)} className={btn}><Pencil className="size-3.5" /> Cargar resultados</button>
-            </>
-          ))}
-        </Seccion>
-      )}
 
       {pestana === "resultados" && (
         enCarga ? (
@@ -1219,9 +1214,15 @@ export function LaboratorioTab({ user, log, turnos, inicial }: { user: SessionUs
             <p className="text-[11px] text-muted-foreground">Los resultados los carga el personal del laboratorio: la IA no completa ni modifica valores clínicos. Un técnico no publica: lo hace el profesional validador.</p>
           </section>
         ) : (
-          <Seccion icon={Pencil} titulo="Carga de resultados" sub="Elija la orden: paciente, número o código">
+          <Seccion icon={Pencil} titulo="Procesamiento y resultados" sub="Muestras aceptadas, en proceso y correcciones pedidas por el validador. Lo urgente primero.">
             {filtros(false)}
-            {lista(ordenadas(porEtapa("Muestra aceptada", "En procesamiento", "Corrección solicitada").filter(coincide)), "No hay órdenes listas para cargar resultados (primero se acepta la muestra).", (p) => <button onClick={() => abrirCarga(p)} className={btn}><Pencil className="size-3.5" /> Cargar</button>)}
+            {lista(ordenadas(porEtapa("Muestra aceptada", "En procesamiento", "Corrección solicitada").filter(coincide)), "No hay órdenes para procesar (primero se acepta la muestra).", (p) => (
+              <>
+                {etapaLab(p) === "Muestra aceptada" && <button onClick={() => void guardar({ ...p, estado: "En procesamiento" }, "En procesamiento.").then((ok) => ok && log("Laboratorio: inicio de procesamiento", p.paciente))} className={btn}><ArrowRight className="size-3.5" /> Iniciar</button>}
+                {p.estado === "Corrección solicitada" && p.motivo && <span className="max-w-xs truncate rounded-lg bg-orange-50 px-2 py-1 text-xs text-orange-800" title={p.motivo}>{p.motivo}</span>}
+                <button onClick={() => abrirCarga(p)} className={btn}><Pencil className="size-3.5" /> Cargar resultados</button>
+              </>
+            ))}
           </Seccion>
         )
       )}
@@ -1266,11 +1267,11 @@ export function LaboratorioTab({ user, log, turnos, inicial }: { user: SessionUs
       {pestana === "informes" && (
         <Seccion icon={TrendingUp} titulo="Informes y estadísticas" sub="Del período elegido (por fecha de la orden)">
           <div className="mb-4 flex flex-wrap gap-2"><input type="date" value={desde} onChange={(e) => setDesde(e.target.value)} className={`${inp} w-auto`} aria-label="Desde" /><input type="date" value={hasta} onChange={(e) => setHasta(e.target.value)} className={`${inp} w-auto`} aria-label="Hasta" /></div>
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <Kpi icon={ClipboardList} label="Órdenes" value={String(enRango.length)} hint={`${enRango.filter((p) => p.urgente).length} urgentes`} />
-            <Kpi icon={CalendarCheck} label="Publicadas" value={String(publicadas.length)} hint={publicadas.length ? `Promedio ${horasMedia.toFixed(1)} h de la orden a la publicación` : "Sin publicar en el período"} tono="verde" />
-            <Kpi icon={Ban} label="Rechazo de muestras" value={muestrasTot.length ? `${Math.round((muestrasTot.filter((m) => m.estado === "Rechazada").length / muestrasTot.length) * 100)} %` : "—"} hint={`${muestrasTot.length} muestras registradas`} tono="rojo" />
-            <Kpi icon={AlertTriangle} label="Con valores críticos" value={String(enRango.filter((p) => p.criticos?.length).length)} hint="Avisados al médico" tono="ambar" />
+          <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+            <Mini icon={ClipboardList} label="Órdenes" value={enRango.length} sub={`${enRango.filter((p) => p.urgente).length} urgentes`} />
+            <Mini icon={CalendarCheck} label="Publicadas" value={publicadas.length} sub={publicadas.length ? `${horasMedia.toFixed(1)} h promedio` : undefined} tono="verde" />
+            <Mini icon={Ban} label="Rechazo de muestras" value={muestrasTot.length ? `${Math.round((muestrasTot.filter((m) => m.estado === "Rechazada").length / muestrasTot.length) * 100)} %` : "—"} tono="rojo" />
+            <Mini icon={AlertTriangle} label="Con valores críticos" value={enRango.filter((p) => p.criticos?.length).length} tono="ambar" />
           </div>
           <div className="mt-5 grid gap-5 lg:grid-cols-2">
             <div><p className="mb-2 text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">Por estado</p><ul className="space-y-1 text-sm">{ETAPAS_TABLERO.map((e) => <li key={e} className="flex justify-between border-b border-border/50 py-1"><span>{e}</span><b className="tabular-nums">{enRango.filter((p) => etapaLab(p) === e).length}</b></li>)}</ul></div>
@@ -1280,7 +1281,7 @@ export function LaboratorioTab({ user, log, turnos, inicial }: { user: SessionUs
       )}
 
       {pestana === "catalogo" && (
-        <Seccion icon={Search} titulo="Catálogo de exámenes" sub={`${catalogo.filter((e) => e.activo).length} prácticas activas · código, muestra, método, unidades, referencia y preparación`} acciones={validador ? <Button className="h-9 rounded-lg" onClick={() => setEditEx({ id: nuevoId(), nombre: "", codigo: "", categoria: "Bioquímica", muestra: "Sangre", tipoResultado: "numerico", activo: true })}><Plus className="size-4" /> Nuevo examen</Button> : undefined}>
+        <Seccion icon={Search} titulo="Catálogo de exámenes" sub={`${catalogo.filter((e) => e.activo).length} prácticas activas${validador ? " · con el lápiz se editan referencia, valores críticos y preparación, o se desactiva" : ""}`} acciones={validador ? <Button className="h-9 rounded-lg" onClick={() => setEditEx({ id: nuevoId(), nombre: "", codigo: "", categoria: "Bioquímica", muestra: "Sangre", tipoResultado: "numerico", activo: true })}><Plus className="size-4" /> Nuevo examen</Button> : undefined}>
           <div className="mb-4 grid gap-2 sm:grid-cols-3"><input value={catQ} onChange={(e) => setCatQ(e.target.value)} placeholder="Buscar examen, código o abreviatura" className={`${inp} sm:col-span-2`} /><select value={catCat} onChange={(e) => setCatCat(e.target.value)} className={inp}><option value="">Todas las categorías</option>{CATEGORIAS_LAB.map((c) => <option key={c}>{c}</option>)}</select></div>
           <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="text-left text-[11px] uppercase tracking-wider text-muted-foreground"><th className="py-2">Código</th><th>Examen</th><th>Categoría</th><th>Muestra</th><th>Unidad</th><th>Referencia</th><th>Entrega</th><th></th></tr></thead><tbody>
             {vmCat.items.map((e) => (
@@ -1291,16 +1292,6 @@ export function LaboratorioTab({ user, log, turnos, inicial }: { user: SessionUs
         </Seccion>
       )}
 
-      {pestana === "config" && validador && (
-        <Seccion icon={Landmark} titulo="Configuración del laboratorio" sub="Valores críticos (avisan al médico al instante) y quién puede validar">
-          <div className="mb-5 rounded-2xl bg-sky-50 p-4 text-sm text-sky-900 ring-1 ring-sky-200 dark:bg-sky-500/10 dark:text-sky-200">
-            Validan y publican: los médicos dueños, Dirección general y quien tenga «Validación de laboratorio» en <b>Permisos</b> (por ejemplo, el bacteriólogo). Los técnicos son quienes tienen «Laboratorio» en «Ver y editar»: registran muestras, procesan y cargan resultados, pero no publican.
-          </div>
-          <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="text-left text-[11px] uppercase tracking-wider text-muted-foreground"><th className="py-2">Examen</th><th>Unidad</th><th>Referencia</th><th>Crítico menor a</th><th>Crítico mayor a</th><th></th></tr></thead><tbody>
-            {catalogo.filter((e) => e.tipoResultado === "numerico" && e.activo && (e.critMin !== undefined || e.critMax !== undefined || e.min !== undefined || e.max !== undefined)).map((e) => <FilaCritico key={e.id} e={e} onGuardar={(x) => void guardarExamen(x)} />)}
-          </tbody></table></div>
-        </Seccion>
-      )}
 
       {editEx && (
         <Modal titulo={catalogo.some((x) => x.id === editEx.id) ? `Editar · ${editEx.nombre}` : "Nuevo examen"} onCerrar={() => setEditEx(null)} ancho="max-w-3xl">
@@ -1337,18 +1328,6 @@ export function LaboratorioTab({ user, log, turnos, inicial }: { user: SessionUs
   );
 }
 
-function FilaCritico({ e, onGuardar }: { e: ExamenLab; onGuardar: (e: ExamenLab) => void }) {
-  const [lo, setLo] = useState(e.critMin === undefined ? "" : String(e.critMin));
-  const [hi, setHi] = useState(e.critMax === undefined ? "" : String(e.critMax));
-  const num = (s: string) => (s.trim() === "" || Number.isNaN(Number(s.replace(",", "."))) ? undefined : Number(s.replace(",", ".")));
-  const cambio = num(lo) !== e.critMin || num(hi) !== e.critMax;
-  return (
-    <tr className="border-t border-border/60"><td className="py-2 font-medium">{e.nombre}</td><td className="text-xs">{e.unidad}</td><td className="text-xs">{refExamen(e)}</td>
-      <td><input value={lo} onChange={(x) => setLo(x.target.value)} inputMode="decimal" className={`${inp} h-9 w-24`} aria-label={`Crítico mínimo de ${e.nombre}`} /></td>
-      <td><input value={hi} onChange={(x) => setHi(x.target.value)} inputMode="decimal" className={`${inp} h-9 w-24`} aria-label={`Crítico máximo de ${e.nombre}`} /></td>
-      <td>{cambio && <Button size="sm" className="h-8 rounded-lg" onClick={() => onGuardar(JSON.parse(JSON.stringify({ ...e, critMin: num(lo), critMax: num(hi) })) as ExamenLab)}>Guardar</Button>}</td></tr>
-  );
-}
 
 function FormExamen({ e, onGuardar, onCancelar }: { e: ExamenLab; onGuardar: (e: ExamenLab) => void; onCancelar: () => void }) {
   const [f, setF] = useState<ExamenLab>(e);
