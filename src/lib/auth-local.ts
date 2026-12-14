@@ -76,7 +76,8 @@ function vigilada<A, R>(fn: (a: A) => Promise<R>): (a: A) => Promise<R> {
   return async (a: A) => {
     const r = await fn(a);
     const x = r as unknown as { ok?: boolean; error?: unknown };
-    if (x && x.ok === false && esSinSesion(x.error) && (localStorage.getItem(SESSION_KEY) || localStorage.getItem("gb_sesion_paciente"))) perderSesion();
+    // Mientras activa el QR de dos pasos la sesión es limitada a propósito: un «sin sesión» de los datos no es una sesión perdida
+    if (x && x.ok === false && esSinSesion(x.error) && localStorage.getItem("gb_falta2fa") !== "1" && (localStorage.getItem(SESSION_KEY) || localStorage.getItem("gb_sesion_paciente"))) perderSesion();
     return r;
   };
 }
