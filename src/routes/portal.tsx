@@ -40,6 +40,9 @@ import {
   X,
   Upload,
   Loader2,
+  Lock,
+  Mail,
+  MailCheck,
   Paperclip,
   ImageIcon,
   ChevronRight,
@@ -93,6 +96,9 @@ import {
   horariosDelDia,
   hora12,
   ingresarPaciente,
+  pedirLinkClavePaciente,
+  verLinkClavePaciente,
+  crearClaveConLink,
   isoDe,
   nuevoId,
   pagadoDe,
@@ -262,10 +268,14 @@ function Portal() {
     return () => window.removeEventListener(EVT_SESION_PERDIDA, f);
   }, []);
   const [vista, setVista] = useState<string | null>(null);
+  const [linkClave, setLinkClave] = useState<string | null>(null);
   const [pacientes] = useDato<PacientePortal[]>(KEY_PACIENTES, []);
 
   useEffect(() => {
     setSesion(localStorage.getItem(KEY_SESION_PACIENTE));
+    // Link del correo para crear o recuperar la contraseña
+    const t = new URLSearchParams(window.location.search).get("clave");
+    if (t) setLinkClave(t);
     // Vista previa: solo si hay un doctor con sesión iniciada en el panel
     const v = new URLSearchParams(window.location.search).get("vista");
     if (v && sesionActual()) setVista(v);
@@ -281,12 +291,19 @@ function Portal() {
       dni: "30123456",
       telefono: "11 5555-0000",
       email: "paciente@ejemplo.com",
-      codigo: "000000",
       estado: "Activo",
       invitadoPor: "",
       fecha: new Date().toISOString(),
     };
     return <Interior paciente={real ?? ejemplo} vista onSalir={() => window.close()} />;
+  }
+  if (linkClave) {
+    const listo = (id?: string) => {
+      window.history.replaceState(null, "", "/portal");
+      setLinkClave(null);
+      if (id) setSesion(id);
+    };
+    return <CrearClave token={linkClave} onOk={(id) => listo(id)} onCancelar={() => listo()} />;
   }
   const paciente = pacientes.find((p) => p.id === sesion && p.estado !== "Revocado");
   if (!paciente) return <Login onOk={(id) => setSesion(id)} />;
@@ -301,11 +318,106 @@ function Portal() {
   );
 }
 
-/* ---------- Ingreso ---------- */
-function Login({ onOk }: { onOk: (id: string) => void }) {
-  const [usuario, setUsuario] = useState("");
-  const [codigo, setCodigo] = useState("");
+/* ---------- Ingreso: correo + contraseña propia (sin códigos) ---------- */
+type ModoIngreso = "ingresar" | "pedir" | "enviado";
+
+/** Fondo y marco premium compartido por el ingreso y la creación de contraseña. */
+function MarcoIngreso({ children }: { children: ReactNode }) {
+  return (
+    <div className="pt-prem relative min-h-screen overflow-hidden bg-[#06122e] text-white">
+      <div aria-hidden="true" className="pointer-events-none absolute inset-0">
+        <img src={heroDoctors} alt="" className="hero-kenburns absolute inset-0 size-full object-cover object-top opacity-[.18] lg:opacity-25" />
+        <div className="absolute inset-0 bg-[radial-gradient(90%_70%_at_0%_0%,rgba(56,189,248,.28),transparent_60%),radial-gradient(70%_60%_at_100%_100%,rgba(99,102,241,.30),transparent_60%),linear-gradient(180deg,rgba(6,18,46,.55),#06122e_92%)]" />
+        <div className="absolute inset-0 bg-[radial-gradient(rgba(255,255,255,.07)_1px,transparent_1px)] [background-size:24px_24px] [mask-image:radial-gradient(ellipse_at_center,#000_35%,transparent_80%)]" />
+      </div>
+      <div className="relative mx-auto grid min-h-screen max-w-7xl lg:grid-cols-[1.05fr_1fr]">
+        <div className="hidden flex-col justify-between p-12 lg:flex">
+          <Link to="/" className="flex w-fit items-center gap-3">
+            <span className="flex size-11 items-center justify-center overflow-hidden rounded-2xl bg-white shadow-[0_10px_30px_-10px_rgba(56,189,248,.6)] ring-1 ring-white/30"><img src={logoClinica} alt="" className="size-full object-cover" /></span>
+            <span className="leading-tight"><span className="block text-[15px] font-semibold tracking-tight">HEGO</span><span className="block text-[10.5px] font-semibold uppercase tracking-[0.24em] text-sky-200/80">Centro de especialidades médicas</span></span>
+          </Link>
+          <div className="max-w-lg space-y-7">
+            <span className="inline-flex items-center gap-2 rounded-full bg-white/[.07] px-3.5 py-1.5 text-[11px] font-semibold uppercase tracking-[0.22em] text-sky-100 ring-1 ring-white/15 backdrop-blur"><span className="pulse-dot size-1.5 rounded-full bg-emerald-400" /> Portal del paciente</span>
+            <h1 className="text-[3.1rem] font-semibold leading-[1.04] tracking-tight text-white">Su salud, con la atención<br />que usted <span className="bg-gradient-to-r from-sky-200 via-white to-indigo-200 bg-clip-text text-transparent">merece</span>.</h1>
+            <div className="grid grid-cols-2 gap-3">
+              {([
+                [CalendarPlus, "Citas en línea", "Con los horarios reales de cada especialista"],
+                [FileText, "Resultados", "Estudios e informes apenas se publican"],
+                [Pill, "Medicación", "Recordatorios de cada toma"],
+                [HeartPulse, "Controles", "Su presión y su pulso, siempre a mano"],
+              ] as [LucideIcon, string, string][]).map(([I, t, d]) => (
+                <div key={t} className="rounded-2xl bg-white/[.05] p-4 ring-1 ring-white/10 backdrop-blur-md transition hover:bg-white/[.08]">
+                  <span className="flex size-9 items-center justify-center rounded-xl bg-sky-400/15 text-sky-200 ring-1 ring-sky-300/20"><I className="size-[18px]" /></span>
+                  <p className="mt-3 text-sm font-semibold text-white">{t}</p>
+                  <p className="mt-0.5 text-xs leading-relaxed text-white/60">{d}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+          <div className="flex items-center gap-4">
+            <div className="flex -space-x-3">
+              {DOCTORS.slice(0, 2).map((d) => <img key={d.id} src={fotoDoctor(d.foto)} alt="" className="size-10 rounded-full object-cover object-top ring-2 ring-[#06122e]" />)}
+            </div>
+            <p className="text-xs leading-relaxed text-white/60">Cardiología, Nefrología y Medicina Interna<br /><span className="text-white/40">{CLINICA.nombre}</span></p>
+          </div>
+        </div>
+
+        <div className="flex min-h-screen flex-col px-5 py-6 sm:px-10 lg:py-10">
+          <div className="flex items-center justify-between">
+            <Link to="/" className="inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-sm text-white/70 transition hover:bg-white/10 hover:text-white"><ArrowLeft className="size-4" /> Volver al sitio</Link>
+            <ThemeToggle />
+          </div>
+          <div className="mx-auto mt-6 flex items-center gap-3 lg:hidden">
+            <span className="flex size-12 items-center justify-center overflow-hidden rounded-2xl bg-white shadow-lg ring-1 ring-white/30"><img src={logoClinica} alt="" className="size-full object-cover" /></span>
+            <span className="leading-tight"><span className="block text-base font-semibold">HEGO</span><span className="block text-[10.5px] font-semibold uppercase tracking-[0.24em] text-sky-200/80">Portal del paciente</span></span>
+          </div>
+          <div className="mx-auto flex w-full max-w-[440px] flex-1 flex-col justify-center py-8 animate-in fade-in slide-in-from-bottom-4 duration-700">
+            <div className="relative rounded-[28px] bg-white p-7 text-slate-900 shadow-[0_50px_100px_-30px_rgba(0,0,0,.65)] ring-1 ring-white/40 sm:p-9 dark:bg-[#0c1830] dark:text-white dark:ring-white/10">
+              <div aria-hidden="true" className="pointer-events-none absolute inset-x-10 -top-px h-px bg-gradient-to-r from-transparent via-sky-400/70 to-transparent" />
+              {children}
+            </div>
+            <p className="mt-6 flex items-center justify-center gap-2 text-xs text-white/55"><ShieldCheck className="size-3.5 text-emerald-300" /> Conexión segura · Sus datos de salud están protegidos</p>
+            <div className="mt-4 flex justify-center [&_button]:!text-white/80"><InstalarApp nombre="la app del paciente" /></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const inpIngreso =
+  "h-[52px] w-full rounded-2xl border border-slate-200 bg-slate-50/70 pl-11 pr-4 text-[15px] text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-[#1E3A8A] focus:bg-white focus:ring-4 focus:ring-[#1E3A8A]/12 dark:border-white/10 dark:bg-white/[.04] dark:text-white dark:focus:border-sky-400 dark:focus:ring-sky-400/15";
+
+function CampoIngreso({ icon: I, label, children }: { icon: LucideIcon; label: string; children: ReactNode }) {
+  return (
+    <label className="block space-y-1.5">
+      <span className="text-[12.5px] font-semibold text-slate-600 dark:text-white/70">{label}</span>
+      <span className="relative block">
+        <I className="pointer-events-none absolute left-4 top-1/2 size-[18px] -translate-y-1/2 text-slate-400" />
+        {children}
+      </span>
+    </label>
+  );
+}
+
+function ClaveVisible({ value, onChange, placeholder, autoComplete, autoFocus }: { value: string; onChange: (v: string) => void; placeholder: string; autoComplete: string; autoFocus?: boolean }) {
   const [ver, setVer] = useState(false);
+  return (
+    <>
+      <input required autoFocus={autoFocus} data-libre="1" autoCapitalize="none" autoCorrect="off" spellCheck={false} type={ver ? "text" : "password"} autoComplete={autoComplete} value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} className={inpIngreso + " pr-12"} />
+      <button type="button" onClick={() => setVer((v) => !v)} aria-label={ver ? "Ocultar contraseña" : "Mostrar contraseña"} className="absolute right-3 top-1/2 flex size-8 -translate-y-1/2 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-white/10 dark:hover:text-white">
+        {ver ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+      </button>
+    </>
+  );
+}
+
+const botonIngreso = "h-[52px] w-full rounded-2xl bg-gradient-to-r from-[#0b2a6b] via-[#1E3A8A] to-[#2563eb] text-[15px] font-semibold text-white shadow-[0_18px_40px_-18px_rgba(30,58,138,.95)] transition hover:brightness-110 disabled:opacity-60";
+
+function Login({ onOk }: { onOk: (id: string) => void }) {
+  const [modo, setModo] = useState<ModoIngreso>("ingresar");
+  const [email, setEmail] = useState("");
+  const [clave, setClave] = useState("");
   const [error, setError] = useState("");
   const [cargando, setCargando] = useState(false);
 
@@ -313,7 +425,7 @@ function Login({ onOk }: { onOk: (id: string) => void }) {
     e.preventDefault();
     setError("");
     setCargando(true);
-    const r = await ingresarPaciente(usuario, codigo);
+    const r = await ingresarPaciente(email, clave);
     setCargando(false);
     if (!r.ok) {
       setError(r.error);
@@ -323,66 +435,155 @@ function Login({ onOk }: { onOk: (id: string) => void }) {
     onOk(r.paciente.id);
   };
 
-  return (
-    <div className="pt-prem grid min-h-screen bg-background lg:grid-cols-[1.1fr_1fr]">
-      <div className="relative hidden overflow-hidden bg-deep lg:block">
-        <img src={heroDoctors} alt="" className="hero-kenburns absolute inset-0 size-full object-cover opacity-45" />
-        <div className="absolute inset-0 bg-gradient-to-br from-deep via-deep/80 to-deep/30" />
-        <div className="absolute inset-0 bg-grid [mask-image:radial-gradient(ellipse_at_top_left,#000_25%,transparent_75%)]" />
-        <div className="relative flex h-full flex-col justify-between p-12 text-white">
-          <Link to="/" className="flex items-center gap-2.5">
-            <span className="flex size-10 items-center justify-center overflow-hidden rounded-xl bg-white ring-1 ring-white/25"><img src={logoClinica} alt="" className="size-full object-cover" /></span>
-            <span className="leading-tight"><span className="block text-sm font-bold">HEGO</span><span className="block text-[11px] uppercase tracking-[0.2em] text-white/70">Especialidades médicas</span></span>
-          </Link>
-          <div className="max-w-md space-y-5">
-            <span className="glass inline-flex items-center gap-2 rounded-full px-3.5 py-1 text-xs font-semibold uppercase tracking-[0.2em]"><span className="pulse-dot size-1.5 rounded-full bg-emerald-400" /> Portal del paciente</span>
-            <h1 className="text-5xl leading-[1.05] text-white">Su salud del corazón y los riñones, <span className="text-shine italic">en un solo lugar</span>.</h1>
-            <ul className="space-y-3 text-sm text-white/85">
-              {[
-                "Agende y cancele citas con los horarios reales de cada doctor",
-                "Registre su presión, pulso y peso, y siga su evolución",
-                "Mire sus estudios: función renal, ecocardiograma y más",
-                "Recordatorios de medicación, pagos y autorizaciones",
-              ].map((t) => (
-                <li key={t} className="flex gap-3"><CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-300" /> {t}</li>
-              ))}
-            </ul>
-          </div>
-          <Electro latidos={3} grilla={false} className="h-10 w-full max-w-md" />
-        </div>
-      </div>
+  const pedir = async (e: FormEvent) => {
+    e.preventDefault();
+    setError("");
+    setCargando(true);
+    const r = await pedirLinkClavePaciente(email);
+    setCargando(false);
+    if (!r.ok) {
+      setError(r.error);
+      return;
+    }
+    setModo("enviado");
+  };
 
-      <div className="flex min-h-screen flex-col px-6 py-8 sm:px-12">
-        <div className="flex items-center justify-between">
-          <Link to="/" className="inline-flex w-fit items-center gap-2 text-sm text-muted-foreground hover:text-foreground"><ArrowLeft className="size-4" /> Volver al sitio</Link>
-          <ThemeToggle />
-        </div>
-        <div className="mx-auto flex w-full max-w-sm flex-1 flex-col justify-center py-10 animate-in fade-in slide-in-from-bottom-4 duration-700">
-          <span className="flex size-14 items-center justify-center rounded-2xl gradient-deep text-white shadow-lg"><KeyRound className="size-6" /></span>
-          <h2 className="mt-6 text-3xl">Ingrese a su portal</h2>
-          <p className="mt-2 text-sm text-muted-foreground">Use su cédula y el código que le envió la clínica por WhatsApp.</p>
-          <form onSubmit={ingresar} className="mt-8 space-y-4">
-            <label className="block space-y-1.5"><span className="text-xs font-medium text-muted-foreground">Cédula o correo</span>
-              <input autoFocus required value={usuario} onChange={(e) => setUsuario(e.target.value)} placeholder="Ej: 30123456" className={inp} /></label>
-            <label className="block space-y-1.5"><span className="text-xs font-medium text-muted-foreground">Código de acceso o contraseña</span>
-              <span className="relative block">
-                <input required type={ver ? "text" : "password"} value={codigo} onChange={(e) => setCodigo(e.target.value)} placeholder="Código de 6 números" className={inp + " pr-11"} />
-                <button type="button" onClick={() => setVer((v) => !v)} aria-label={ver ? "Ocultar" : "Mostrar"} className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground">
-                  {ver ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
-                </button>
-              </span>
-            </label>
-            {error && <p className={`rounded-xl px-3 py-2.5 text-sm ring-1 ${TONO.rojo}`}>{error}</p>}
-            <Button type="submit" disabled={cargando} className="btn-glow h-12 w-full rounded-xl">{cargando ? "Verificando…" : "Ingresar"}</Button>
+  const cambiar = (m: ModoIngreso) => {
+    setError("");
+    setClave("");
+    setModo(m);
+  };
+
+  return (
+    <MarcoIngreso>
+      {modo === "ingresar" && (
+        <>
+          <span className="flex size-12 items-center justify-center rounded-2xl bg-gradient-to-br from-[#0b2a6b] to-[#2563eb] text-white shadow-[0_14px_30px_-12px_rgba(30,58,138,.9)]"><Lock className="size-5" /></span>
+          <h2 className="mt-5 text-[1.75rem] font-semibold leading-tight tracking-tight">Bienvenido a su portal</h2>
+          <p className="mt-1.5 text-sm text-slate-500 dark:text-white/60">Entre con su correo y su contraseña.</p>
+          <form onSubmit={ingresar} className="mt-7 space-y-4">
+            <CampoIngreso icon={Mail} label="Correo electrónico">
+              <input autoFocus required type="email" inputMode="email" autoComplete="email" autoCapitalize="none" spellCheck={false} value={email} onChange={(e) => setEmail(e.target.value)} placeholder="usted@correo.com" className={inpIngreso} />
+            </CampoIngreso>
+            <CampoIngreso icon={KeyRound} label="Contraseña">
+              <ClaveVisible value={clave} onChange={setClave} placeholder="Su contraseña" autoComplete="current-password" />
+            </CampoIngreso>
+            {error && <p role="alert" className="rounded-2xl bg-rose-50 px-4 py-3 text-sm text-rose-700 ring-1 ring-rose-200 dark:bg-rose-500/10 dark:text-rose-200 dark:ring-rose-400/20">{error}</p>}
+            <button type="submit" disabled={cargando} className={botonIngreso}>
+              <span className="inline-flex items-center justify-center gap-2">{cargando ? <><Loader2 className="size-4 animate-spin" /> Verificando…</> : <>Ingresar <ArrowRight className="size-4" /></>}</span>
+            </button>
           </form>
-          <div className="mt-8 rounded-2xl border border-dashed border-border p-4 text-xs leading-relaxed text-muted-foreground">
-            ¿Todavía no tiene código? La clínica se lo envía cuando habilita su acceso.{" "}
-            <a href={waLink("Hola, quiero acceso al Portal del paciente.")} target="_blank" rel="noreferrer" className="font-semibold text-emerald-600 hover:underline dark:text-emerald-400">Pídalo por WhatsApp</a>.
-          </div>
-          <div className="mt-5 flex justify-center"><InstalarApp nombre="la app del paciente" /></div>
+          <div className="my-6 flex items-center gap-3 text-[11px] font-semibold uppercase tracking-[0.2em] text-slate-400"><span className="h-px flex-1 bg-slate-200 dark:bg-white/10" /> ¿Primera vez o la olvidó? <span className="h-px flex-1 bg-slate-200 dark:bg-white/10" /></div>
+          <button type="button" onClick={() => cambiar("pedir")} className="group flex w-full items-center gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 text-left transition hover:border-[#1E3A8A]/40 hover:bg-[#EEF2FB] dark:border-white/10 dark:bg-white/[.03] dark:hover:bg-white/[.06]">
+            <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-[#EEF2FB] text-[#1E3A8A] dark:bg-sky-400/10 dark:text-sky-300"><Sparkles className="size-[18px]" /></span>
+            <span className="min-w-0 flex-1"><span className="block text-sm font-semibold">Crear o recuperar mi contraseña</span><span className="block text-xs text-slate-500 dark:text-white/55">Le enviamos un link a su correo. Sin códigos.</span></span>
+            <ChevronRight className="size-4 text-slate-400 transition group-hover:translate-x-0.5" />
+          </button>
+        </>
+      )}
+
+      {modo === "pedir" && (
+        <>
+          <button type="button" onClick={() => cambiar("ingresar")} className="-ml-2 inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-sm text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 dark:text-white/60 dark:hover:bg-white/10 dark:hover:text-white"><ArrowLeft className="size-4" /> Volver</button>
+          <h2 className="mt-4 text-[1.6rem] font-semibold leading-tight tracking-tight">Cree su contraseña</h2>
+          <p className="mt-1.5 text-sm text-slate-500 dark:text-white/60">Escriba el correo que dejó en la clínica. Le llega un link para crear su contraseña; si ya tenía una, la cambia.</p>
+          <form onSubmit={pedir} className="mt-7 space-y-4">
+            <CampoIngreso icon={Mail} label="Correo electrónico">
+              <input autoFocus required type="email" inputMode="email" autoComplete="email" autoCapitalize="none" spellCheck={false} value={email} onChange={(e) => setEmail(e.target.value)} placeholder="usted@correo.com" className={inpIngreso} />
+            </CampoIngreso>
+            {error && <p role="alert" className="rounded-2xl bg-rose-50 px-4 py-3 text-sm text-rose-700 ring-1 ring-rose-200 dark:bg-rose-500/10 dark:text-rose-200 dark:ring-rose-400/20">{error}</p>}
+            <button type="submit" disabled={cargando} className={botonIngreso}>
+              <span className="inline-flex items-center justify-center gap-2">{cargando ? <><Loader2 className="size-4 animate-spin" /> Enviando…</> : <>Enviarme el link <ArrowRight className="size-4" /></>}</span>
+            </button>
+          </form>
+        </>
+      )}
+
+      {modo === "enviado" && (
+        <div className="text-center">
+          <span className="mx-auto flex size-16 items-center justify-center rounded-full bg-emerald-50 text-emerald-600 ring-8 ring-emerald-50/50 dark:bg-emerald-400/10 dark:text-emerald-300 dark:ring-emerald-400/5"><MailCheck className="size-7" /></span>
+          <h2 className="mt-5 text-[1.6rem] font-semibold leading-tight tracking-tight">Revise su correo</h2>
+          <p className="mt-2 text-sm leading-relaxed text-slate-500 dark:text-white/60">Si <b className="text-slate-800 dark:text-white">{email.trim().toLowerCase()}</b> está registrado en HEGO, le llegó un correo con el botón <b className="text-slate-800 dark:text-white">«Crear mi contraseña»</b>. Vale por 1 hora.</p>
+          <p className="mt-3 rounded-2xl bg-slate-50 px-4 py-3 text-xs leading-relaxed text-slate-500 dark:bg-white/5 dark:text-white/55">Mire también en «Spam» o «Correo no deseado». Si no le llega, puede que la clínica tenga otro correo suyo: <a href={waLink("Hola, quiero entrar al Portal del paciente y no me llega el correo para crear mi contraseña.")} target="_blank" rel="noreferrer" className="font-semibold text-emerald-600 hover:underline dark:text-emerald-400">escríbanos por WhatsApp</a>.</p>
+          <button type="button" onClick={() => cambiar("ingresar")} className={botonIngreso + " mt-6"}>Ya tengo mi contraseña</button>
         </div>
-      </div>
-    </div>
+      )}
+    </MarcoIngreso>
+  );
+}
+
+/** Pantalla del link del correo: el paciente crea su contraseña y queda adentro. */
+function CrearClave({ token, onOk, onCancelar }: { token: string; onOk: (id: string) => void; onCancelar: () => void }) {
+  const [info, setInfo] = useState<{ nombre: string; email: string; tieneClave: boolean } | null>(null);
+  const [malo, setMalo] = useState("");
+  const [c, setC] = useState({ nueva: "", repetir: "" });
+  const [error, setError] = useState("");
+  const [cargando, setCargando] = useState(false);
+
+  useEffect(() => {
+    void verLinkClavePaciente(token).then((r) => (r.ok ? setInfo({ nombre: r.nombre, email: r.email, tieneClave: r.tieneClave }) : setMalo(r.error)));
+  }, [token]);
+
+  const reglas = [
+    { ok: c.nueva.length >= 8, txt: "Al menos 8 caracteres" },
+    { ok: /\d/.test(c.nueva), txt: "Un número" },
+    { ok: /[A-ZÁÉÍÓÚÑ]/.test(c.nueva), txt: "Una mayúscula" },
+  ];
+  const fuerza = reglas.filter((r) => r.ok).length;
+
+  const guardar = async (e: FormEvent) => {
+    e.preventDefault();
+    setError("");
+    if (c.nueva.length < 8) return setError("La contraseña debe tener al menos 8 caracteres.");
+    if (c.nueva !== c.repetir) return setError("Las dos contraseñas no coinciden.");
+    setCargando(true);
+    const r = await crearClaveConLink(token, c.nueva);
+    setCargando(false);
+    if (!r.ok) return setError(r.error);
+    toast.success(`¡Listo, ${r.paciente.nombre.split(" ")[0]}! Desde ahora entra con su correo y esta contraseña.`);
+    onOk(r.paciente.id);
+  };
+
+  return (
+    <MarcoIngreso>
+      {malo ? (
+        <div className="text-center">
+          <span className="mx-auto flex size-16 items-center justify-center rounded-full bg-amber-50 text-amber-600 dark:bg-amber-400/10 dark:text-amber-300"><Clock className="size-7" /></span>
+          <h2 className="mt-5 text-[1.5rem] font-semibold tracking-tight">Este link ya no sirve</h2>
+          <p className="mt-2 text-sm text-slate-500 dark:text-white/60">{malo}</p>
+          <button type="button" onClick={onCancelar} className={botonIngreso + " mt-6"}>Pedir un link nuevo</button>
+        </div>
+      ) : !info ? (
+        <div className="flex flex-col items-center py-10 text-slate-500 dark:text-white/60"><Loader2 className="size-6 animate-spin" /><p className="mt-3 text-sm">Verificando el link…</p></div>
+      ) : (
+        <>
+          <span className="flex size-12 items-center justify-center rounded-2xl bg-gradient-to-br from-[#0b2a6b] to-[#2563eb] text-white shadow-[0_14px_30px_-12px_rgba(30,58,138,.9)]"><KeyRound className="size-5" /></span>
+          <h2 className="mt-5 text-[1.6rem] font-semibold leading-tight tracking-tight">Hola, <span className="capitalize">{info.nombre.toLowerCase()}</span></h2>
+          <p className="mt-1.5 text-sm text-slate-500 dark:text-white/60">{info.tieneClave ? "Elija su nueva contraseña." : "Cree su contraseña. Solo usted la conoce; la clínica no la ve."}</p>
+          <div className="mt-5 flex items-center gap-3 rounded-2xl bg-[#EEF2FB] px-4 py-3 dark:bg-white/5">
+            <Mail className="size-4 shrink-0 text-[#1E3A8A] dark:text-sky-300" />
+            <span className="min-w-0 leading-tight"><span className="block text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-500 dark:text-white/50">Su usuario</span><span className="block truncate text-sm font-semibold">{info.email}</span></span>
+          </div>
+          <form onSubmit={guardar} className="mt-5 space-y-4">
+            <input type="email" value={info.email} autoComplete="username" readOnly hidden />
+            <CampoIngreso icon={Lock} label="Nueva contraseña">
+              <ClaveVisible autoFocus value={c.nueva} onChange={(v) => setC({ ...c, nueva: v })} placeholder="Mínimo 8 caracteres" autoComplete="new-password" />
+            </CampoIngreso>
+            <div>
+              <div className="flex gap-1.5">{[0, 1, 2].map((i) => <span key={i} className={`h-1.5 flex-1 rounded-full transition-colors ${i < fuerza ? (fuerza === 3 ? "bg-emerald-500" : fuerza === 2 ? "bg-sky-500" : "bg-slate-400") : "bg-slate-200 dark:bg-white/10"}`} />)}</div>
+              <ul className="mt-2 flex flex-wrap gap-x-4 gap-y-1">{reglas.map((r) => <li key={r.txt} className={`flex items-center gap-1 text-xs ${r.ok ? "text-emerald-600 dark:text-emerald-300" : "text-slate-400"}`}><Check className="size-3" /> {r.txt}</li>)}</ul>
+            </div>
+            <CampoIngreso icon={Lock} label="Repita la contraseña">
+              <ClaveVisible value={c.repetir} onChange={(v) => setC({ ...c, repetir: v })} placeholder="Escríbala otra vez" autoComplete="new-password" />
+            </CampoIngreso>
+            {error && <p role="alert" className="rounded-2xl bg-rose-50 px-4 py-3 text-sm text-rose-700 ring-1 ring-rose-200 dark:bg-rose-500/10 dark:text-rose-200 dark:ring-rose-400/20">{error}</p>}
+            <button type="submit" disabled={cargando} className={botonIngreso}>
+              <span className="inline-flex items-center justify-center gap-2">{cargando ? <><Loader2 className="size-4 animate-spin" /> Guardando…</> : <>Guardar y entrar <ArrowRight className="size-4" /></>}</span>
+            </button>
+          </form>
+        </>
+      )}
+    </MarcoIngreso>
   );
 }
 
@@ -2538,7 +2739,7 @@ function Ficha({ ctx }: { ctx: Ctx }) {
       </form>
       <Tarjeta className="max-w-xl">
         <Subtitulo icon={KeyRound}>{ctx.paciente.clave ? "Cambiar contraseña" : "Crear contraseña"}</Subtitulo>
-        <p className="-mt-2 mb-4 text-sm text-muted-foreground">Así no depende del código: entre con su cédula y su contraseña.</p>
+        <p className="-mt-2 mb-4 text-sm text-muted-foreground">Usted entra con su correo{ctx.paciente.email ? ` (${ctx.paciente.email})` : ""} y esta contraseña. Si algún día la olvida, en el ingreso toque «Crear o recuperar mi contraseña».</p>
         <form onSubmit={clave} className="grid gap-3 sm:grid-cols-[1fr_1fr_auto]">
           <input type="password" required placeholder="Nueva contraseña" value={c.nueva} onChange={(e) => setC({ ...c, nueva: e.target.value })} className={inp} />
           <input type="password" required placeholder="Repetir" value={c.repetir} onChange={(e) => setC({ ...c, repetir: e.target.value })} className={inp} />

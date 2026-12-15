@@ -40,6 +40,10 @@ import {
   borrarDocumentoServidor,
   reservarTurnoPublico,
   ingresarPacienteServidor,
+  pedirClavePacienteServidor,
+  verLinkClavePacienteServidor,
+  crearClavePacienteServidor,
+  linkClavePacienteServidor,
   salirPacienteServidor,
   type PersonalServidor,
 } from "./servidor";
@@ -1103,7 +1107,8 @@ export type PacientePortal = {
   dni: string;
   telefono: string;
   email: string;
-  codigo: string;
+  /** Código de 6 números del sistema anterior: ya no se usa para entrar (queda en fichas viejas). */
+  codigo?: string;
   clave?: string;
   estado: EstadoAcceso;
   invitadoPor: string;
@@ -1144,8 +1149,6 @@ export function codigoReceta(): string {
   const t = Array.from(b, (x) => abc[x % abc.length]).join("");
   return `${t.slice(0, 4)}-${t.slice(4)}`;
 }
-/** Código de acceso al portal (6 dígitos) con azar seguro. */
-export const nuevoCodigo = () => String(100000 + (crypto.getRandomValues(new Uint32Array(1))[0]! % 900000));
 export const nuevoId = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
 
 export async function hashTexto(t: string) {
@@ -1166,31 +1169,70 @@ export async function guardarClavePaciente(pacienteId: string, nueva: string): P
   return { ok: true };
 }
 
-export async function ingresarPaciente(dniOEmail: string, codigoOClave: string): Promise<{ ok: true; paciente: PacientePortal } | { ok: false; error: string }> {
+/** Deja al paciente adentro del portal en este dispositivo (después de entrar o de crear su contraseña). */
+function entrarPortalLocal(p: PacientePortal) {
+  localStorage.setItem(KEY_PACIENTES, JSON.stringify([p]));
+  localStorage.setItem(KEY_SESION_PACIENTE, p.id);
+  window.dispatchEvent(new CustomEvent(EVT, { detail: KEY_PACIENTES }));
+  void traerColeccion(KEY_TURNOS);
+}
+
+/** Ingreso al portal: correo (o cédula) y la contraseña que creó el paciente. Ya no hay códigos de acceso. */
+export async function ingresarPaciente(usuario: string, clave: string): Promise<{ ok: true; paciente: PacientePortal } | { ok: false; error: string }> {
   if (await iniciarBackend()) {
-    const r = await ingresarPacienteServidor({ data: { usuario: dniOEmail, codigo: codigoOClave } });
+    const r = await ingresarPacienteServidor({ data: { usuario, clave } }).catch(() => ({ ok: false as const, error: "No hay conexión. Revise internet e intente de nuevo." }));
     if (!r.ok) return r;
     const p = JSON.parse(r.json) as PacientePortal;
-    localStorage.setItem(KEY_PACIENTES, JSON.stringify([p]));
-    localStorage.setItem(KEY_SESION_PACIENTE, p.id);
-    window.dispatchEvent(new CustomEvent(EVT, { detail: KEY_PACIENTES }));
-    void traerColeccion(KEY_TURNOS);
+    entrarPortalLocal(p);
     return { ok: true, paciente: p };
   }
+  // Sin servidor (demo local): mismas reglas, con la contraseña guardada en este navegador
   const lista = leerDato<PacientePortal[]>(KEY_PACIENTES, []);
-  const u = dniOEmail.trim().toLowerCase();
+  const u = usuario.trim().toLowerCase();
   const dni = u.replace(/\D/g, "");
-  const p = lista.find((x) => (dni.length >= 5 && x.dni === dni) || (u.includes("@") && x.email.toLowerCase() === u));
-  if (!p) return { ok: false, error: "No encontramos un paciente con esa cédula o correo. Pídale a la clínica que le envíe la invitación." };
+  const candidatos = lista.filter((x) => (u.includes("@") ? (x.email ?? "").trim().toLowerCase() === u : dni.length >= 5 && x.dni === dni));
+  const h = await hash(clave);
+  const p = candidatos.find((x) => !!x.clave && x.clave === h);
+  if (!p) return { ok: false, error: "El correo o la contraseña no son correctos. Si es la primera vez que entra o no recuerda su contraseña, toque «Crear o recuperar mi contraseña»." };
   if (p.estado === "Revocado") return { ok: false, error: "Su acceso al portal está deshabilitado. Comuníquese con la clínica." };
-  const c = codigoOClave.trim();
-  const valida = c === p.codigo || (!!p.clave && (await hash(c)) === p.clave);
-  if (!valida) return { ok: false, error: p.clave ? "El código o la contraseña no son correctos." : "El código no es correcto. Revise el mensaje de la clínica." };
   const actualizado: PacientePortal = { ...p, estado: "Activo", ultimoIngreso: new Date().toISOString() };
   guardarDato(KEY_PACIENTES, lista.map((x) => (x.id === p.id ? actualizado : x)));
   localStorage.setItem(KEY_SESION_PACIENTE, p.id);
   auditar(p.nombre, p.estado === "Invitado" ? "Primer ingreso al portal" : "Ingreso al portal", `Paciente C.C. ${p.dni}`);
   return { ok: true, paciente: actualizado };
+}
+
+/** «Crear o recuperar mi contraseña»: pide el link al correo. La respuesta es siempre la misma (no revela quién es paciente). */
+export async function pedirLinkClavePaciente(email: string): Promise<Result> {
+  if (!(await iniciarBackend())) return { ok: false, error: "Esta opción funciona en la página publicada. Escríbanos por WhatsApp y lo ayudamos." };
+  return pedirClavePacienteServidor({ data: { email, origen: window.location.origin } }).catch(() => ({ ok: false as const, error: "No hay conexión. Revise internet e intente de nuevo." }));
+}
+
+/** A quién corresponde el link del correo (para saludarlo por su nombre). */
+export async function verLinkClavePaciente(token: string) {
+  if (!(await iniciarBackend())) return { ok: false as const, error: "Esta opción funciona en la página publicada." };
+  return verLinkClavePacienteServidor({ data: { token } }).catch(() => ({ ok: false as const, error: "No hay conexión. Revise internet e intente de nuevo." }));
+}
+
+/** Crea la contraseña con el link del correo y deja al paciente adentro. */
+export async function crearClaveConLink(token: string, clave: string): Promise<{ ok: true; paciente: PacientePortal } | { ok: false; error: string }> {
+  if (!(await iniciarBackend())) return { ok: false, error: "Esta opción funciona en la página publicada." };
+  const r = await crearClavePacienteServidor({ data: { token, clave } }).catch(() => ({ ok: false as const, error: "No hay conexión. Revise internet e intente de nuevo." }));
+  if (!r.ok) return r;
+  const p = JSON.parse(r.json) as PacientePortal;
+  entrarPortalLocal(p);
+  return { ok: true, paciente: p };
+}
+
+/** Panel: link para que el paciente cree su contraseña, para mandarlo por WhatsApp (vale 7 días). */
+export async function linkActivacionPaciente(id: string): Promise<{ ok: true; link: string } | { ok: false; error: string }> {
+  if (!(await iniciarBackend())) return { ok: false, error: "El link se genera con el servidor (en la página publicada)." };
+  for (let i = 0; i < 4; i++) {
+    const r = await linkClavePacienteServidor({ data: { id, origen: window.location.origin } }).catch((e: Error) => ({ ok: false as const, error: e.message }));
+    if (r.ok || !/Todavía no se guardó/.test(r.error) || i === 3) return r;
+    await new Promise((res) => setTimeout(res, 1500));
+  }
+  return { ok: false, error: "No se pudo generar el link." };
 }
 
 /* ---------- Autorizaciones ---------- */

@@ -255,28 +255,52 @@ export async function enviarRecordatorios() {
 
 
 /* ---------- invitación al Portal del paciente ---------- */
-export async function invitarPortalPorCorreo(p: Record<string, unknown>) {
-  const url = `${base()}/portal`;
+const botonCorreo = (href: string, texto: string) => `<div style="text-align:center;margin:20px 0 8px"><a href="${esc(href)}" style="display:inline-block;background:#0b2a6b;color:#fff;text-decoration:none;font-weight:bold;padding:14px 30px;border-radius:12px;letter-spacing:.2px">${esc(texto)}</a></div>`;
+
+/** Invitación al Portal del paciente: el paciente entra con su correo y crea su propia contraseña con el link (sin códigos). */
+export async function invitarPortalPorCorreo(p: Record<string, unknown>, link: string, tieneClave = false) {
   const nombre = String(p["nombre"] ?? "").split(" ")[0] ?? "";
-  const digitos = String(p["codigo"] ?? "").split("").map((d) => `<td style="width:44px;height:54px;background:#ffffff;border:1px solid #bae6fd;border-radius:10px;text-align:center;font-size:26px;font-weight:bold;color:#0b2a6b;font-family:'Courier New',monospace">${esc(d)}</td>`).join('<td style="width:6px"></td>');
+  const email = String(p["email"] ?? "");
   return enviarCorreoDetalle(
-    [String(p["email"] ?? "")],
+    [email],
     "Su acceso al Portal del paciente · HEGO",
     marco(
       "Bienvenido a su Portal del paciente",
-      `<p style="margin:0 0 12px">Hola ${esc(nombre)}, le habilitamos el <b>Portal del paciente</b> del Centro HEGO. Desde ahí puede pedir y cancelar sus citas, ver sus estudios y resultados, sus medicamentos y sus autorizaciones.</p>
-       <div style="background:#f0f9ff;border:1px solid #bae6fd;border-radius:14px;padding:18px;margin:16px 0;text-align:center">
-         <div style="font-size:12px;letter-spacing:2px;text-transform:uppercase;color:#0369a1;margin-bottom:10px">Su código de acceso</div>
-         <table style="margin:0 auto;border-collapse:separate"><tr>${digitos}</tr></table>
-         <div style="font-size:13px;color:#475569;margin-top:12px">Usuario: su cédula <b>${esc(p["dni"])}</b></div>
+      `<p style="margin:0 0 12px">Hola ${esc(nombre)}, le habilitamos el <b>Portal del paciente</b> del Centro HEGO. Desde ahí puede pedir y cancelar sus citas, ver sus estudios y resultados y llevar el control de su medicación.</p>
+       <div style="background:#f0f9ff;border:1px solid #bae6fd;border-radius:14px;padding:16px 18px;margin:16px 0">
+         <div style="font-size:12px;letter-spacing:2px;text-transform:uppercase;color:#0369a1;margin-bottom:6px">Su usuario</div>
+         <div style="font-size:16px;font-weight:bold;color:#0b2a6b">${esc(email)}</div>
        </div>
-       <div style="text-align:center;margin:20px 0 8px"><a href="${url}" style="display:inline-block;background:#0b2a6b;color:#fff;text-decoration:none;font-weight:bold;padding:13px 28px;border-radius:12px">Entrar al portal</a></div>
+       ${tieneClave
+         ? `${botonCorreo(link, "Entrar al portal")}<p style="font-size:14px;color:#334155;margin:14px 0 0">Entre con este correo y la contraseña que usted creó. Si no la recuerda, toque <b>«Crear o recuperar mi contraseña»</b> en la pantalla de ingreso.</p>`
+         : `${botonCorreo(link, "Crear mi contraseña")}
        <ol style="font-size:14px;color:#334155;padding-left:18px;margin:18px 0 6px">
-         <li>Toque <b>Entrar al portal</b> o ingrese a ${esc(url)}</li>
-         <li>Escriba su cédula y el código de 6 números.</li>
-         <li>Listo: ya puede pedir su cita. Si quiere, puede crear su propia contraseña.</li>
+         <li>Toque <b>Crear mi contraseña</b>.</li>
+         <li>Elija una contraseña de al menos 8 caracteres. Solo usted la conoce.</li>
+         <li>Listo: desde ahora entra con este correo y su contraseña, sin pedir códigos.</li>
        </ol>
-       <p style="font-size:12px;color:#94a3b8;margin-top:16px">Este código es personal. No lo comparta. Si usted no pidió este acceso, ignore este correo.</p>`,
+       <p style="font-size:12px;color:#94a3b8;margin-top:12px">El botón vale por 7 días y sirve una sola vez. Si se le vence, en la pantalla de ingreso toque «Crear o recuperar mi contraseña» y le llega uno nuevo.</p>`}
+       <p style="font-size:12px;color:#94a3b8;margin-top:12px">Si usted no pidió este acceso, ignore este correo.</p>`,
+    ),
+  );
+}
+
+/** «Crear o recuperar mi contraseña»: link de un solo uso. Si el correo es de varios pacientes (ej. una familia), un botón por cada uno. */
+export async function linkClavePorCorreo(email: string, items: { nombre: string; link: string }[], horas: number) {
+  const varios = items.length > 1;
+  const botones = items
+    .map((x) => botonCorreo(x.link, varios ? `Crear contraseña de ${String(x.nombre).split(" ")[0]}` : "Crear mi contraseña"))
+    .join("");
+  const nombre = varios ? "" : ` ${esc(String(items[0]?.nombre ?? "").split(" ")[0])}`;
+  return enviarCorreoDetalle(
+    [email],
+    "Cree su contraseña del Portal del paciente · HEGO",
+    marco(
+      "Su contraseña del portal",
+      `<p style="margin:0 0 12px">Hola${nombre}, recibimos el pedido para crear o cambiar la contraseña del <b>Portal del paciente</b>.</p>
+       ${botones}
+       <p style="font-size:14px;color:#334155;margin:16px 0 0">Después entra siempre con <b>${esc(email)}</b> y su contraseña.</p>
+       <p style="font-size:12px;color:#94a3b8;margin-top:14px">El botón vale por ${horas === 1 ? "1 hora" : `${horas} horas`} y sirve una sola vez. Si usted no lo pidió, ignore este correo: su contraseña no cambia.</p>`,
     ),
   );
 }

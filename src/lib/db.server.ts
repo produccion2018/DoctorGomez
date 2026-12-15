@@ -106,6 +106,15 @@ export async function db(): Promise<Sql> {
         expira timestamptz NOT NULL,
         usado boolean NOT NULL DEFAULT false
       )`;
+      // Portal del paciente: links de un solo uso para crear o recuperar la contraseña (se guarda la huella, no el link).
+      // Reversible: DROP TABLE claves_pac (no toca datos clínicos).
+      await sql`CREATE TABLE IF NOT EXISTS claves_pac (
+        token text PRIMARY KEY,
+        paciente_id text NOT NULL,
+        expira timestamptz NOT NULL,
+        usado boolean NOT NULL DEFAULT false,
+        creado timestamptz NOT NULL DEFAULT now()
+      )`;
       await sql`CREATE TABLE IF NOT EXISTS intentos (
         clave text PRIMARY KEY,
         fallos int NOT NULL DEFAULT 0,

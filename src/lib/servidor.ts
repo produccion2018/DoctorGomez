@@ -2422,41 +2422,145 @@ export const reservarTurnoPublico = createServerFn({ method: "POST" })
     return { ok: true, id: t.id };
   });
 
-/** Ingreso al portal del paciente. */
+/* ---------- Portal del paciente: correo + contraseña propia (sin códigos) ---------- */
+const correoOk = (s: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s);
+const ERROR_INGRESO_PORTAL = "El correo o la contraseña no son correctos. Si es la primera vez que entra o no recuerda su contraseña, toque «Crear o recuperar mi contraseña».";
+
+/** Cuentas del portal de un correo (o de una cédula, para quienes ya entraban así). La cuenta es la ficha que cargó la clínica. */
+async function cuentasPortal(usuario: string) {
+  const u = String(usuario ?? "").trim().toLowerCase().slice(0, 160);
+  const lista = await (await colecciones()).leer("gb_pacientes");
+  if (u.includes("@")) return lista.filter((x) => String(x["email"] ?? "").trim().toLowerCase() === u);
+  const dni = u.replace(/\D/g, "");
+  return dni.length >= 5 ? lista.filter((x) => String(x["dni"] ?? "") === dni) : [];
+}
+
+/** Link de un solo uso para que el paciente cree su contraseña. Vale `horas`; el último que se pide reemplaza a los anteriores. */
+async function nuevoLinkClave(pacienteId: string, horas: number, origen?: string) {
+  const { db, tokenAleatorio } = await modulo();
+  const sql = await db();
+  const a = await acceso();
+  const token = tokenAleatorio();
+  await sql`DELETE FROM claves_pac WHERE expira < now() OR paciente_id = ${pacienteId}`;
+  await sql`INSERT INTO claves_pac (token, paciente_id, expira) VALUES (${a.sha(token)}, ${pacienteId}, now() + make_interval(hours => ${horas}))`;
+  return `${a.baseApp(origen)}/portal?clave=${token}`;
+}
+
+/** Ingreso al portal del paciente: correo (o cédula) y la contraseña que creó el propio paciente. */
 export const ingresarPacienteServidor = createServerFn({ method: "POST" })
-  .validator((d: { usuario: string; codigo: string }) => d)
+  .validator((d: { usuario: string; clave?: string; codigo?: string }) => d)
   .handler(async ({ data }): Promise<Resultado<{ json: string }>> => {
     const c = await colecciones();
     if (await limitePorIP("portal", 30, 15)) return { ok: false, error: "Demasiados intentos desde esta conexión. Espere unos minutos." };
-    const u = String(data.usuario ?? "").trim().toLowerCase().slice(0, 160);
-    const dni = u.replace(/\D/g, "");
-    const lista = await c.leer("gb_pacientes");
-    const p = lista.find((x) => (dni.length >= 5 && x["dni"] === dni) || (u.includes("@") && String(x["email"] ?? "").toLowerCase() === u));
-    if (!p) return { ok: false, error: "No encontramos un paciente con esa cédula o correo. Pídale a la clínica que le envíe la invitación." };
-    if (p["estado"] === "Revocado") return { ok: false, error: "Su acceso al portal está deshabilitado. Comuníquese con la clínica." };
+    const cuentas = await cuentasPortal(data.usuario);
     const a = await acceso();
-    const llave = `pac:${p.id}`;
-    const freno = await a.bloqueado(llave);
-    if (freno) return { ok: false, error: freno };
-    const cod = String(data.codigo ?? "").trim().slice(0, 200);
-    const guardada = String(p["clave"] ?? "");
-    const { verificarClave, hashClave } = await modulo();
-    const conClave = !!guardada && (guardada.startsWith("scrypt$") ? verificarClave(cod, guardada) : a.secretoIgual(c.sha256(cod), guardada));
-    // El código de invitación solo sirve mientras el paciente no tenga contraseña propia
-    const conCodigo = !guardada && !!p["codigo"] && a.secretoIgual(cod, String(p["codigo"]));
-    const valida = conCodigo || conClave;
-    if (!valida) {
-      await a.registrarFallo(llave);
-      return { ok: false, error: (await a.bloqueado(llave)) ?? (p["clave"] ? "El código o la contraseña no son correctos." : "El código no es correcto. Revise el mensaje de la clínica.") };
+    for (const p of cuentas) {
+      const freno = await a.bloqueado(`pac:${p.id}`);
+      if (freno) return { ok: false, error: freno };
     }
-    await a.limpiarFallos(llave);
+    // `codigo` queda solo por compatibilidad con apps instaladas que todavía mandan ese nombre: ya no hay códigos de acceso
+    const clave = String(data.clave ?? data.codigo ?? "").slice(0, 200);
+    const { verificarClave, hashClave } = await modulo();
+    const coincide = (g: string) => !!g && !!clave && (g.startsWith("scrypt$") ? verificarClave(clave, g) : a.secretoIgual(c.sha256(clave), g));
+    const p = cuentas.find((x) => coincide(String(x["clave"] ?? "")));
+    if (!p) {
+      for (const x of cuentas) if (x["clave"]) await a.registrarFallo(`pac:${x.id}`);
+      for (const x of cuentas) {
+        const freno = await a.bloqueado(`pac:${x.id}`);
+        if (freno) return { ok: false, error: freno };
+      }
+      return { ok: false, error: ERROR_INGRESO_PORTAL };
+    }
+    if (p["estado"] === "Revocado") return { ok: false, error: "Su acceso al portal está deshabilitado. Comuníquese con la clínica." };
+    await a.limpiarFallos(`pac:${p.id}`);
+    const guardada = String(p["clave"]);
     const primero = p["estado"] === "Invitado";
     // Contraseñas viejas (SHA-256 sin sal): se pasan a scrypt con sal en este ingreso
-    const act = { ...p, estado: "Activo", ultimoIngreso: new Date().toISOString(), ...(conClave && !guardada.startsWith("scrypt$") ? { clave: hashClave(cod) } : {}) };
+    const act = { ...p, estado: "Activo", ultimoIngreso: new Date().toISOString(), ...(!guardada.startsWith("scrypt$") ? { clave: hashClave(clave) } : {}) };
     await c.guardar("gb_pacientes", act);
     await c.abrirSesionPaciente(p.id, (await modulo()).tokenAleatorio());
-    await (await acceso()).auditar(String(p["nombre"]), primero ? "Primer ingreso al portal" : "Ingreso al portal", `Paciente C.C. ${p["dni"]}`);
+    await a.auditar(String(p["nombre"]), primero ? "Primer ingreso al portal" : "Ingreso al portal", `Paciente C.C. ${p["dni"]}`);
     return { ok: true, json: JSON.stringify(sinClave(act)) };
+  });
+
+/**
+ * «Crear o recuperar mi contraseña»: el paciente escribe su correo y, si la clínica lo tiene cargado en su ficha,
+ * le llega un link de un solo uso (1 hora). Siempre responde igual, para no revelar quién es paciente.
+ */
+export const pedirClavePacienteServidor = createServerFn({ method: "POST" })
+  .validator((d: { email: string; origen?: string }) => d)
+  .handler(async ({ data }): Promise<Resultado> => {
+    const email = String(data.email ?? "").trim().toLowerCase().slice(0, 160);
+    if (!correoOk(email)) return { ok: false, error: "Escriba un correo válido." };
+    if (!process.env["RESEND_API_KEY"]) return { ok: false, error: "El envío de correos no está disponible en este momento. Escríbanos por WhatsApp y lo ayudamos." };
+    if (await limitePorIP("portal-clave", 10, 60)) return { ok: false, error: "Se hicieron demasiados pedidos desde esta conexión. Intente de nuevo en un rato." };
+    const a = await acceso();
+    // Máximo 3 correos por hora a la misma dirección (para no llenarle la bandeja a nadie)
+    if (await a.excedeLimite(`pclave:${email}`, 3, 60)) return { ok: true };
+    const cuentas = (await cuentasPortal(email)).filter((p) => p["estado"] !== "Revocado");
+    if (!cuentas.length) return { ok: true };
+    const items: { nombre: string; link: string }[] = [];
+    for (const p of cuentas) items.push({ nombre: String(p["nombre"] ?? ""), link: await nuevoLinkClave(p.id, 1, data.origen) });
+    const r = await (await avisos()).linkClavePorCorreo(email, items, 1);
+    for (const p of cuentas) await a.auditar(String(p["nombre"]), "Pidió el link para crear su contraseña del portal", r.ok ? `Correo enviado${r.redirigidoA ? ` (prueba: llegó a ${r.redirigidoA})` : ""}` : "No se pudo enviar el correo");
+    return { ok: true };
+  });
+
+/** Muestra a quién corresponde el link (sin cambiar nada: los lectores de correo abren los links solos). */
+export const verLinkClavePacienteServidor = createServerFn({ method: "GET" })
+  .validator((d: { token: string }) => d)
+  .handler(async ({ data }): Promise<Resultado<{ nombre: string; email: string; tieneClave: boolean }>> => {
+    const token = String(data.token ?? "");
+    if (!/^[a-f0-9]{64}$/.test(token)) return { ok: false, error: "El link no es válido." };
+    const sql = await (await modulo()).db();
+    const f = (await sql`SELECT paciente_id FROM claves_pac WHERE token = ${(await acceso()).sha(token)} AND expira > now() AND usado = false`) as { paciente_id: string }[];
+    const p = f[0] ? await (await colecciones()).uno("gb_pacientes", f[0].paciente_id) : null;
+    if (!p || p["estado"] === "Revocado") return { ok: false, error: "El link venció o ya se usó. Pida uno nuevo con su correo." };
+    return { ok: true, nombre: String(p["nombre"] ?? "").split(" ")[0] ?? "", email: String(p["email"] ?? ""), tieneClave: !!p["clave"] };
+  });
+
+/** Con el link del correo, el paciente crea su contraseña y queda adentro del portal. */
+export const crearClavePacienteServidor = createServerFn({ method: "POST" })
+  .validator((d: { token: string; clave: string }) => d)
+  .handler(async ({ data }): Promise<Resultado<{ json: string }>> => {
+    if (await limitePorIP("portal", 30, 15)) return { ok: false, error: "Demasiados intentos desde esta conexión. Espere unos minutos." };
+    const nueva = String(data.clave ?? "");
+    if (nueva.length < 8) return { ok: false, error: "La contraseña debe tener al menos 8 caracteres." };
+    if (nueva.length > 200) return { ok: false, error: "La contraseña es demasiado larga." };
+    const token = String(data.token ?? "");
+    if (!/^[a-f0-9]{64}$/.test(token)) return { ok: false, error: "El link no es válido." };
+    const a = await acceso();
+    const { db, hashClave, tokenAleatorio } = await modulo();
+    const sql = await db();
+    // Se marca usado en el mismo paso: el link sirve una sola vez aunque lo abran dos veces a la vez
+    const f = (await sql`UPDATE claves_pac SET usado = true WHERE token = ${a.sha(token)} AND expira > now() AND usado = false RETURNING paciente_id`) as { paciente_id: string }[];
+    const c = await colecciones();
+    const p = f[0] ? await c.uno("gb_pacientes", f[0].paciente_id) : null;
+    if (!p || p["estado"] === "Revocado") return { ok: false, error: "El link venció o ya se usó. Pida uno nuevo con su correo." };
+    const primero = p["estado"] === "Invitado";
+    const act = { ...p, clave: hashClave(nueva), estado: "Activo", ultimoIngreso: new Date().toISOString() };
+    await c.guardar("gb_pacientes", act);
+    await sql`DELETE FROM claves_pac WHERE paciente_id = ${p.id}`;
+    await sql`DELETE FROM sesiones_pac WHERE paciente_id = ${p.id}`; // si alguien tenía una sesión abierta, queda afuera
+    await a.limpiarFallos(`pac:${p.id}`);
+    await c.abrirSesionPaciente(p.id, tokenAleatorio());
+    await a.auditar(String(p["nombre"]), primero ? "Creó su contraseña del portal (primer ingreso)" : "Recuperó su contraseña del portal con el link del correo", `Paciente C.C. ${p["dni"]}`);
+    return { ok: true, json: JSON.stringify(sinClave(act)) };
+  });
+
+/** Link para crear la contraseña, para mandárselo al paciente por WhatsApp (vale 7 días). Solo personal con permiso del portal. */
+export const linkClavePacienteServidor = createServerFn({ method: "POST" })
+  .validator((d: { id: string; origen?: string }) => d)
+  .handler(async ({ data }): Promise<Resultado<{ link: string }>> => {
+    const q = await quienSoy();
+    if (!q || q.tipo !== "staff") return { ok: false, error: "Su sesión venció. Vuelva a ingresar." };
+    if (!(await areaPermite(q, "gb_pacientes", "editar"))) return { ok: false, error: "Su área no tiene permiso para invitar al portal." };
+    const p = await (await colecciones()).uno("gb_pacientes", String(data.id ?? ""));
+    if (!p) return { ok: false, error: "Todavía no se guardó este paciente en el servidor. Espere unos segundos y vuelva a intentar." };
+    if (p["estado"] === "Revocado") return { ok: false, error: "Este paciente tiene el acceso quitado. Reactívelo primero." };
+    const link = await nuevoLinkClave(p.id, 24 * 7, data.origen);
+    await (await acceso()).auditar(q.nombre, "Link del portal generado para WhatsApp", `${p["nombre"]} · C.C. ${p["dni"]}`);
+    return { ok: true, link };
   });
 
 /** El paciente crea o cambia su contraseña del portal. Se guarda con scrypt y sal, del lado del servidor. */
@@ -2612,7 +2716,10 @@ export const invitarPortalCorreo = createServerFn({ method: "POST" })
     const p = await (await colecciones()).uno("gb_pacientes", String(data.id ?? ""));
     if (!p) return { ok: false, error: "No se encontró el paciente. Recargue la página." };
     if (!p["email"]) return { ok: false, error: "Este paciente no tiene correo cargado." };
-    const r = await (await avisos()).invitarPortalPorCorreo(p);
+    if (p["estado"] === "Revocado") return { ok: false, error: "Este paciente tiene el acceso quitado. Reactívelo primero." };
+    // Sin contraseña todavía: link de un solo uso (7 días) para crearla. Con contraseña: solo el acceso al portal.
+    const link = p["clave"] ? `${(await acceso()).baseApp()}/portal` : await nuevoLinkClave(p.id, 24 * 7);
+    const r = await (await avisos()).invitarPortalPorCorreo(p, link, !!p["clave"]);
     if (!r.ok) return r;
     await (await acceso()).auditar(u.nombre, "Invitación al portal enviada por correo", `${p["nombre"]} · ${p["email"]}${r.redirigidoA ? ` (prueba: llegó a ${r.redirigidoA})` : ""}`);
     return { ok: true, para: String(p["email"]), ...(r.redirigidoA ? { prueba: r.redirigidoA } : {}) };

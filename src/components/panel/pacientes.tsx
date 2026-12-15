@@ -6,7 +6,7 @@ import { Sparkles, Loader2, Upload, Phone, Activity, AlertTriangle, PenLine, Sca
 import { toast } from "sonner";
 import { confirmar as preguntar } from "@/components/confirmar";
 import { Button } from "@/components/ui/button";
-import { LAB_CERRADO, ADMINS, profesionalesAgenda, hora12, useDato, leerDato, nuevoCodigo, nuevoId, KEY_AGENDA, KEY_PACIENTES, KEY_AUT, TIPOS_AUT, ETAPAS_ORDEN, type EtapaOrden, TIPOS_ESTUDIO, KEY_ESTUDIOS, invitarPortalPorCorreo, KEY_DOCUMENTOS, type DocumentoPaciente, ahoraClinica, yaPaso, GRACIA_CITA_MIN, KEY_PAPELERA, type ItemPapelera, nombrePropio, limpiarDoc, KEY_CONTROLES, clasificarPresion, ANTECEDENTES, KEY_PADRON, KEY_RECETAS, KEY_FIRMAS, KEY_LAB, KEY_FACTURAS, siglaComp, TIPOS_DOC, type PacienteClinica, type Receta, type PedidoLab, type Factura, KEY_MEDICACION, KEY_EVOLUCIONES, KEY_TRIAGE, KEY_NOTAS_ENF, type NotaEnfermeria, type Triage, type Evolucion, type Medicamento, type Estudio, type Control, type ValoresEstudio, isoDe, KEY_COBROS, pagadoDe, saldoDe, type Cobro, type Agendas, type Autorizacion, type EstadoAcceso, type EstadoAut, type PacientePortal, type SessionUser, TIPOS_USUARIO_RIPS, faltanParaRips, KEY_INGRESOS, PORTALES_AFILIACION, type Ingreso, type VerificacionAfiliacion } from "@/lib/auth-local";
+import { LAB_CERRADO, ADMINS, profesionalesAgenda, hora12, useDato, leerDato, nuevoId, linkActivacionPaciente, KEY_AGENDA, KEY_PACIENTES, KEY_AUT, TIPOS_AUT, ETAPAS_ORDEN, type EtapaOrden, TIPOS_ESTUDIO, KEY_ESTUDIOS, invitarPortalPorCorreo, KEY_DOCUMENTOS, type DocumentoPaciente, ahoraClinica, yaPaso, GRACIA_CITA_MIN, KEY_PAPELERA, type ItemPapelera, nombrePropio, limpiarDoc, KEY_CONTROLES, clasificarPresion, ANTECEDENTES, KEY_PADRON, KEY_RECETAS, KEY_FIRMAS, KEY_LAB, KEY_FACTURAS, siglaComp, TIPOS_DOC, type PacienteClinica, type Receta, type PedidoLab, type Factura, KEY_MEDICACION, KEY_EVOLUCIONES, KEY_TRIAGE, KEY_NOTAS_ENF, type NotaEnfermeria, type Triage, type Evolucion, type Medicamento, type Estudio, type Control, type ValoresEstudio, isoDe, KEY_COBROS, pagadoDe, saldoDe, type Cobro, type Agendas, type Autorizacion, type EstadoAcceso, type EstadoAut, type PacientePortal, type SessionUser, TIPOS_USUARIO_RIPS, faltanParaRips, KEY_INGRESOS, PORTALES_AFILIACION, type Ingreso, type VerificacionAfiliacion } from "@/lib/auth-local";
 import { AREAS_MEDICAS } from "@/lib/permisos";
 import { Avatar, COLOR_NOTA, Campo, ChipsSignos, DET_TODAS, ESTADO_FACT, ESTADO_LAB, Estadito, Kpi, LogFn, Modal, NOMBRES_ESPECIALIDADES, PacienteHC, SecCarpeta, Seccion, Tab, Turno, Vacio, aMinutos, calcularImc, diaLocal, datosMedico, dinero, dxDe, edadDe, esAreaMedica, esNefro, especialidadDe, estadoPanel, fechaCorta, fechaDe, fechaHora, flagDe, horaDeIso, hoy, htmlReceta, imprimirHtml, iniciales, inp, limpiarTextoNota, nombreCorto, nombresPedidoLab, norm, num, responder, usePacientesClinica, useVerMas, waDe } from "./comun";
 import { EstudiosHC, MonitoreoMdpaPanel } from "./estudios";
@@ -25,9 +25,23 @@ function waPaciente(tel: string, texto: string) {
   return `https://wa.me/${n}?text=${encodeURIComponent(texto)}`;
 }
 
-function mensajeInvitacion(p: PacientePortal) {
+/** Mensaje para WhatsApp: sin códigos. Si todavía no tiene contraseña lleva el link (7 días, un solo uso) para crearla. */
+function mensajeInvitacion(p: PacientePortal, link?: string) {
   const url = typeof window !== "undefined" ? `${window.location.origin}/portal` : "/portal";
-  return `Hola ${p.nombre.split(" ")[0]}, le escribimos del Centro HEGO. Le habilitamos el Portal del paciente para que saque sus citas y gestione sus autorizaciones.\n\nIngrese en: ${url}\nCédula: ${p.dni}\nCódigo de acceso: ${p.codigo}`;
+  const hola = `Hola ${p.nombre.split(" ")[0]}, le escribimos del Centro HEGO. Le habilitamos el Portal del paciente para que saque sus citas, vea sus resultados y gestione sus autorizaciones.`;
+  if (link) return `${hola}\n\n1. Cree su contraseña aquí (el link vale 7 días): ${link}\n2. Después entra siempre en ${url} con su correo ${p.email} y esa contraseña.\n\nSi algún día la olvida, en el portal toque «Crear o recuperar mi contraseña».`;
+  return `${hola}\n\nEntre en ${url} con su correo ${p.email} y su contraseña. Si no la recuerda, toque «Crear o recuperar mi contraseña» y le llega un link al correo.`;
+}
+
+/** Arma el mensaje de invitación: si falta la contraseña pide al servidor un link nuevo para crearla. */
+async function armarInvitacion(p: PacientePortal): Promise<string | null> {
+  if (p.clave) return mensajeInvitacion(p);
+  const r = await linkActivacionPaciente(p.id);
+  if (!r.ok) {
+    toast.error(r.error, { duration: 8000 });
+    return null;
+  }
+  return mensajeInvitacion(p, r.link);
 }
 
 const ESTADO_ACCESO: Record<EstadoAcceso, string> = {
@@ -318,13 +332,17 @@ export function PacientesTab({ user, log, turnos }: { user: SessionUser; log: Lo
       toast.error("Ya existe un paciente con esa cédula.");
       return;
     }
+    const email = f.email.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      toast.error("Cargue el correo del paciente: con ese correo crea su contraseña y entra al portal.");
+      return;
+    }
     const nuevo: PacientePortal = {
       id: nuevoId(),
       nombre: nombrePropio(f.nombre).trim(),
       dni,
       telefono: f.telefono.trim(),
-      email: f.email.trim(),
-      codigo: nuevoCodigo(),
+      email,
       estado: "Invitado",
       invitadoPor: user.nombre,
       fecha: new Date().toISOString(),
@@ -333,7 +351,24 @@ export function PacientesTab({ user, log, turnos }: { user: SessionUser; log: Lo
     log("Acceso al portal enviado", `${nuevo.nombre} · C.C. ${dni}`);
     setRecien(nuevo);
     setF({ nombre: "", dni: "", telefono: "", email: "" });
-    if (nuevo.email) void enviarCorreo(nuevo, true);
+    void enviarCorreo(nuevo, true);
+  };
+
+  /** WhatsApp con el link para crear la contraseña. La pestaña se abre antes de pedir el link para que el navegador no la bloquee. */
+  const enviarWhatsApp = async (p: PacientePortal) => {
+    const w = window.open("", "_blank");
+    const texto = await armarInvitacion(p);
+    if (!texto) {
+      w?.close();
+      return;
+    }
+    if (w) w.location.href = waPaciente(p.telefono, texto);
+    else window.location.href = waPaciente(p.telefono, texto);
+    log("Invitación enviada", `${p.nombre} · WhatsApp`);
+  };
+  const copiarInvitacion = async (p: PacientePortal) => {
+    const texto = await armarInvitacion(p);
+    if (texto) copiar(texto);
   };
 
   /** Invitación por correo con Resend (sale desde el servidor). */
@@ -455,7 +490,7 @@ ${a.detalle ? `<div class="box"><h3>Diagnóstico / justificación clínica</h3><
         <div className="relative flex flex-wrap items-center justify-between gap-5">
           <div className="max-w-xl">
             <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-white/70">Cómo funciona</p>
-            <p className="mt-1 text-lg font-semibold">1. Cree el acceso · 2. Envíele la invitación por WhatsApp o correo · 3. El paciente entra con su cédula y el código, y agenda sus citas.</p>
+            <p className="mt-1 text-lg font-semibold">1. Cree el acceso con el correo del paciente · 2. Le llega un link para crear su contraseña · 3. Entra siempre con su correo y su contraseña. Sin códigos: si la olvida, la recupera solo.</p>
           </div>
           <div className="flex flex-wrap gap-2">
             <Button onClick={() => verPortal("demo")} className="rounded-xl !bg-white text-[#a21caf] hover:!bg-white/90"><Eye className="size-4" /> Ver cómo se ve el portal</Button>
@@ -465,32 +500,27 @@ ${a.detalle ? `<div class="box"><h3>Diagnóstico / justificación clínica</h3><
       </div>
 
       <div className="grid gap-6 xl:grid-cols-5">
-        <Seccion icon={UserPlus} titulo="Invitar al portal" sub="Cree el acceso y envíele el código por WhatsApp o correo" className="xl:col-span-2" delay={0.1}>
+        <Seccion icon={UserPlus} titulo="Invitar al portal" sub="Cree el acceso: el paciente crea su propia contraseña" className="xl:col-span-2" delay={0.1}>
           {recien ? (
             <div className="space-y-4 animate-in fade-in zoom-in-95 duration-300">
               <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-emerald-500 via-emerald-600 to-teal-700 p-5 text-white shadow-lg">
                 <div className="pointer-events-none absolute -right-10 -top-10 size-40 rounded-full bg-white/10 blur-2xl" />
                 <p className="relative flex items-center gap-2 text-sm font-semibold"><span className="grid size-6 place-items-center rounded-full bg-white/20"><Check className="size-3.5" strokeWidth={3} /></span> Acceso creado para {recien.nombre}</p>
-                <p className="relative mt-4 text-[11px] font-semibold uppercase tracking-[0.2em] text-white/70">Código de acceso</p>
-                <div className="relative mt-2 flex items-center gap-1.5">
-                  {recien.codigo.split("").map((d, i) => (
-                    <span key={i} className="grid h-12 w-10 place-items-center rounded-xl bg-white/95 font-mono text-2xl font-bold text-emerald-800 shadow-sm">{d}</span>
-                  ))}
-                  <button onClick={() => copiar(recien.codigo)} className="ml-auto grid size-10 place-items-center rounded-xl bg-white/15 transition-colors hover:bg-white/25" aria-label="Copiar código"><Copy className="size-4" /></button>
-                </div>
-                <p className="relative mt-3 text-xs text-white/80">Usuario: cédula {recien.dni}</p>
+                <p className="relative mt-4 text-[11px] font-semibold uppercase tracking-[0.2em] text-white/70">Su usuario</p>
+                <p className="relative mt-1 flex items-center gap-2 break-all text-lg font-semibold"><Mail className="size-4 shrink-0" /> {recien.email}</p>
+                <p className="relative mt-3 text-xs leading-relaxed text-white/85">Le enviamos un correo con el botón «Crear mi contraseña». Desde ahí elige su contraseña y queda adentro. La clínica no la ve ni tiene que darle códigos.</p>
               </div>
               <div className="grid gap-2 sm:grid-cols-2">
                 <Button asChild className="h-11 rounded-xl !bg-[#25D366] text-white shadow-sm hover:!bg-[#1ebe5b]">
-                  <a href={waPaciente(recien.telefono, mensajeInvitacion(recien))} target="_blank" rel="noreferrer" onClick={() => log("Invitación enviada", `${recien.nombre} · WhatsApp`)}><MessageCircle className="size-4" /> WhatsApp</a>
+                  <button type="button" onClick={() => void enviarWhatsApp(recien)}><MessageCircle className="size-4" /> Link por WhatsApp</button>
                 </Button>
                 <Button className="h-11 rounded-xl" disabled={!recien.email || enviando === recien.id} onClick={() => void enviarCorreo(recien)} title={recien.email ? recien.email : "Sin correo cargado"}>
                   {enviando === recien.id ? <Loader2 className="size-4 animate-spin" /> : <Mail className="size-4" />} {recien.email ? "Reenviar correo" : "Sin correo"}
                 </Button>
-                <Button variant="outline" className="h-10 rounded-xl" onClick={() => copiar(mensajeInvitacion(recien))}><Copy className="size-4" /> Copiar mensaje</Button>
+                <Button variant="outline" className="h-10 rounded-xl" onClick={() => void copiarInvitacion(recien)}><Copy className="size-4" /> Copiar mensaje</Button>
                 <Button variant="outline" className="h-10 rounded-xl" onClick={() => verPortal(recien.id)}><Eye className="size-4" /> Ver su portal</Button>
               </div>
-              {recien.email && <p className="flex items-center gap-1.5 text-xs text-muted-foreground"><Mail className="size-3.5" /> El correo con el código se envía solo a {recien.email}.</p>}
+              <p className="flex items-center gap-1.5 text-xs text-muted-foreground"><Mail className="size-3.5" /> Si no le llega el correo, mándele el link por WhatsApp: vale 7 días y sirve una sola vez.</p>
               <Button variant="ghost" className="w-full rounded-xl" onClick={() => setRecien(null)}><Plus className="size-4" /> Invitar a otro paciente</Button>
             </div>
           ) : (
@@ -500,10 +530,10 @@ ${a.detalle ? `<div class="box"><h3>Diagnóstico / justificación clínica</h3><
                 <Campo label="Cédula"><input required inputMode="numeric" placeholder="1002240625" value={f.dni} onChange={(e) => setF({ ...f, dni: e.target.value })} className={inp} /></Campo>
                 <Campo label="Celular (WhatsApp)"><input required type="tel" placeholder="300 123 4567" value={f.telefono} onChange={(e) => setF({ ...f, telefono: e.target.value })} className={inp} /></Campo>
               </div>
-              <Campo label="Correo (recomendado)"><input type="email" placeholder="paciente@correo.com" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} className={inp} /></Campo>
+              <Campo label="Correo del paciente (será su usuario)"><input required type="email" placeholder="paciente@correo.com" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} className={inp} /></Campo>
               <div className="rounded-2xl bg-secondary/60 p-3 text-xs text-muted-foreground dark:bg-white/5">
                 <p className="flex items-center gap-1.5 font-semibold text-foreground"><Sparkles className="size-3.5 text-primary" /> Qué pasa al crear el acceso</p>
-                <p className="mt-1">Se genera un código de 6 números. Si tiene correo, la invitación le llega sola; además puede mandársela por WhatsApp con un toque.</p>
+                <p className="mt-1">Al paciente le llega un correo para crear su propia contraseña. Después entra con su correo y esa contraseña, y si la olvida la recupera solo desde el portal, sin llamar a la clínica.</p>
               </div>
               <Button type="submit" className="h-11 w-full rounded-xl shadow-md"><Send className="size-4" /> Crear acceso y enviar invitación</Button>
             </form>
@@ -512,7 +542,7 @@ ${a.detalle ? `<div class="box"><h3>Diagnóstico / justificación clínica</h3><
 
         <Seccion icon={Users} titulo="Pacientes del portal" sub={`${pacientes.length} con acceso · ${activos} ya ingresaron`} className="xl:col-span-3" delay={0.15}
           acciones={<div className="relative"><Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" /><input placeholder="Buscar por nombre o cédula" value={q} onChange={(e) => setQ(e.target.value)} className={inp + " h-10 pl-9 sm:w-60"} /></div>}>
-          {pacientes.length === 0 && <Vacio icon={Users} titulo="Todavía no invitó pacientes" texto="Cree un acceso y mándele el código por WhatsApp o correo. Con eso entra al portal y agenda sus citas." />}
+          {pacientes.length === 0 && <Vacio icon={Users} titulo="Todavía no invitó pacientes" texto="Cree un acceso con el correo del paciente. Él mismo crea su contraseña y agenda sus citas." />}
           <div className="space-y-3">
             {vmPort.items.map((p) => {
               const n = turnos.filter((t) => t.pacienteId === p.id).length;
@@ -539,26 +569,24 @@ ${a.detalle ? `<div class="box"><h3>Diagnóstico / justificación clínica</h3><
                         </div>
                       ) : null}
                     </div>
-                    <button onClick={() => copiar(p.codigo)} title="Copiar código" className="flex items-center gap-2 rounded-xl bg-secondary/70 px-3 py-1.5 transition-colors hover:bg-secondary dark:bg-white/5">
-                      <span className="text-left leading-tight"><span className="block text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Código</span><span className="font-mono text-sm font-bold tracking-[0.2em]">{p.codigo}</span></span>
-                      <Copy className="size-3.5 text-muted-foreground" />
-                    </button>
+                    <span title={p.clave ? "El paciente ya creó su contraseña" : "Todavía no creó su contraseña"} className={`flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold ${p.clave ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300" : "bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300"}`}>
+                      <KeyRound className="size-3.5" /> {p.clave ? "Contraseña creada" : "Falta crear contraseña"}
+                    </span>
                   </div>
                   <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-border/60 pt-3 dark:border-white/10">
                     {!revocado && (
                       <>
-                        <a href={waPaciente(p.telefono, mensajeInvitacion(p))} target="_blank" rel="noreferrer" onClick={() => log("Invitación enviada", `${p.nombre} · WhatsApp`)} className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#25D366] px-3 text-xs font-semibold text-white shadow-sm hover:bg-[#1ebe5b]"><MessageCircle className="size-3.5" /> WhatsApp</a>
+                        <button onClick={() => void enviarWhatsApp(p)} title={p.clave ? "Recordarle cómo entrar" : "Mandarle el link para crear su contraseña"} className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#25D366] px-3 text-xs font-semibold text-white shadow-sm hover:bg-[#1ebe5b]"><MessageCircle className="size-3.5" /> WhatsApp</button>
                         <button disabled={!p.email || enviando === p.id} onClick={() => void enviarCorreo(p)} title={p.email ? `Enviar a ${p.email}` : "Sin correo cargado"} className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-semibold text-primary-foreground shadow-sm hover:bg-primary/90 disabled:opacity-40">
                           {enviando === p.id ? <Loader2 className="size-3.5 animate-spin" /> : <Mail className="size-3.5" />} Correo
                         </button>
                       </>
                     )}
                     <button onClick={() => verPortal(p.id)} className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-violet-700 hover:bg-violet-50 dark:text-violet-300 dark:hover:bg-violet-500/10"><Eye className="size-3.5" /> Ver su portal</button>
-                    <button onClick={() => copiar(mensajeInvitacion(p))} className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-muted-foreground hover:bg-secondary hover:text-foreground"><Copy className="size-3.5" /> Copiar mensaje</button>
-                    {!revocado && <button onClick={() => cambiarPaciente(p.id, { codigo: nuevoCodigo() }, "Nuevo código de portal")} className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-muted-foreground hover:bg-secondary hover:text-foreground"><RefreshCw className="size-3.5" /> Nuevo código</button>}
+                    <button onClick={() => void copiarInvitacion(p)} className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-muted-foreground hover:bg-secondary hover:text-foreground"><Copy className="size-3.5" /> Copiar mensaje</button>
                     <span className="flex-1" />
                     {revocado ? (
-                      <button onClick={() => cambiarPaciente(p.id, { estado: "Invitado", codigo: nuevoCodigo() }, "Acceso al portal reactivado")} className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-sky-50 px-3 text-xs font-semibold text-sky-700 hover:bg-sky-100 dark:bg-sky-500/10 dark:text-sky-300">Reactivar acceso</button>
+                      <button onClick={() => cambiarPaciente(p.id, { estado: p.clave ? "Activo" : "Invitado" }, "Acceso al portal reactivado")} className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-sky-50 px-3 text-xs font-semibold text-sky-700 hover:bg-sky-100 dark:bg-sky-500/10 dark:text-sky-300">Reactivar acceso</button>
                     ) : (
                       <button onClick={async () => { if (await preguntar({ titulo: `¿Quitarle el acceso al portal a ${p.nombre}?`, texto: "No podrá entrar a su portal hasta que se lo reactive.", aceptar: "Sí, quitar acceso" })) cambiarPaciente(p.id, { estado: "Revocado" }, "Acceso al portal quitado"); }} className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-500/10"><Ban className="size-3.5" /> Quitar acceso</button>
                     )}

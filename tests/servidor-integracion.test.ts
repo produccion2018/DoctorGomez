@@ -219,8 +219,8 @@ describe("autorización y separación de datos", () => {
   });
 
   it("un paciente del portal solo ve y toca lo suyo", async () => {
-    await C.guardar("gb_pacientes", { id: "pa", nombre: "Ana Ficticia", dni: "11111111", codigo: "123456", estado: "Invitado" });
-    await C.guardar("gb_pacientes", { id: "pb", nombre: "Beto Ficticio", dni: "22222222", codigo: "654321", estado: "Invitado" });
+    await C.guardar("gb_pacientes", { id: "pa", nombre: "Ana Ficticia", dni: "11111111", clave: D.hashClave("123456"), estado: "Invitado" });
+    await C.guardar("gb_pacientes", { id: "pb", nombre: "Beto Ficticio", dni: "22222222", clave: D.hashClave("654321"), estado: "Invitado" });
     await C.guardar("gb_recetas", { id: "rx-a", pacienteId: "pa", paciente: "Ana Ficticia", codigo: "AAAA-1111" });
     await C.guardar("gb_recetas", { id: "rx-b", pacienteId: "pb", paciente: "Beto Ficticio", codigo: "BBBB-2222" });
     await C.guardar("gb_controles", { id: "ctl-b", pacienteId: "pb", valor: 120 });
@@ -237,10 +237,106 @@ describe("autorización y separación de datos", () => {
     expect((await S.aplicarCambios({ data: { coleccion: "gb_audit", upserts: [JSON.stringify({ id: "aud-pac", accion: "falso" })], borrar: [] } })).ok).toBe(false);
   });
 
-  it("el código de invitación del portal deja de servir cuando el paciente ya tiene contraseña", async () => {
-    await C.guardar("gb_pacientes", { id: "pc", nombre: "Carla Ficticia", dni: "33333333", codigo: "111222", estado: "Activo", clave: D.hashClave("Clave-Portal-123") });
+  it("los códigos de acceso viejos ya no abren el portal: solo la contraseña que creó el paciente", async () => {
+    await C.guardar("gb_pacientes", { id: "pc", nombre: "Carla Ficticia", dni: "33333333", email: "carla@ficticio.test", codigo: "111222", estado: "Activo", clave: D.hashClave("Clave-Portal-123") });
+    await C.guardar("gb_pacientes", { id: "pc2", nombre: "Ciro Ficticio", dni: "33333334", email: "ciro@ficticio.test", codigo: "333444", estado: "Invitado" });
     expect((await S.ingresarPacienteServidor({ data: { usuario: "33333333", codigo: "111222" } })).ok).toBe(false);
-    expect((await S.ingresarPacienteServidor({ data: { usuario: "33333333", codigo: "Clave-Portal-123" } })).ok).toBe(true);
+    expect((await S.ingresarPacienteServidor({ data: { usuario: "33333334", codigo: "333444" } })).ok).toBe(false);
+    expect((await S.ingresarPacienteServidor({ data: { usuario: "ciro@ficticio.test", clave: "333444" } })).ok).toBe(false);
+    expect((await S.ingresarPacienteServidor({ data: { usuario: "Carla@Ficticio.test", clave: "Clave-Portal-123" } })).ok).toBe(true);
+    // El mismo mensaje para correo inexistente y contraseña mala: no se revela quién es paciente
+    h.jar.clear();
+    const noExiste = await S.ingresarPacienteServidor({ data: { usuario: "nadie@ficticio.test", clave: "lo-que-sea-123" } });
+    const mala = await S.ingresarPacienteServidor({ data: { usuario: "carla@ficticio.test", clave: "otra-clave-123" } });
+    expect(!noExiste.ok && !mala.ok && noExiste.error === mala.error).toBe(true);
+  });
+
+  describe("portal: el paciente crea su contraseña con un link del correo", () => {
+    const entorno = { RESEND_API_KEY: process.env["RESEND_API_KEY"] };
+    let enviados: { to: string[]; html: string }[] = [];
+    beforeEach(() => {
+      enviados = [];
+      process.env["RESEND_API_KEY"] = "re_ficticia_de_prueba";
+      vi.stubGlobal("fetch", async (_u: string, o: { body: string }) => {
+        enviados.push(JSON.parse(o.body));
+        return new Response(JSON.stringify({ id: "correo-ficticio" }), { status: 200 });
+      });
+    });
+    afterEach(() => {
+      vi.unstubAllGlobals();
+      if (entorno.RESEND_API_KEY === undefined) delete process.env["RESEND_API_KEY"];
+      else process.env["RESEND_API_KEY"] = entorno.RESEND_API_KEY;
+    });
+    const linkDe = (html: string) => html.match(/clave=([a-f0-9]{64})/)?.[1] ?? "";
+
+    it("pide el link, crea la contraseña, queda adentro y el link no sirve dos veces", async () => {
+      await C.guardar("gb_pacientes", { id: "pl1", nombre: "Lucía Link Ficticia", dni: "81000001", email: "lucia@ficticio.test", estado: "Invitado" });
+      await C.guardar("gb_recetas", { id: "rx-pl1", pacienteId: "pl1", paciente: "Lucía Link Ficticia", codigo: "LLLL-1111" });
+      expect((await S.pedirClavePacienteServidor({ data: { email: " LUCIA@ficticio.test " } })).ok).toBe(true);
+      expect(enviados).toHaveLength(1);
+      expect(enviados[0]!.to).toEqual(["lucia@ficticio.test"]);
+      const token = linkDe(enviados[0]!.html);
+      expect(token).toHaveLength(64);
+      // En la base solo queda la huella del link, nunca el link en claro
+      const filas = await sqlCrudo(`SELECT token FROM claves_pac WHERE paciente_id = 'pl1'`);
+      expect(filas.map((f) => f["token"])).not.toContain(token);
+      const ver = await S.verLinkClavePacienteServidor({ data: { token } });
+      expect(ver).toMatchObject({ ok: true, nombre: "Lucía", email: "lucia@ficticio.test", tieneClave: false });
+      expect((await S.crearClavePacienteServidor({ data: { token, clave: "corta" } })).ok).toBe(false);
+      h.jar.clear();
+      const r = await S.crearClavePacienteServidor({ data: { token, clave: "Mi-Clave-Segura-1" } });
+      expect(r.ok).toBe(true);
+      const g = await C.uno("gb_pacientes", "pl1");
+      expect(g?.["estado"]).toBe("Activo");
+      expect(String(g?.["clave"])).not.toContain("Mi-Clave-Segura-1");
+      expect(D.verificarClave("Mi-Clave-Segura-1", String(g?.["clave"]))).toBe(true);
+      const rx = await S.leerColeccion({ data: { coleccion: "gb_recetas" } });
+      expect(rx.ok && JSON.parse(rx.json).map((x: { id: string }) => x.id)).toEqual(["rx-pl1"]);
+      expect((await S.crearClavePacienteServidor({ data: { token, clave: "Otra-Clave-123" } })).ok).toBe(false);
+      expect((await S.verLinkClavePacienteServidor({ data: { token } })).ok).toBe(false);
+      h.jar.clear();
+      expect((await S.ingresarPacienteServidor({ data: { usuario: "lucia@ficticio.test", clave: "Mi-Clave-Segura-1" } })).ok).toBe(true);
+    });
+
+    it("un correo que no está en ninguna ficha responde igual pero no manda nada", async () => {
+      const r = await S.pedirClavePacienteServidor({ data: { email: "desconocido@ficticio.test" } });
+      expect(r.ok).toBe(true);
+      expect(enviados).toHaveLength(0);
+      expect((await S.crearClavePacienteServidor({ data: { token: "a".repeat(64), clave: "Clave-Larga-123" } })).ok).toBe(false);
+    });
+
+    it("recuperar la contraseña cierra las sesiones abiertas y la vieja deja de servir", async () => {
+      await C.guardar("gb_pacientes", { id: "pl2", nombre: "Raúl Recupera Ficticio", dni: "81000002", email: "raul@ficticio.test", estado: "Activo", clave: D.hashClave("Clave-Vieja-123") });
+      expect((await S.ingresarPacienteServidor({ data: { usuario: "raul@ficticio.test", clave: "Clave-Vieja-123" } })).ok).toBe(true);
+      const otraCompu = new Map(h.jar);
+      h.jar.clear();
+      await S.pedirClavePacienteServidor({ data: { email: "raul@ficticio.test" } });
+      const token = linkDe(enviados.at(-1)!.html);
+      expect((await S.verLinkClavePacienteServidor({ data: { token } }))).toMatchObject({ ok: true, tieneClave: true });
+      expect((await S.crearClavePacienteServidor({ data: { token, clave: "Clave-Nueva-456" } })).ok).toBe(true);
+      h.jar.clear();
+      for (const [k, v] of otraCompu) h.jar.set(k, v);
+      const r = await S.leerColeccion({ data: { coleccion: "gb_recetas" } });
+      expect(r.ok).toBe(false);
+      h.jar.clear();
+      expect((await S.ingresarPacienteServidor({ data: { usuario: "raul@ficticio.test", clave: "Clave-Vieja-123" } })).ok).toBe(false);
+      expect((await S.ingresarPacienteServidor({ data: { usuario: "raul@ficticio.test", clave: "Clave-Nueva-456" } })).ok).toBe(true);
+    });
+
+    it("el acceso quitado no recibe links y otro paciente no puede pedir el link del personal", async () => {
+      await C.guardar("gb_pacientes", { id: "pl3", nombre: "Quito Ficticio", dni: "81000003", email: "quito@ficticio.test", estado: "Revocado" });
+      await S.pedirClavePacienteServidor({ data: { email: "quito@ficticio.test" } });
+      expect(enviados).toHaveLength(0);
+      await C.guardar("gb_pacientes", { id: "pl4", nombre: "Pía Ficticia", dni: "81000004", email: "pia@ficticio.test", estado: "Activo", clave: D.hashClave("Clave-Pia-1234") });
+      expect((await S.ingresarPacienteServidor({ data: { usuario: "pia@ficticio.test", clave: "Clave-Pia-1234" } })).ok).toBe(true);
+      expect((await S.linkClavePacienteServidor({ data: { id: "pl4" } })).ok).toBe(false);
+      await entrarComo("alonso");
+      expect((await S.linkClavePacienteServidor({ data: { id: "pl3" } })).ok).toBe(false);
+      const l = await S.linkClavePacienteServidor({ data: { id: "pl4" } });
+      expect(l.ok).toBe(true);
+      const token = l.ok ? l.link.match(/clave=([a-f0-9]{64})/)?.[1] ?? "" : "";
+      expect((await S.verLinkClavePacienteServidor({ data: { token } }))).toMatchObject({ ok: true, nombre: "Pía" });
+    });
   });
 
   it("personal asignado a una sede no ve ni toca citas de otra sede", async () => {
@@ -350,7 +446,7 @@ describe("Teleconsulta (videollamada)", () => {
   });
 
   it("el paciente con su sesión del portal entra sin escribir el documento", async () => {
-    await C.guardar("gb_pacientes", { id: "pvid", nombre: "Paciente Ficticio", dni: "98765432", codigo: "246810", estado: "Invitado" });
+    await C.guardar("gb_pacientes", { id: "pvid", nombre: "Paciente Ficticio", dni: "98765432", clave: D.hashClave("246810"), estado: "Invitado" });
     const r = await crear();
     expect((await S.ingresarPacienteServidor({ data: { usuario: "98765432", codigo: "246810" } })).ok).toBe(true);
     const info = await S.videoSala({ data: { sala: r.sala, clave: r.clave } });
@@ -411,7 +507,7 @@ describe("Teleconsulta (videollamada)", () => {
 
 describe("Estudios diagnósticos en el portal", () => {
   it("el paciente ve sus estudios informados; nunca los sin informar, anulados ni los de otros", async () => {
-    await C.guardar("gb_pacientes", { id: "pdx", nombre: "Dora Ficticia", dni: "44444444", codigo: "135790", estado: "Invitado" });
+    await C.guardar("gb_pacientes", { id: "pdx", nombre: "Dora Ficticia", dni: "44444444", clave: D.hashClave("135790"), estado: "Invitado" });
     const base = { tipo: "ECG", fecha: "2026-12-01", paciente: "Dora Ficticia", datos: {}, cargadoPor: "Dr. X", creado: "2026-12-01", auditoria: [{ fecha: "x", por: "Dr. X", accion: "cargó" }] };
     await C.guardar("gb_estudios_dx", { id: "dx-ok", pacienteId: "pdx", informe: "Normal", informadoPor: { nombre: "Dr. X", fecha: "2026-12-02" }, ...base });
     await C.guardar("gb_estudios_dx", { id: "dx-sin", pacienteId: "pdx", ...base });
@@ -429,7 +525,7 @@ describe("Estudios diagnósticos en el portal", () => {
 
 describe("Sesión del portal del paciente", () => {
   it("vence tras 7 días sin uso y al cambiar la contraseña se cierran las otras sesiones", async () => {
-    await C.guardar("gb_pacientes", { id: "pses", nombre: "Sara Ficticia", dni: "55555555", codigo: "112233", estado: "Invitado" });
+    await C.guardar("gb_pacientes", { id: "pses", nombre: "Sara Ficticia", dni: "55555555", clave: D.hashClave("112233"), estado: "Invitado" });
     expect((await S.ingresarPacienteServidor({ data: { usuario: "55555555", codigo: "112233" } })).ok).toBe(true);
     const tokenA = h.jar.get("gb_sesion_pac") ?? [...h.jar.entries()].find(([k]) => k.includes("pac"))?.[1];
     expect(tokenA).toBeTruthy();
@@ -821,7 +917,7 @@ describe("Laboratorio: circuito completo, validación y trazabilidad (datos fict
     await crearUsuario("bac1", "Berta Bacterióloga", "personal", "Estudios y laboratorio");
     await sqlCrudo(`INSERT INTO datos (clave, valor) VALUES ('gb_permisos', $1::jsonb) ON CONFLICT (clave) DO UPDATE SET valor = EXCLUDED.valor`, [JSON.stringify({ "persona:bac1": { Laboratorio: "editar", "Validación de laboratorio": "editar" } })]);
     await habilitarBacteriologo("bac1", "91000001", "Berta Bacterióloga");
-    await C.guardar("gb_pacientes", { id: "plab", nombre: PAC.paciente, dni: "70707070", codigo: "555000", estado: "Invitado" });
+    await C.guardar("gb_pacientes", { id: "plab", nombre: PAC.paciente, dni: "70707070", clave: D.hashClave("555000"), estado: "Invitado" });
     h.estado.ip = "10.0.55.55"; // el portal limita ingresos por IP: este bloque usa la suya
   });
   afterAll(async () => { await sqlCrudo(`DELETE FROM datos WHERE clave = 'gb_permisos'`); });
@@ -1300,7 +1396,7 @@ describe("Evolución longitudinal de laboratorio: solo liberados y solo profesio
   });
 
   it("el paciente del portal no puede usar el servicio profesional", async () => {
-    await C.guardar("gb_pacientes", { id: PID, nombre: "Tobías Tendencia Ficticio", dni: "93000001", codigo: "135791", estado: "Invitado" });
+    await C.guardar("gb_pacientes", { id: PID, nombre: "Tobías Tendencia Ficticio", dni: "93000001", clave: D.hashClave("135791"), estado: "Invitado" });
     h.jar.clear();
     expect((await S.ingresarPacienteServidor({ data: { usuario: "93000001", codigo: "135791" } })).ok).toBe(true);
     expect((await S.tendenciasLab({ data: { pacienteId: PID } })).ok).toBe(false);
@@ -1408,7 +1504,7 @@ describe("Centro de estudios diagnósticos: firma, versiones, publicación y tra
     await entrarComo("mede");
     expect((await est({ ...base, id: "e2", estado: "En elaboración", campos: { conclusion: "borrador" } })).ok).toBe(true);
     expect((await est({ ...(await leer("e2")), publicado: { por: "x", fecha: "x" } })).ok).toBe(false); // sin firmar no se publica
-    await C.guardar("gb_pacientes", { id: PID, nombre: "Ernesto Estudio Ficticio", dni: "94000001", codigo: "246813", estado: "Invitado" });
+    await C.guardar("gb_pacientes", { id: PID, nombre: "Ernesto Estudio Ficticio", dni: "94000001", clave: D.hashClave("246813"), estado: "Invitado" });
     h.jar.clear();
     expect((await S.ingresarPacienteServidor({ data: { usuario: "94000001", codigo: "246813" } })).ok).toBe(true);
     let r = await S.leerColeccion({ data: { coleccion: "gb_estudios_dx" } });
