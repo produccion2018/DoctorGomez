@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type Dispatch, type FormEvent, type ReactNode, type SetStateAction } from "react";
 import { createPortal } from "react-dom";
 import { buscarMedicamentosInvima, verificarSello, type PrincipioInvima, type ProductoInvima } from "@/lib/servidor";
-import { Loader2, Printer, Upload, Activity, AlertTriangle, Scale, Thermometer, X, ArrowRight, ArrowUpRight, CalendarCheck, Check, ChevronDown, ClipboardList, Download, Droplets, Eye, FileText, FlaskConical, HeartPulse, Lock, NotebookPen, Pill, Plus, ScanLine, Search, ShieldCheck, Stethoscope, Syringe, Trash2, Users, ChevronRight, Ruler, Paperclip, UserRound, Send, Clock, Scissors, MessageSquarePlus, ChevronLeft as ChevronLeftIc, UserCheck as UserCheckIc, UserX as UserXIc } from "lucide-react";
+import { LineChart, Loader2, Printer, Upload, Activity, AlertTriangle, Scale, Thermometer, X, ArrowRight, ArrowUpRight, CalendarCheck, Check, ChevronDown, ClipboardList, Download, Droplets, Eye, FileText, FlaskConical, HeartPulse, Lock, NotebookPen, Pill, Plus, ScanLine, Search, ShieldCheck, Stethoscope, Syringe, Trash2, Users, ChevronRight, Ruler, Paperclip, UserRound, Send, Clock, Scissors, MessageSquarePlus, ChevronLeft as ChevronLeftIc, UserCheck as UserCheckIc, UserX as UserXIc } from "lucide-react";
 import { buscarExamenes } from "@/data/examenes";
 import { MOTIVOS_CONSULTA, SINTOMAS, EXAMEN_FISICO, CONDUCTA, FRECUENCIAS, DURACIONES, VIAS, sugerirFrase, completarFrase, frasesDe, horariosDeFrecuencia, ESTUDIOS_DIAGNOSTICOS, type TipoOrden } from "@/data/sugerencias";
 import { KEY_ESTUDIOS_DX, type EstudioDx } from "@/lib/estudios";
@@ -16,7 +16,8 @@ import { listaAlergias, ACCIONES_ENF, AccionEnf, Avatar, BuscadorMedicamento, CO
 import { VentanaRegistroEnf, VentanaSignos } from "./enfermeria";
 import { EstudiosHC, MonitoreoMdpaPanel } from "./estudios";
 import { PadronTab, estadoVivo, turnoDePaciente } from "./pacientes";
-import { SeguimientoLab, LabsDePaciente } from "./recetas-laboratorio";
+import { LabsDePaciente } from "./recetas-laboratorio";
+import { EvolucionIndividual } from "./evolucion-lab";
 
 async function cargarCie() {
   if (!estadoPanel.cacheCie) estadoPanel.cacheCie = (await import("@/data/cie10.json")).default as [string, string][];
@@ -1247,8 +1248,8 @@ export function FichaHC({
       )}
 
       <DocumentosPaciente p={p} user={user} log={log} soloLectura={soloLectura} compacto />
-      <LabsDePaciente labs={labsHC} dni={p.dni} log={log} />
-      {labsHC.some((l) => LAB_CERRADO.includes(l.estado) && Object.keys(l.resultados ?? {}).length) && <SeguimientoLab labs={labsHC.filter((l) => LAB_CERRADO.includes(l.estado))} />}
+      <LabsDePaciente labs={labsHC} dni={p.dni} log={log} user={user} />
+      {labsHC.some((l) => l.estado === "Publicada") && <Seccion icon={LineChart} titulo="Evolución de laboratorio" sub="Toque una determinación para ver su gráfica, métricas, objetivos y comparación (solo resultados liberados)"><EvolucionIndividual user={user} pacienteId={labsHC.find((l) => l.estado === "Publicada")!.pacienteId} /></Seccion>}
 
       <RegistrarEnHC p={p} user={user} log={log} turnos={turnosHC} pacientes={pacientesHC.length ? pacientesHC : [p]} puede={notasEnf && !soloLectura} />
 

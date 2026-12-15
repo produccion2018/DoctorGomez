@@ -11,6 +11,8 @@ export const MODULOS = [
   "Recetas",
   "Laboratorio",
   "Validación de laboratorio",
+  /** Gráficas, métricas y comparaciones longitudinales de laboratorio: solo profesionales asistenciales. */
+  "Evolución de laboratorio",
   "Estudios",
   "Finanzas",
   "Facturación",
@@ -51,10 +53,12 @@ export const SEED_PERMISOS: Permisos = {
   "Sistemas": mk({ Auditoría: "ver", Reportes: "ver" }),
 };
 // Médicos invitados: atienden pacientes, pero no ven finanzas ni administración
-export const PERMISOS_MEDICO_INVITADO = mk({ "Enfermería – Triage": "ver", Turnos: "ver", Pacientes: "ver", "Historias clínicas": "editar", Recetas: "editar", Laboratorio: "editar", Estudios: "editar", Horarios: "ver" });
+export const PERMISOS_MEDICO_INVITADO = mk({ "Enfermería – Triage": "ver", Turnos: "ver", Pacientes: "ver", "Historias clínicas": "editar", Recetas: "editar", Laboratorio: "editar", "Evolución de laboratorio": "editar", Estudios: "editar", Horarios: "ver" });
 SEED_PERMISOS[AREA_DIRECCION] = mk(Object.fromEntries(MODULOS.map((m) => [m, "editar" as Nivel])));
 // La validación clínica de laboratorio no viene con el cargo: se le asigna a quien está habilitado (bacteriólogo)
 SEED_PERMISOS[AREA_DIRECCION]["Validación de laboratorio"] = "ninguno";
+// Las métricas clínicas individuales tampoco vienen con un cargo administrativo
+SEED_PERMISOS[AREA_DIRECCION]["Evolución de laboratorio"] = "ninguno";
 AREAS_MEDICAS.forEach((n) => {
   SEED_PERMISOS[n] = PERMISOS_MEDICO_INVITADO;
 });
@@ -101,6 +105,8 @@ export const MODULO_COLECCION: Record<string, { ver: string[]; editar: string[] 
   /** Derivaciones (remisiones) a otras especialidades, dentro de la historia clínica. */
   gb_derivaciones: { ver: ["Historias clínicas"], editar: ["Historias clínicas"] },
   /** Entregas de turno del laboratorio: las genera el personal del laboratorio y las confirma el bacteriólogo entrante. */
+  /** Objetivos terapéuticos por paciente y perfiles de seguimiento: los configura el médico tratante. */
+  gb_lab_seguimiento: { ver: ["Evolución de laboratorio"], editar: ["Evolución de laboratorio"] },
   gb_lab_entregas: { ver: ["Laboratorio", "Validación de laboratorio"], editar: ["Laboratorio", "Validación de laboratorio"] },
   gb_documentos: { ver: ["Historias clínicas", "Estudios", "Laboratorio", "Portal del paciente"], editar: ["Historias clínicas", "Estudios", "Laboratorio"] },
 };

@@ -5,6 +5,7 @@ import { buscarExamenes, examenPorNombre, normExamen, type TipoMuestra } from "@
 import { MEDICAMENTOS as MEDICAMENTOS_CAT } from "@/data/medicamentos";
 import { toast } from "sonner";
 import { verificarSello, miPerfilLab, intentoValidacionLab } from "@/lib/servidor";
+import { AbrirEvolucion, EvolucionIndividual, useAccesoEvolucion } from "./evolucion-lab";
 import { nivelPersona, SEED_PERMISOS, AREAS_MEDICAS, type Permisos } from "@/lib/permisos";
 import { Button } from "@/components/ui/button";
 import { turnoEn, inicioTurno, TURNOS_LAB_BASE, KEY_LAB_ENTREGAS, type EntregaTurnoLab, KEY_LAB_CATALOGO, CATEGORIAS_LAB, type ExamenLab, type MuestraLab, type DetalleResultadoLab, guardarEnColeccion, LAB_CERRADO, LAB_PUBLICADO, subirDocumento, KEY_SUCURSALES, sucursalesDe, type Sucursal, KEY_AGENDA, type Agendas, profesionalesAgenda, ADMINS, useDato, nuevoId, KEY_ESTUDIOS, codigoReceta, codigoRecetaUnico, tokenVerificacion, KEY_RECETAS, KEY_FIRMAS, KEY_LAB, type Receta, type ItemReceta, type PedidoLab, type EstadoLab, type Estudio, type ValoresEstudio, isoDe, type SessionUser, KEY_PADRON, type PacienteClinica, PRIORIDADES_LAB, type PrioridadLab, type ConfigLab, ID_CONFIG_LAB, KEY_SITIO, sitioDe, leerDato, ESTADOS_MUESTRA, CAUSAS_RECHAZO, type AlertaCriticaLab, type RemisionLab } from "@/lib/auth-local";
@@ -538,144 +539,6 @@ export function RecetasTab({ user, log, turnos, inicial }: { user: SessionUser; 
   );
 }
 
-/** Seguimiento del paciente: cómo evolucionó cada valor de laboratorio en el tiempo, con su rango normal. */
-export function SeguimientoLab({ labs }: { labs: PedidoLab[] }) {
-  const conRes = labs.filter((l) => Object.keys(l.resultados ?? {}).length).sort((a, b) => (a.fechaResultado ?? a.fecha).localeCompare(b.fechaResultado ?? b.fecha));
-  const series = DET_TODAS.map((d) => ({
-    d,
-    pts: conRes.filter((l) => typeof l.resultados[d.id] === "number").map((l) => ({ f: l.fechaResultado ?? l.fecha, v: l.resultados[d.id]! })),
-  })).filter((x) => x.pts.length > 0);
-  const [elegido, setElegido] = useState<string | null>(null);
-  const [vista, setVista] = useState<"tabla" | "grafico">("tabla");
-  if (!series.length) {
-    return (
-      <div className="mb-5 flex items-center gap-3 rounded-2xl border border-dashed border-border p-4 text-sm text-muted-foreground dark:border-white/10">
-        <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-rose-500 to-red-600 text-white"><Activity className="size-5" /></span>
-        Cuando se carguen resultados de laboratorio, aquí va a ver el seguimiento del paciente: cómo sube o baja cada valor con el tiempo.
-      </div>
-    );
-  }
-  const sel = series.find((x) => x.d.id === elegido) ?? series.find((x) => x.pts.some((p) => flagDe(x.d, p.v) !== "ok")) ?? series[0]!;
-  const W = 600, H = 190, PX = 36, PY = 22;
-  const vals = sel.pts.map((p) => p.v);
-  const lo = Math.min(...vals, sel.d.min ?? Infinity) * 0.9;
-  const hi = Math.max(...vals, sel.d.max ?? -Infinity) * 1.1 || 1;
-  const y = (v: number) => H - PY - ((v - lo) / (hi - lo || 1)) * (H - PY * 2);
-  const x = (i: number) => (sel.pts.length === 1 ? W / 2 : PX + (i * (W - PX * 2)) / (sel.pts.length - 1));
-  const linea = sel.pts.map((p, i) => `${i ? "L" : "M"} ${x(i).toFixed(1)} ${y(p.v).toFixed(1)}`).join(" ");
-  const color = (v: number) => (flagDe(sel.d, v) === "ok" ? "#10B981" : flagDe(sel.d, v) === "alto" ? "#ef4444" : "#f59e0b");
-  return (
-    <div className="mb-6 overflow-hidden rounded-2xl border border-border/70 bg-card shadow-sm dark:border-white/10">
-      <div className="relative overflow-hidden bg-gradient-to-r from-[#172E6E] via-[#1E3A8A] to-[#be123c] px-4 py-3.5 text-white">
-        <div className="pn-cross pointer-events-none absolute inset-0 opacity-60" />
-        <p className="relative flex items-center gap-2 pr-40 font-display text-lg font-semibold"><Activity className="size-4" /> Seguimiento de laboratorio</p>
-        <p className="relative text-xs text-white/75">{conRes.length} análisis cargado{conRes.length === 1 ? "" : "s"} · cómo vino cada valor en cada control</p>
-        <div className="absolute right-3 top-1/2 flex -translate-y-1/2 rounded-xl bg-white/15 p-1 ring-1 ring-white/25">
-          {([["tabla", "Tabla"], ["grafico", "Gráficos"]] as const).map(([v, l]) => (
-            <button key={v} type="button" onClick={() => setVista(v)} className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${vista === v ? "bg-white text-[#1E3A8A] shadow" : "text-white/80 hover:text-white"}`}>{l}</button>
-          ))}
-        </div>
-      </div>
-      {vista === "tabla" && (() => {
-        const fechas = conRes.slice(-6);
-        return (
-          <div className="overflow-x-auto p-3">
-            <table className="w-full min-w-[560px] border-separate border-spacing-0 text-sm">
-              <thead>
-                <tr>
-                  <th className="sticky left-0 z-10 bg-card px-3 py-2 text-left text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Valor</th>
-                  {fechas.map((l, i) => (
-                    <th key={l.id} className={`px-3 py-2 text-center text-[11px] font-semibold uppercase tracking-wider ${i === fechas.length - 1 ? "rounded-t-xl bg-[rgba(var(--acc),.08)] text-[rgb(var(--acc))]" : "text-muted-foreground"}`}>
-                      {(() => { const d = new Date(l.fechaResultado ?? l.fecha); return <><span className="block whitespace-nowrap text-xs normal-case tracking-normal">{d.getDate()} {d.toLocaleDateString("es-CO", { month: "short" }).replace(".", "")}</span><span className="block text-[11px] font-medium tracking-normal opacity-70">{d.getFullYear()}{i === fechas.length - 1 ? " · último" : ""}</span></>; })()}
-                    </th>
-                  ))}
-                  <th className="px-3 py-2 text-left text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Normal</th>
-                </tr>
-              </thead>
-              <tbody>
-                {series.map(({ d }) => (
-                  <tr key={d.id} className="group cursor-pointer" onClick={() => { setElegido(d.id); setVista("grafico"); }}>
-                    <td className="sticky left-0 z-10 border-t border-border/60 bg-card px-3 py-2.5 font-medium group-hover:text-[rgb(var(--acc))] dark:border-white/10">{d.nombre}</td>
-                    {fechas.map((l, i) => {
-                      const v = l.resultados[d.id];
-                      const prev = fechas.slice(0, i).reverse().find((x) => typeof x.resultados[d.id] === "number")?.resultados[d.id];
-                      const f = typeof v === "number" ? flagDe(d, v) : "ok";
-                      return (
-                        <td key={l.id} className={`border-t border-border/60 px-3 py-2.5 text-center tabular-nums dark:border-white/10 ${i === fechas.length - 1 ? "bg-[rgba(var(--acc),.05)]" : ""}`}>
-                          {typeof v === "number" ? (
-                            <span className={`inline-flex items-center gap-1 rounded-lg px-2 py-0.5 font-semibold ${f === "ok" ? "" : f === "alto" ? "bg-red-50 text-red-600 dark:bg-red-500/10" : "bg-amber-50 text-amber-700 dark:bg-amber-500/10"}`}>
-                              {v}
-                              {typeof prev === "number" && prev !== v && <span className={`text-[11px] ${f === "ok" ? "text-emerald-600" : "text-red-500"}`}>{v > prev ? "▲" : "▼"}</span>}
-                            </span>
-                          ) : <span className="text-muted-foreground/40">—</span>}
-                        </td>
-                      );
-                    })}
-                    <td className="border-t border-border/60 px-3 py-2.5 text-[11px] text-muted-foreground dark:border-white/10">{rangoTxt(d).replace("Normal ", "")}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            <p className="mt-2 px-1 text-[11px] text-muted-foreground"><span className="font-semibold text-red-600">Rojo</span> = alto · <span className="font-semibold text-amber-700">ámbar</span> = bajo · ▲▼ subió o bajó respecto al control anterior · toque una fila para ver su gráfico.</p>
-          </div>
-        );
-      })()}
-      {vista === "grafico" && <>
-      <div className="grid gap-2 p-3 sm:grid-cols-2 xl:grid-cols-3">
-        {series.map(({ d, pts }) => {
-          const ult = pts[pts.length - 1]!;
-          const ant = pts[pts.length - 2];
-          const f = flagDe(d, ult.v);
-          const dif = ant ? ult.v - ant.v : 0;
-          const on = sel.d.id === d.id;
-          return (
-            <button key={d.id} type="button" onClick={() => setElegido(d.id)} className={`flex items-center gap-3 rounded-xl px-3 py-2.5 text-left transition ${on ? "bg-[rgba(var(--acc),.1)] ring-2 ring-[rgba(var(--acc),.45)]" : "bg-secondary/40 hover:bg-secondary dark:bg-white/5"}`}>
-              <span className={`size-2.5 shrink-0 rounded-full ${f === "ok" ? "bg-emerald-500" : f === "alto" ? "bg-red-500" : "bg-amber-500"}`} />
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-xs font-semibold">{d.nombre}</span>
-                <span className="block text-[11px] text-muted-foreground">{rangoTxt(d)}</span>
-              </span>
-              <span className="text-right">
-                <span className={`block font-display text-lg font-semibold tabular-nums ${f === "ok" ? "" : f === "alto" ? "text-red-600" : "text-amber-600"}`}>{ult.v}</span>
-                {ant && <span className={`block text-[11px] font-semibold ${dif === 0 ? "text-muted-foreground" : flagDe(d, ult.v) === "ok" ? "text-emerald-600" : "text-red-500"}`}>{dif === 0 ? "= igual" : `${dif > 0 ? "▲" : "▼"} ${Math.abs(Math.round(dif * 100) / 100)}`}</span>}
-              </span>
-            </button>
-          );
-        })}
-      </div>
-      <div className="border-t border-border/60 p-4 dark:border-white/10">
-        <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
-          <p className="text-sm font-semibold">{sel.d.nombre} <span className="font-normal text-muted-foreground">({sel.d.unidad})</span></p>
-          <p className="text-[11px] text-muted-foreground"><span className="mr-1 inline-block size-2.5 rounded-sm bg-emerald-500/20 align-middle ring-1 ring-emerald-500/40" /> {rangoTxt(sel.d)}</p>
-        </div>
-        <svg viewBox={`0 0 ${W} ${H}`} className="h-48 w-full" role="img" aria-label={`Evolución de ${sel.d.nombre}`}>
-          {(sel.d.min !== undefined || sel.d.max !== undefined) && (
-            <rect x={PX - 10} width={W - PX * 2 + 20} y={y(Math.min(sel.d.max ?? hi, hi))} height={Math.max(0, y(Math.max(sel.d.min ?? lo, lo)) - y(Math.min(sel.d.max ?? hi, hi)))} rx="8" fill="#10B981" fillOpacity=".09" stroke="#10B981" strokeOpacity=".25" strokeDasharray="4 4" />
-          )}
-          {([["max", sel.d.max, "#ef4444"], ["min", sel.d.min, "#f59e0b"]] as const).map(([k, v, c]) =>
-            v === undefined || v < lo || v > hi ? null : (
-              <g key={k}>
-                <line x1={PX - 10} x2={W - PX + 10} y1={y(v)} y2={y(v)} stroke={c} strokeWidth="1.5" strokeDasharray="6 5" opacity=".75" />
-                <text x={W - PX + 8} y={y(v) - 5} textAnchor="end" fontSize="10.5" fontWeight="700" fill={c}>{k === "max" ? "Máx." : "Mín."} {v}</text>
-              </g>
-            ),
-          )}
-          {sel.pts.length > 1 && <path d={`${linea} L ${x(sel.pts.length - 1).toFixed(1)} ${H - PY} L ${x(0).toFixed(1)} ${H - PY} Z`} fill="rgb(var(--acc))" fillOpacity=".07" />}
-          {sel.pts.length > 1 && <path d={linea} fill="none" stroke="rgb(var(--acc))" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />}
-          {sel.pts.map((p, i) => (
-            <g key={i}>
-              <circle cx={x(i)} cy={y(p.v)} r="7" fill="white" stroke={color(p.v)} strokeWidth="3" />
-              <text x={x(i)} y={y(p.v) - 13} textAnchor="middle" fontSize="12" fontWeight="700" fill={color(p.v)}>{p.v}</text>
-              <text x={x(i)} y={H - 4} textAnchor="middle" fontSize="11" fill="currentColor" opacity=".55">{new Date(p.f).toLocaleDateString("es-CO", { day: "numeric", month: "short" }).replace(".", "")}</text>
-            </g>
-          ))}
-        </svg>
-        {sel.pts.length === 1 && <p className="mt-1 text-center text-xs text-muted-foreground">Hay un solo resultado. Con el próximo análisis se dibuja la línea de evolución.</p>}
-      </div>
-      </>}
-    </div>
-  );
-}
 
 function htmlOrdenLab(p: PedidoLab, med: ReturnType<typeof datosMedico>, firma?: string) {
   const paneles = p.paneles.map((id) => PANELES_LAB.find((x) => x.id === id)).filter(Boolean) as typeof PANELES_LAB;
@@ -762,7 +625,7 @@ export function itemsDeOrden(p: PedidoLab, cat: ExamenLab[]): ItemLab[] {
   }
   return out;
 }
-const valorDe = (p: PedidoLab, it: ItemLab): number | string | undefined => (it.numerico ? p.resultados?.[it.clave] : p.resultadosTexto?.[it.clave.startsWith("tx:") ? it.clave.slice(3) : it.clave] ?? p.resultadosTexto?.[it.nombre]);
+export const valorDe = (p: PedidoLab, it: ItemLab): number | string | undefined => (it.numerico ? p.resultados?.[it.clave] : p.resultadosTexto?.[it.clave.startsWith("tx:") ? it.clave.slice(3) : it.clave] ?? p.resultadosTexto?.[it.nombre]);
 /** Interpretación de un resultado: dentro del intervalo, bajo, alto, crítico bajo/alto, indeterminado, pendiente o no procesable. */
 type Interp = "ok" | "bajo" | "alto" | "critico-bajo" | "critico-alto" | "indeterminado" | "pendiente" | "no-procesable";
 function interpretar(it: ItemLab, v: unknown, pac?: PacRango, det?: DetalleResultadoLab): Interp {
@@ -1315,7 +1178,7 @@ function DetalleSolicitud({ c, p, onCerrar }: { c: CtxLab; p: PedidoLab; onCerra
         {p.justificacion && <p><b>Justificación:</b> {p.justificacion}</p>}
         {(p.nota || p.indicaciones || p.medicacion) && <p className="text-xs text-muted-foreground">{[p.nota && `Observaciones: ${p.nota}`, p.medicacion && `Medicación: ${p.medicacion}`, p.indicaciones && `Indicaciones: ${p.indicaciones}`].filter(Boolean).join(" · ")}</p>}
         <div className="overflow-x-auto"><table className="w-full text-xs"><thead><tr className="text-left uppercase tracking-wider text-muted-foreground"><th className="py-1">Estudio</th><th>Muestra</th>{verResultados && <th>Resultado</th>}<th>Estado</th></tr></thead><tbody>
-          {itemsDeOrden(p, c.catalogo).map((it) => { const v = valorDe(p, it); const i = interpretar(it, v, pr, p.detalles?.[it.clave]); return <tr key={it.clave} className="border-t border-border/60"><td className="py-1.5 font-medium">{it.nombre}</td><td>{it.ex?.muestra ?? "—"}</td>{verResultados && <td>{v ?? "—"} {it.ex?.unidad}</td>}<td>{i === "pendiente" ? <Insignia className={INTERP.pendiente.c}>Pendiente</Insignia> : cerrada ? <Insignia className="bg-emerald-100 text-emerald-800">Validado</Insignia> : <Insignia className="bg-violet-100 text-violet-800">Registrado</Insignia>}{verResultados && i !== "ok" && i !== "pendiente" && <Insignia className={`ml-1 ${INTERP[i].c}`}>{INTERP[i].l}</Insignia>}</td></tr>; })}
+          {itemsDeOrden(p, c.catalogo).map((it) => { const v = valorDe(p, it); const i = interpretar(it, v, pr, p.detalles?.[it.clave]); return <tr key={it.clave} className="border-t border-border/60"><td className="py-1.5 font-medium"><AbrirEvolucion pacienteId={p.pacienteId} clave={it.clave} user={c.user}>{it.nombre}</AbrirEvolucion></td><td>{it.ex?.muestra ?? "—"}</td>{verResultados && <td>{cerrada && v !== undefined ? <AbrirEvolucion pacienteId={p.pacienteId} clave={it.clave} user={c.user} icono={false}>{v} {it.ex?.unidad}</AbrirEvolucion> : <>{v ?? "—"} {it.ex?.unidad}</>}</td>}<td>{i === "pendiente" ? <Insignia className={INTERP.pendiente.c}>Pendiente</Insignia> : cerrada ? <Insignia className="bg-emerald-100 text-emerald-800">Validado</Insignia> : <Insignia className="bg-violet-100 text-violet-800">Registrado</Insignia>}{verResultados && i !== "ok" && i !== "pendiente" && <Insignia className={`ml-1 ${INTERP[i].c}`}>{INTERP[i].l}</Insignia>}</td></tr>; })}
         </tbody></table></div>
         {(p.muestras ?? []).length > 0 && <div><p className="mb-1 font-semibold">Muestras</p><ul className="space-y-1 text-xs">{(p.muestras ?? []).map((m) => <li key={m.id}><b className="font-mono">{m.codigo ?? "—"}</b> · {m.tipo} · {m.estado}{m.extraidaPor ? ` · extrajo ${m.extraidaPor} ${fechaHora(m.fechaExtraccion!)}` : ""}{m.recibidaPor ? ` · recibió ${m.recibidaPor} ${fechaHora(m.fechaRecepcion!)}` : ""}{m.causaRechazo ? ` · rechazo: ${m.causaRechazo}${m.motivoRechazo ? ` (${m.motivoRechazo})` : ""}` : ""}</li>)}</ul></div>}
         {(p.remisiones ?? []).length > 0 && <div><p className="mb-1 font-semibold">Remisiones a laboratorios externos</p><ul className="space-y-1 text-xs">{(p.remisiones ?? []).map((r) => <li key={r.id}>{r.laboratorio}{r.nit ? ` (NIT ${r.nit})` : ""} · {r.examenes.join(", ")} · {r.estado} · enviado {fechaHora(r.fechaEnvio)}</li>)}</ul></div>}
@@ -1853,7 +1716,7 @@ function RevisionLab({ c, p, onCerrar }: { c: CtxLab; p: PedidoLab; onCerrar: ()
               return (
                 <tr key={it.clave} className={`border-t border-border/60 align-top ${esCritico(i) ? "bg-red-50" : i !== "ok" && i !== "pendiente" ? "bg-amber-50/60" : ""}`}>
                   <td className="py-2">{d && !ya && pendienteVal ? <input type="checkbox" checked={sel.includes(it.clave)} onChange={(e) => setSel(e.target.checked ? [...sel, it.clave] : sel.filter((x) => x !== it.clave))} aria-label={`Seleccionar ${it.nombre}`} /> : ya ? <Check className="size-4 text-emerald-600" aria-label="Validada" /> : null}</td>
-                  <td className="font-semibold">{it.nombre}{d?.externo && <span className="block font-normal text-sky-700">Externo: {d.externo}</span>}</td>
+                  <td className="font-semibold"><AbrirEvolucion pacienteId={p.pacienteId} clave={it.clave} user={c.user}>{it.nombre}</AbrirEvolucion>{d?.externo && <span className="block font-normal text-sky-700">Externo: {d.externo}</span>}</td>
                   <td className={i !== "ok" && i !== "pendiente" ? "font-bold text-red-700" : ""}>{v ?? "—"} {it.ex?.unidad}{i !== "ok" && i !== "pendiente" && <Insignia className={`ml-1 ${INTERP[i].c}`}>{INTERP[i].l}</Insignia>}</td>
                   <td className="text-muted-foreground">{ex ? refExamen(ex) : "—"}</td>
                   <td>{[d?.metodo, d?.equipo, d?.lote && `lote ${d.lote}`].filter(Boolean).join(" · ") || "—"}</td>
@@ -2067,22 +1930,9 @@ function Historial({ c }: { c: CtxLab }) {
   const [cat, setCat] = useState("");
   const [desde, setDesde] = useState("");
   const [hasta, setHasta] = useState("");
-  const [det, setDet] = useState("");
   const f = pac ? c.ficha(pac) : undefined;
   const pr: PacRango = { sexo: f?.sexo, edad: edadAnios(f?.nacimiento) };
   const suyas = pedidos.filter((p) => p.pacienteId === pac && (LAB_CERRADO.includes(p.estado) || p.estado === "Anulada")).filter((p) => (!desde || p.fecha.slice(0, 10) >= desde) && (!hasta || p.fecha.slice(0, 10) <= hasta) && (!cat || itemsDeOrden(p, catalogo).some((it) => it.ex?.categoria === cat))).sort((a, b) => b.fecha.localeCompare(a.fecha));
-  const puntosDe = (clave: string) => suyas.filter((p) => LAB_CERRADO.includes(p.estado)).flatMap((p) => { const it = itemsDeOrden(p, catalogo).find((x) => x.clave === clave); const v = it ? valorDe(p, it) : undefined; return typeof v === "number" ? [{ f: p.validacion?.fecha ?? p.fecha, v, metodo: p.detalles?.[clave]?.metodo ?? "", unidad: p.detalles?.[clave]?.unidad ?? it?.ex?.unidad ?? "" }] : []; }).sort((a, b) => a.f.localeCompare(b.f));
-  const disponibles = [...new Set(suyas.flatMap((p) => itemsDeOrden(p, catalogo).filter((it) => it.numerico && typeof valorDe(p, it) === "number").map((it) => it.clave)))].sort((a, b) => (CLAVES_TENDENCIA.indexOf(a) + 1 || 99) - (CLAVES_TENDENCIA.indexOf(b) + 1 || 99));
-  const sel = det || disponibles[0] || "";
-  const pts = sel ? puntosDe(sel) : [];
-  const ex = catalogo.find((e) => e.id === sel);
-  const exR = ex ? rangoPara(ex, pr) : undefined;
-  const W = 620, H = 200, PX = 40, PY = 22;
-  const vals = pts.map((x) => x.v);
-  const lo = Math.min(...vals, exR?.min ?? Infinity) * 0.9, hi = Math.max(...vals, exR?.max ?? -Infinity) * 1.1 || 1;
-  const X = (i: number) => (pts.length > 1 ? PX + (i * (W - PX * 2)) / (pts.length - 1) : W / 2);
-  const Y = (v: number) => H - PY - ((v - lo) / (hi - lo || 1)) * (H - PY * 2);
-  const metodos = [...new Set(pts.map((x) => x.metodo).filter(Boolean))];
   const busc = normTxt(q);
   return (
     <Seccion icon={History} titulo="Historial de resultados" sub="Consulta longitudinal por paciente: informes, rectificaciones y tendencias">
@@ -2097,18 +1947,7 @@ function Historial({ c }: { c: CtxLab }) {
       ) : (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center gap-2"><button type="button" onClick={() => setPac("")} className={btn}><ChevronDown className="size-3.5 rotate-90" /> Otro paciente</button><b>{f?.nombre}</b><span className="text-xs text-muted-foreground">{f?.dni ? `CC ${f.dni}` : ""}{pr.edad !== undefined ? ` · ${pr.edad} años` : ""}</span></div>
-          {disponibles.length > 0 && (
-            <div className="rounded-2xl p-3 ring-1 ring-border/60">
-              <div className="mb-2 flex flex-wrap items-center gap-2"><span className="text-xs font-semibold text-muted-foreground">Tendencia de</span><select value={sel} onChange={(e) => setDet(e.target.value)} className={`${inp} h-9 w-auto`} aria-label="Determinación">{disponibles.map((k) => <option key={k} value={k}>{catalogo.find((e) => e.id === k)?.nombre ?? k}</option>)}</select>{exR && <span className="text-xs text-muted-foreground">Referencia: {refExamen(exR)}</span>}</div>
-              {metodos.length > 1 && <p className="mb-2 rounded-lg bg-amber-50 px-3 py-1.5 text-xs text-amber-900">Cambió el método analítico ({metodos.join(" → ")}): la comparación entre fechas puede no ser directa.</p>}
-              <svg viewBox={`0 0 ${W} ${H}`} className="w-full" role="img" aria-label={`Evolución de ${ex?.nombre ?? sel}`}>
-                {exR?.min !== undefined && exR?.max !== undefined && <rect x={PX} y={Y(exR.max)} width={W - PX * 2} height={Math.max(0, Y(exR.min) - Y(exR.max))} fill="#10b981" fillOpacity=".08" />}
-                {pts.length > 1 && <path d={pts.map((x, i) => `${i ? "L" : "M"} ${X(i).toFixed(1)} ${Y(x.v).toFixed(1)}`).join(" ")} fill="none" stroke="rgb(var(--acc))" strokeWidth="2.5" />}
-                {pts.map((x, i) => { const fuera = (exR?.max !== undefined && x.v > exR.max) || (exR?.min !== undefined && x.v < exR.min); return <g key={i}><circle cx={X(i)} cy={Y(x.v)} r="5.5" fill="white" stroke={fuera ? "#dc2626" : "rgb(var(--acc))"} strokeWidth="2.5" /><text x={X(i)} y={Y(x.v) - 10} textAnchor="middle" fontSize="11" fontWeight="700" fill={fuera ? "#dc2626" : "currentColor"}>{x.v}</text><text x={X(i)} y={H - 4} textAnchor="middle" fontSize="10" fill="currentColor" opacity=".55">{fechaDe(x.f)}</text></g>; })}
-              </svg>
-              <p className="text-[11px] text-muted-foreground">{pts.length} resultado(s) validado(s) · unidad {pts[0]?.unidad || ex?.unidad || "—"}. La interpretación clínica corresponde al médico tratante.</p>
-            </div>
-          )}
+          <div className="rounded-2xl p-3 ring-1 ring-border/60"><p className="mb-2 text-xs font-semibold text-muted-foreground">Evolución por determinación (solo resultados liberados)</p><EvolucionIndividual user={c.user} pacienteId={pac} /></div>
           <ul className="space-y-2">{suyas.map((p) => (
             <li key={p.id} className="flex flex-wrap items-center gap-3 rounded-2xl border border-border/70 bg-card p-3">
               <div className="min-w-[12rem] flex-1"><p className="flex flex-wrap items-center gap-2 font-semibold"><button type="button" onClick={() => c.abrir(p.id)} className="hover:underline">{nombresPedidoLab(p).slice(0, 4).join(", ")}{nombresPedidoLab(p).length > 4 ? "…" : ""}</button>{(p.versiones ?? []).length > 0 && <Insignia className="bg-orange-100 text-orange-800">Rectificado · v{(p.versiones ?? []).length + 1}</Insignia>}{p.estado === "Anulada" && <Insignia className="bg-slate-200 text-slate-500">Cancelada</Insignia>}</p><p className="text-xs text-muted-foreground">{numeroLab(p)} · {fechaDe(p.validacion?.fecha ?? p.fecha)}{p.validacion ? ` · validó ${p.validacion.por}` : ""}</p></div>
@@ -2126,6 +1965,8 @@ function Estadisticas({ c }: { c: CtxLab }) {
   const { pedidos, catalogo, config } = c;
   const [dias, setDias] = useState(30);
   const [vista, setVista] = useState<string>("produccion");
+  const accesoEv = useAccesoEvolucion();
+  const [area, setArea] = useState<"inst" | "ind">("inst");
   const desde = Date.now() - dias * 86400000;
   const ps = pedidos.filter((p) => p.estado !== "Borrador" && Date.parse(p.fecha) >= desde);
   const validadas = ps.filter((p) => LAB_CERRADO.includes(p.estado) && p.validacion?.fecha);
@@ -2162,6 +2003,10 @@ function Estadisticas({ c }: { c: CtxLab }) {
   ]).then(() => c.log("Laboratorio: estadísticas exportadas", `${dias} días`));
   return (
     <Seccion icon={TrendingUp} titulo="Estadísticas y calidad" sub="Indicadores calculados con los registros del período: cada uno dice cómo se calcula" acciones={<div className="flex gap-2"><select value={dias} onChange={(e) => setDias(Number(e.target.value))} className={`${inp} h-9 w-auto`} aria-label="Período">{[7, 30, 90, 365].map((d) => <option key={d} value={d}>Últimos {d} días</option>)}</select><Button variant="outline" className="h-9 rounded-lg" onClick={excel}><FileText className="size-4" /> Excel</Button></div>}>
+      <div className="mb-4 grid gap-2 sm:grid-cols-2">
+        {([["inst", "A. Estadísticas institucionales", "Productividad, calidad, tiempos e indicadores (sin datos clínicos individuales)"], ["ind", "B. Evolución clínica individual", accesoEv?.ok ? "Gráficas, métricas y comparación por paciente" : "Solo profesionales asistenciales autorizados"]] as const).map(([v, l, d]) => <button key={v} type="button" onClick={() => setArea(v)} className={`rounded-2xl p-3 text-left ring-1 transition ${area === v ? "bg-[rgba(var(--acc),.08)] ring-[rgb(var(--acc))]" : "ring-border hover:bg-secondary/50"}`}><p className="text-sm font-semibold">{l}</p><p className="text-xs text-muted-foreground">{d}</p></button>)}
+      </div>
+      {area === "ind" ? <EvolucionIndividual user={c.user} /> : <>
       <SubTabs valor={vista} onChange={setVista} opciones={[{ v: "produccion", l: "Producción" }, { v: "calidad", l: "Calidad" }, { v: "tat", l: "Tiempos de respuesta" }]} />
       {vista === "produccion" && (
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
@@ -2189,6 +2034,7 @@ function Estadisticas({ c }: { c: CtxLab }) {
           <p className="mt-2 text-[11px] text-muted-foreground">Total = desde la emisión de la solicitud hasta la validación profesional. Las metas por prioridad se ajustan en Catálogo → Configuración.</p>
         </div>
       )}
+      </>}
     </Seccion>
   );
 }
@@ -2379,7 +2225,7 @@ function ImportarCatalogo({ c, onCerrar }: { c: CtxLab; onCerrar: () => void }) 
 }
 
 /** Laboratorio del paciente dentro de la historia clínica: estado de cada orden e informe de lo validado (queda registrado quién lo consulta). */
-export function LabsDePaciente({ labs, dni, log }: { labs: PedidoLab[]; dni?: string | undefined; log: LogFn }) {
+export function LabsDePaciente({ labs, dni, log, user }: { labs: PedidoLab[]; dni?: string | undefined; log: LogFn; user?: SessionUser }) {
   const [catalogo] = useCatalogoLab();
   const lista = labs.filter((p) => p.estado !== "Borrador").sort((a, b) => b.fecha.localeCompare(a.fecha));
   const vm = useVerMas(lista, 4);
@@ -2397,6 +2243,7 @@ export function LabsDePaciente({ labs, dni, log }: { labs: PedidoLab[]; dni?: st
                 <p className="flex flex-wrap items-center gap-2 font-semibold">{nombresPedidoLab(p).slice(0, 4).join(", ")}{nombresPedidoLab(p).length > 4 ? "…" : ""} <Insignia className={COLOR_SOL[est]}>{cerrado ? "Resultado validado" : est}</Insignia>{(p.versiones ?? []).length > 0 && <Insignia className="bg-orange-100 text-orange-800">Rectificado</Insignia>}</p>
                 <p className="text-xs text-muted-foreground">{numeroLab(p)} · {fechaHora(p.fecha)} · {nombreCorto(p.doctor)}{p.validacion ? ` · Validó ${p.validacion.por}` : ""}</p>
                 {fuera.length > 0 && <p className="mt-1 text-xs font-semibold text-red-700">Fuera de rango: {fuera.join(" · ")}</p>}
+                {cerrado && user && p.estado === "Publicada" && <p className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-xs">{itemsDeOrden(p, catalogo).filter((it) => valorDe(p, it) !== undefined).map((it) => <AbrirEvolucion key={it.clave} pacienteId={p.pacienteId} clave={it.clave} user={user}><span className="text-muted-foreground">{it.nombre}</span> <b>{String(valorDe(p, it))}</b> {it.ex?.unidad}</AbrirEvolucion>)}</p>}
               </div>
               {cerrado && <button type="button" onClick={() => { log("Laboratorio: informe consultado", `${p.paciente} · ${numeroLab(p)}`); imprimirHtml(htmlInformeLab(p, catalogo, { dni })); }} className={btn}><FileText className="size-3.5" /> Informe</button>}
             </li>

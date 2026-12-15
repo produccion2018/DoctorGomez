@@ -11,7 +11,7 @@ import { AREAS_MEDICAS } from "@/lib/permisos";
 import { Avatar, COLOR_NOTA, Campo, ChipsSignos, DET_TODAS, ESTADO_FACT, ESTADO_LAB, Estadito, Kpi, LogFn, Modal, NOMBRES_ESPECIALIDADES, PacienteHC, SecCarpeta, Seccion, Tab, Turno, Vacio, aMinutos, calcularImc, diaLocal, datosMedico, dinero, dxDe, edadDe, esAreaMedica, esNefro, especialidadDe, estadoPanel, fechaCorta, fechaDe, fechaHora, flagDe, horaDeIso, hoy, htmlReceta, imprimirHtml, iniciales, inp, limpiarTextoNota, nombreCorto, nombresPedidoLab, norm, num, responder, usePacientesClinica, useVerMas, waDe } from "./comun";
 import { EstudiosHC, MonitoreoMdpaPanel } from "./estudios";
 import { DocumentosPaciente, FichaHC } from "./historia";
-import { SeguimientoLab } from "./recetas-laboratorio";
+import { EvolucionIndividual } from "./evolucion-lab";
 import { CATEGORIAS_ESTUDIO, LADOS_ESTUDIO, nombreEstudioOrden, type EstudioOpcion } from "@/data/sugerencias";
 import { EXAMENES } from "@/data/examenes";
 
@@ -1717,7 +1717,7 @@ function CarpetaPaciente({ p, user, log, turnos, abrir, onEditar, soloLectura = 
 
           {sec === "laboratorio" && (
             <>
-              <SeguimientoLab labs={labs.filter((l) => LAB_CERRADO.includes(l.estado))} />
+              {labs.some((l) => l.estado === "Publicada") && <div className="mb-5 rounded-2xl p-3 ring-1 ring-border/60"><p className="mb-2 text-xs font-semibold text-muted-foreground">Evolución por determinación (solo resultados liberados)</p><EvolucionIndividual user={user} pacienteId={labs.find((l) => l.estado === "Publicada")!.pacienteId} /></div>}
               <Cab t="Laboratorio" s="Pedidos y resultados con valores fuera de rango" accion={<Button size="sm" className="rounded-xl" onClick={() => abrir("laboratorio", p.id)}><Plus className="size-3.5" /> Nuevo pedido</Button>} />
               {labs.length === 0 ? <Vacio icon={FlaskConical} texto="Sin pedidos de laboratorio." /> : (
                 <ul className="space-y-3">

@@ -1207,6 +1207,10 @@ export const aplicarCambios = createServerFn({ method: "POST" })
         const r = await reglasLegajos(c, q, filas);
         if (!r.ok) return r;
       }
+      if (data.coleccion === "gb_lab_seguimiento") {
+        const r = await reglasSeguimiento(c, q, filas, data.borrar);
+        if (!r.ok) return r;
+      }
       if (data.coleccion === "gb_lab_entregas") {
         const r = await reglasEntregas(c, q, filas, data.borrar);
         if (!r.ok) return r;
@@ -1540,6 +1544,144 @@ async function permisoValidacionDe(documento: unknown, nivel: "editar" | "ningun
   }
   await sql`INSERT INTO datos (clave, valor, por) VALUES ('gb_permisos', ${JSON.stringify(p)}::jsonb, ${por}) ON CONFLICT (clave) DO UPDATE SET valor = EXCLUDED.valor, actualizado = now(), por = EXCLUDED.por`;
   await (await acceso()).auditar(por, nivel === "editar" ? "Permisos: validación de laboratorio asignada con la autorización" : "Permisos: validación de laboratorio retirada", us.map((u) => u.id).join(", "));
+}
+
+/**
+ * canViewLaboratoryTrends: quién puede ver métricas longitudinales de un paciente. Se comprueba en cada consulta.
+ * Clínico: médico (o médico invitado de una especialidad) con el permiso «Evolución de laboratorio».
+ * Analítico: bacteriólogo habilitado (revisión, delta check, validación). Nadie más: ni técnicos, ni RR. HH.,
+ * recepción, facturación o administración, ni el paciente.
+ */
+async function evaluarTendencias(q: Quien, pacienteId?: string): Promise<{ ok: true; alcance: "clinico" | "analitico" } | { ok: false; motivo: string }> {
+  if (!q || q.tipo !== "staff") return { ok: false, motivo: "Sesión del personal" };
+  if (!q.medico) {
+    const cuenta = await cuentaDe(q.id);
+    if (!cuenta || !cuenta.activo || cuenta.archivado) return { ok: false, motivo: "Cuenta activa" };
+  }
+  const perms = await permisosGuardados();
+  const propio = perms[`persona:${q.id}`]?.["Evolución de laboratorio"];
+  const clinico = (q.medico || AREAS_MEDICAS.includes(q.area)) && (propio ? propio !== "ninguno" : q.medico || nivelPersona(perms, q.id, q.area, "Evolución de laboratorio") !== "ninguno");
+  let alcance: "clinico" | "analitico" | null = clinico ? "clinico" : null;
+  if (!alcance && (await esValidadorLab(q))) alcance = "analitico";
+  if (!alcance) return { ok: false, motivo: "Perfil asistencial autorizado" };
+  if (pacienteId !== undefined) {
+    if (!/^[\w-]{1,80}$/.test(pacienteId)) return { ok: false, motivo: "Paciente inválido" };
+    const c = await colecciones();
+    const existe = (await c.uno("gb_padron", pacienteId)) ?? (await c.leer("gb_laboratorio")).find((l) => l["pacienteId"] === pacienteId);
+    if (!existe) return { ok: false, motivo: "Paciente inexistente" };
+  }
+  return { ok: true, alcance };
+}
+/** ¿Puede quien tiene la sesión usar las herramientas de evolución? (la pantalla lo usa para mostrar o no los accesos) */
+export const miAccesoTendencias = createServerFn({ method: "GET" }).handler(async () => {
+  const r = await evaluarTendencias(await quienSoy());
+  return r.ok ? { ok: true as const, alcance: r.alcance } : { ok: false as const };
+});
+/**
+ * LaboratoryTrendService: informes LIBERADOS de un paciente (versión vigente; los preliminares nunca), objetivos y eventos
+ * clínicos reales (medicación, recetas y diagnósticos registrados). Las métricas se calculan con src/lib/tendencias.ts.
+ */
+export const tendenciasLab = createServerFn({ method: "POST" })
+  .validator((d: { pacienteId: string; clave?: string }) => ({ pacienteId: String(d?.pacienteId ?? "").slice(0, 80), clave: d?.clave ? String(d.clave).slice(0, 120) : undefined }))
+  .handler(async ({ data }) => {
+    const q = await quienSoy();
+    const a = await acceso();
+    const ev = await evaluarTendencias(q, data.pacienteId);
+    if (!ev.ok) {
+      await a.auditar(q?.nombre ?? "Sin sesión", "Seguridad: consulta de evolución de laboratorio denegada", `${ev.motivo} · paciente ${data.pacienteId}`);
+      return { ok: false as const, error: "No tiene autorización para consultar la evolución de laboratorio de este paciente." };
+    }
+    const c = await colecciones();
+    const pac = (await c.uno("gb_padron", data.pacienteId)) as Record<string, unknown> | null;
+    const labs = (await c.leer("gb_laboratorio")).filter((l) => l["pacienteId"] === data.pacienteId);
+    const informes: import("./auth-local").InformeLiberadoLab[] = [];
+    for (const l of labs) {
+      const versiones = (l["versiones"] as { resultados?: Record<string, number>; resultadosTexto?: Record<string, string>; validacion?: { por: string; fecha: string } }[] | undefined) ?? [];
+      const publicada = l["estado"] === "Publicada";
+      // Versión vigente: la liberada. Si se está rectificando, la última versión liberada (nunca el preliminar nuevo)
+      const fuente = publicada ? { resultados: l["resultados"], resultadosTexto: l["resultadosTexto"], validacion: l["validacion"] } : versiones.length && l["publicada"] ? versiones[versiones.length - 1]! : null;
+      if (!fuente) continue;
+      const muestras = (l["muestras"] as { fechaExtraccion?: string; estado?: string }[] | undefined) ?? [];
+      const extr = muestras.filter((m) => m.fechaExtraccion && m.estado !== "Rechazada").map((m) => m.fechaExtraccion!).sort()[0];
+      const det = (l["detalles"] as Record<string, Record<string, unknown>> | undefined) ?? {};
+      informes.push(JSON.parse(JSON.stringify({
+        id: l["id"], numero: l["numero"], codigo: l["codigo"], fecha: l["fecha"], fechaMuestra: extr ?? l["fecha"],
+        paneles: l["paneles"] ?? [], examenes: l["examenes"], resultados: fuente.resultados ?? {}, resultadosTexto: fuente.resultadosTexto,
+        detalles: Object.fromEntries(Object.entries(det).map(([k, d]) => [k, { nombre: d["nombre"], unidad: d["unidad"], ref: d["ref"], metodo: d["metodo"], equipo: d["equipo"], obs: d["obs"], externo: d["externo"] }])),
+        validacion: fuente.validacion ? { por: (fuente.validacion as { por: string }).por, fecha: (fuente.validacion as { fecha: string }).fecha, registro: (fuente.validacion as { registro?: string }).registro } : undefined,
+        publicada: (l["publicada"] as { fecha?: string } | undefined)?.fecha, rectificado: versiones.length || undefined, enRectificacion: !publicada || undefined, sucursalId: l["sucursalId"],
+      })));
+    }
+    // Eventos clínicos: solo registros reales del sistema
+    const eventos: import("./auth-local").EventoClinicoLab[] = [];
+    for (const m of (await c.leer("gb_medicacion")).filter((x) => x["pacienteId"] === data.pacienteId)) {
+      const n = `${String(m["nombre"] ?? "")} ${String(m["dosis"] ?? "")}`.trim();
+      const ini = String(m["inicio"] ?? m["registradoEl"] ?? "");
+      if (/^\d{4}-\d{2}-\d{2}/.test(ini)) eventos.push({ fecha: ini, tipo: "Medicamento", texto: `Inicio: ${n}` });
+      const fin = String(m["suspendidoEl"] ?? m["fin"] ?? "");
+      if (/^\d{4}-\d{2}-\d{2}/.test(fin)) eventos.push({ fecha: fin, tipo: "Suspensión", texto: `Suspensión: ${n}` });
+    }
+    for (const r of (await c.leer("gb_recetas")).filter((x) => x["pacienteId"] === data.pacienteId && !x["anulada"])) {
+      const it = ((r["items"] as { droga?: string }[] | undefined) ?? []).map((x) => x.droga).filter(Boolean).join(", ");
+      if (it) eventos.push({ fecha: String(r["fecha"]), tipo: "Receta", texto: `Receta: ${it}`.slice(0, 200) });
+    }
+    for (const e of (await c.leer("gb_evoluciones")).filter((x) => x["pacienteId"] === data.pacienteId)) {
+      const dx = ((e["cie10"] as { codigo: string; descripcion: string }[] | undefined) ?? []).map((d) => `${d.codigo} ${d.descripcion}`).join(" · ");
+      if (dx && e["fecha"]) eventos.push({ fecha: String(e["fecha"]), tipo: "Diagnóstico", texto: dx.slice(0, 200) });
+    }
+    const seguimiento = (await c.leer("gb_lab_seguimiento")).filter((x) => x["activo"] !== false && (x["tipo"] === "perfil" || x["pacienteId"] === data.pacienteId));
+    await a.auditar(q!.nombre, "Laboratorio: evolución consultada", `${String(pac?.["nombre"] ?? data.pacienteId)}${data.clave ? ` · ${data.clave}` : ""} · ${ev.alcance}`);
+    return {
+      ok: true as const, alcance: ev.alcance,
+      paciente: pac ? JSON.parse(JSON.stringify({ id: data.pacienteId, nombre: pac["nombre"], dni: pac["dni"], tipoDoc: pac["tipoDoc"], nacimiento: pac["nacimiento"], sexo: pac["sexo"] })) as { id: string; nombre: string; dni?: string; tipoDoc?: string; nacimiento?: string; sexo?: string } : { id: data.pacienteId, nombre: String(labs[0]?.["paciente"] ?? "") },
+      informes, eventos: eventos.sort((x, y) => x.fecha.localeCompare(y.fecha)).slice(-300), seguimiento: JSON.parse(JSON.stringify(seguimiento)) as import("./auth-local").SeguimientoLab[],
+    };
+  });
+/** Registro de un informe interno de evolución generado (no se publica en el portal). */
+export const auditarInformeEvolucion = createServerFn({ method: "POST" })
+  .validator((d: { pacienteId: string; claves: string[] }) => ({ pacienteId: String(d?.pacienteId ?? "").slice(0, 80), claves: (Array.isArray(d?.claves) ? d.claves : []).map(String).slice(0, 20) }))
+  .handler(async ({ data }) => {
+    const q = await quienSoy();
+    const ev = await evaluarTendencias(q, data.pacienteId);
+    const a = await acceso();
+    if (!ev.ok) { await a.auditar(q?.nombre ?? "Sin sesión", "Seguridad: exportación de evolución denegada", data.pacienteId); return { ok: false as const }; }
+    await a.auditar(q!.nombre, "Laboratorio: informe de evolución generado", `${data.pacienteId} · ${data.claves.join(", ")}`);
+    return { ok: true as const };
+  });
+/** Objetivos terapéuticos y perfiles: solo el profesional clínico; quién y cuándo lo pone el servidor; no se borran. */
+async function reglasSeguimiento(c: Awaited<ReturnType<typeof colecciones>>, q: NonNullable<Quien> & { tipo: "staff" }, filas: { id: string; [k: string]: unknown }[], borrar: string[]): Promise<{ ok: true } | { ok: false; error: string }> {
+  const a = await acceso();
+  if (borrar.length) return { ok: false, error: "Los objetivos y perfiles no se borran: se desactivan." };
+  const ev = await evaluarTendencias(q);
+  if (!ev.ok || ev.alcance !== "clinico") { await a.auditar(q.nombre, "Seguridad: intento de configurar objetivos terapéuticos sin perfil clínico (bloqueado)", ""); return { ok: false, error: "Los objetivos terapéuticos los configura el médico tratante." }; }
+  const ahora = new Date().toISOString();
+  for (const f of filas) {
+    const previo = await c.uno("gb_lab_seguimiento", f.id);
+    if (f["tipo"] !== "objetivo" && f["tipo"] !== "perfil") return { ok: false, error: "Tipo de seguimiento inválido." };
+    if (previo && previo["tipo"] !== f["tipo"]) return { ok: false, error: "No se puede cambiar el tipo." };
+    if (f["tipo"] === "objetivo") {
+      const min = f["min"] === undefined || f["min"] === null || f["min"] === "" ? undefined : Number(f["min"]);
+      const max = f["max"] === undefined || f["max"] === null || f["max"] === "" ? undefined : Number(f["max"]);
+      if ((min !== undefined && !Number.isFinite(min)) || (max !== undefined && !Number.isFinite(max)) || (min === undefined && max === undefined)) return { ok: false, error: "Indique el valor mínimo, el máximo o ambos." };
+      if (min !== undefined && max !== undefined && min > max) return { ok: false, error: "El mínimo no puede ser mayor que el máximo." };
+      if (!/^[\w:.-]{1,120}$/.test(String(f["clave"] ?? "")) || !/^[\w-]{1,80}$/.test(String(f["pacienteId"] ?? ""))) return { ok: false, error: "Objetivo incompleto." };
+      if (previo && (previo["pacienteId"] !== f["pacienteId"] || previo["clave"] !== f["clave"])) return { ok: false, error: "No se puede mover un objetivo a otro paciente o determinación." };
+      const hist = [...((previo?.["historial"] as unknown[] | undefined) ?? [])].slice(-50);
+      if (previo) hist.push({ fecha: ahora, por: q.nombre, antes: `${previo["min"] ?? "—"} a ${previo["max"] ?? "—"}${previo["activo"] === false ? " (inactivo)" : ""}` });
+      const limpio = { id: f.id, tipo: "objetivo", pacienteId: f["pacienteId"], clave: f["clave"], nombre: String(f["nombre"] ?? "").slice(0, 120) || undefined, min, max, nota: String(f["nota"] ?? "").slice(0, 300) || undefined, activo: f["activo"] !== false, por: q.nombre, porId: q.id, fecha: ahora, historial: hist };
+      for (const k of Object.keys(f)) delete f[k];
+      Object.assign(f, JSON.parse(JSON.stringify(limpio)));
+      await a.auditar(q.nombre, previo ? "Laboratorio: objetivo terapéutico modificado" : "Laboratorio: objetivo terapéutico configurado", `${String(limpio.pacienteId)} · ${String(limpio.clave)}`);
+    } else {
+      const claves = (Array.isArray(f["claves"]) ? (f["claves"] as unknown[]) : []).map(String).filter((x) => /^[\w:.-]{1,120}$/.test(x)).slice(0, 30);
+      if (!String(f["nombre"] ?? "").trim() || !claves.length) return { ok: false, error: "El perfil necesita un nombre y al menos una determinación." };
+      const limpio = { id: f.id, tipo: "perfil", nombre: String(f["nombre"]).slice(0, 80), claves, activo: f["activo"] !== false, por: previo?.["por"] ?? q.nombre, porId: previo?.["porId"] ?? q.id, fecha: ahora };
+      for (const k of Object.keys(f)) delete f[k];
+      Object.assign(f, JSON.parse(JSON.stringify(limpio)));
+      await a.auditar(q.nombre, "Laboratorio: perfil de seguimiento guardado", limpio.nombre);
+    }
+  }
+  return { ok: true };
 }
 
 /** Turnos configurados del laboratorio (Catálogo → Configuración) para marcar cada actividad. */

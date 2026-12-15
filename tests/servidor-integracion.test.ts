@@ -1240,3 +1240,97 @@ describe("RR. HH. + Laboratorio: perfiles, credenciales, autorización y validac
     expect((perm[0]!["valor"] as Record<string, Record<string, string>>)["persona:bac3"]!["Validación de laboratorio"]).toBe("ninguno");
   });
 });
+
+describe("Evolución longitudinal de laboratorio: solo liberados y solo profesionales autorizados (datos ficticios)", () => {
+  const PID = "ptend1";
+  const orden = (id: string, estado: string, potasio: number, fecha: string, extra: Record<string, unknown> = {}) => ({ id, pacienteId: PID, paciente: "Tobías Tendencia Ficticio", doctor: "Dr. Carlos Alonso Gómez Bolaño", doctorId: "alonso", fecha, paneles: [], examenes: ["Potasio"], urgente: false, ayuno: false, estado, resultados: { potasio }, detalles: { potasio: { nombre: "Potasio", tipo: "numerico", unidad: "mEq/l" } }, ...extra });
+  beforeAll(async () => {
+    await C.guardar("gb_padron", { id: PID, nombre: "Tobías Tendencia Ficticio", dni: "93000001", nacimiento: "1970-03-03", sexo: "M" });
+    await C.guardar("gb_laboratorio", orden("t-1", "Publicada", 4.0, "2026-01-10T12:00:00.000Z", { validacion: { por: "Berta Bacterióloga", fecha: "2026-01-10T15:00:00.000Z" }, publicada: { por: "Berta", fecha: "2026-01-10T15:00:00.000Z" } }));
+    await C.guardar("gb_laboratorio", orden("t-2", "Pendiente de validación", 6.9, "2026-02-10T12:00:00.000Z")); // preliminar: nunca entra
+    // rectificación en curso: se muestra la última versión liberada (4.6), no el nuevo valor preliminar (5.8)
+    await C.guardar("gb_laboratorio", orden("t-3", "Pendiente de validación", 5.8, "2026-03-10T12:00:00.000Z", { publicada: { por: "Berta", fecha: "2026-03-10T15:00:00.000Z" }, versiones: [{ resultados: { potasio: 4.6 }, validacion: { por: "Berta Bacterióloga", fecha: "2026-03-10T15:00:00.000Z" }, fecha: "2026-03-11T10:00:00.000Z", por: "Berta", motivo: "Rectificación de prueba" }] }));
+    await crearUsuario("medt", "Marta Médica", "personal", "Cardiología (médicos)");
+    await crearUsuario("tect", "Tito Técnico", "personal", "Estudios y laboratorio");
+    await crearUsuario("rht", "Rita Recursos", "personal", "Recursos Humanos");
+    await crearUsuario("dirt", "Darío Dirección", "personal", "Dirección general");
+    await crearUsuario("rect", "Rosa Recepción T", "personal", "Recepción");
+    await sqlCrudo(`UPDATE usuarios SET totp_ok = true WHERE id IN ('medt', 'dirt')`);
+  });
+
+  it("el médico ve solo informes liberados, con la versión vigente de los rectificados, y queda auditado", async () => {
+    await entrarComo("alonso");
+    const r = await S.tendenciasLab({ data: { pacienteId: PID, clave: "potasio" } });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.alcance).toBe("clinico");
+    expect(r.informes.map((i) => i.id).sort()).toEqual(["t-1", "t-3"]);
+    const rect = r.informes.find((i) => i.id === "t-3")!;
+    expect(rect.resultados.potasio).toBe(4.6);
+    expect(rect.enRectificacion).toBe(true);
+    expect(rect.rectificado).toBe(1);
+    expect(r.paciente.nombre).toBe("Tobías Tendencia Ficticio");
+    const aud = await sqlCrudo(`SELECT count(*)::int n FROM registros WHERE coleccion = 'gb_audit' AND valor->>'accion' = 'Laboratorio: evolución consultada'`);
+    expect(Number(aud[0]!["n"])).toBeGreaterThan(0);
+  });
+
+  it("al liberar un resultado, entra en la siguiente consulta (sin duplicarse)", async () => {
+    await C.guardar("gb_laboratorio", { ...orden("t-2", "Publicada", 4.4, "2026-02-10T12:00:00.000Z"), validacion: { por: "Berta", fecha: "2026-02-10T15:00:00.000Z" } });
+    await entrarComo("medt");
+    const r = await S.tendenciasLab({ data: { pacienteId: PID } });
+    expect(r.ok && r.informes.filter((i) => i.id === "t-2").length).toBe(1);
+    expect(r.ok && r.informes.length).toBe(3);
+  });
+
+  it("técnico, RR. HH., recepción y Dirección sin perfil clínico: denegado desde el servidor y auditado", async () => {
+    for (const u of ["tect", "rht", "rect", "dirt"]) {
+      await entrarComo(u);
+      const r = await S.tendenciasLab({ data: { pacienteId: PID } });
+      expect(r.ok).toBe(false);
+      expect((await S.miAccesoTendencias()).ok).toBe(false);
+    }
+    const aud = await sqlCrudo(`SELECT count(*)::int n FROM registros WHERE coleccion = 'gb_audit' AND valor->>'accion' = 'Seguridad: consulta de evolución de laboratorio denegada'`);
+    expect(Number(aud[0]!["n"])).toBeGreaterThanOrEqual(4);
+  });
+
+  it("un paciente inexistente o un identificador manipulado se rechaza", async () => {
+    await entrarComo("alonso");
+    expect((await S.tendenciasLab({ data: { pacienteId: "no-existe-xyz" } })).ok).toBe(false);
+    expect((await S.tendenciasLab({ data: { pacienteId: "x' OR 1=1 --" } })).ok).toBe(false);
+  });
+
+  it("el paciente del portal no puede usar el servicio profesional", async () => {
+    await C.guardar("gb_pacientes", { id: PID, nombre: "Tobías Tendencia Ficticio", dni: "93000001", codigo: "135791", estado: "Invitado" });
+    h.jar.clear();
+    expect((await S.ingresarPacienteServidor({ data: { usuario: "93000001", codigo: "135791" } })).ok).toBe(true);
+    expect((await S.tendenciasLab({ data: { pacienteId: PID } })).ok).toBe(false);
+    expect((await S.miAccesoTendencias()).ok).toBe(false);
+  });
+
+  it("revocación: si a la médica le quitan el permiso, deja de ver la evolución", async () => {
+    await sqlCrudo(`INSERT INTO datos (clave, valor) VALUES ('gb_permisos', $1::jsonb) ON CONFLICT (clave) DO UPDATE SET valor = EXCLUDED.valor`, [JSON.stringify({ "persona:medt": { "Evolución de laboratorio": "ninguno" } })]);
+    await entrarComo("medt");
+    expect((await S.tendenciasLab({ data: { pacienteId: PID } })).ok).toBe(false);
+    await sqlCrudo(`DELETE FROM datos WHERE clave = 'gb_permisos'`);
+    expect((await S.tendenciasLab({ data: { pacienteId: PID } })).ok).toBe(true);
+  });
+
+  it("objetivos terapéuticos: los configura el médico (firma el servidor, con historial); el técnico no; no se borran", async () => {
+    const seg = (f: Record<string, unknown>, borrar: string[] = []) => S.aplicarCambios({ data: { coleccion: "gb_lab_seguimiento", upserts: f.id ? [JSON.stringify(f)] : [], borrar } });
+    await entrarComo("medt");
+    expect((await seg({ id: "obj-1", tipo: "objetivo", pacienteId: PID, clave: "ldl", max: 70, activo: true, por: "Otro" })).ok).toBe(true);
+    const o = (await C.uno("gb_lab_seguimiento", "obj-1")) as Record<string, any>;
+    expect(o.por).toBe("Marta Médica");
+    expect((await seg({ ...o, max: 55 })).ok).toBe(true);
+    const o2 = (await C.uno("gb_lab_seguimiento", "obj-1")) as Record<string, any>;
+    expect(o2.max).toBe(55);
+    expect(o2.historial.length).toBe(1);
+    expect((await seg({}, ["obj-1"])).ok).toBe(false);
+    expect((await seg({ id: "obj-2", tipo: "objetivo", pacienteId: PID, clave: "ldl", min: 90, max: 10, activo: true })).ok).toBe(false);
+    await entrarComo("tect");
+    expect((await seg({ id: "obj-3", tipo: "objetivo", pacienteId: PID, clave: "ldl", max: 70, activo: true })).ok).toBe(false);
+    await entrarComo("alonso");
+    const r = await S.tendenciasLab({ data: { pacienteId: PID } });
+    expect(r.ok && r.seguimiento.some((x) => x.id === "obj-1")).toBe(true);
+  });
+});

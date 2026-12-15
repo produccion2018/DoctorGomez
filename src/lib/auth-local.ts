@@ -574,7 +574,7 @@ const COLECCIONES = [
   "gb_controles", "gb_medicacion", "gb_autorizaciones",
   "gb_facturas", "gb_cobros", "gb_equipo", "gb_cierres", "gb_movs",
   "gb_audit", "gb_mensajes", "gb_documentos", "gb_mdpa", "gb_estudios_dx",
-  "gb_empleados", "gb_nomina", "gb_nomina_param", "gb_prestaciones", "gb_inv_productos", "gb_inv_movimientos", "gb_inv_proveedores", "gb_derivaciones", "gb_ingresos", "gb_lab_catalogo", "gb_lab_entregas",
+  "gb_empleados", "gb_nomina", "gb_nomina_param", "gb_prestaciones", "gb_inv_productos", "gb_inv_movimientos", "gb_inv_proveedores", "gb_derivaciones", "gb_ingresos", "gb_lab_catalogo", "gb_lab_entregas", "gb_lab_seguimiento",
 ];
 type ConId = { id: string };
 const hayQuien = () => !!sesionActual() || !!localStorage.getItem("gb_sesion_paciente");
@@ -1677,6 +1677,35 @@ export type PerfilLab = {
   /** Lo escribe el servidor: cada verificación, autorización o revocación. */
   historial?: { fecha: string; por: string; accion: string }[];
 };
+
+/* ---------- Seguimiento longitudinal de laboratorio ---------- */
+export const KEY_LAB_SEGUIMIENTO = "gb_lab_seguimiento";
+/** Objetivo terapéutico individual de un paciente para una determinación (no es el intervalo de referencia). */
+export type ObjetivoLab = {
+  id: string; tipo: "objetivo"; pacienteId: string; clave: string; nombre?: string;
+  min?: number; max?: number; nota?: string; activo: boolean;
+  /** Los pone el servidor. */
+  por?: string; porId?: string; fecha?: string;
+  historial?: { fecha: string; por: string; antes: string }[];
+};
+/** Perfil de seguimiento personalizado (grupo de determinaciones): no genera solicitudes. */
+export type PerfilSeguimientoLab = { id: string; tipo: "perfil"; nombre: string; claves: string[]; activo: boolean; por?: string; porId?: string; fecha?: string };
+export type SeguimientoLab = ObjetivoLab | PerfilSeguimientoLab;
+/** Lo que entrega el servidor para el análisis longitudinal: solo informes liberados (versión vigente). */
+export type InformeLiberadoLab = {
+  id: string; numero?: number; codigo?: string; fecha: string; fechaMuestra: string;
+  paneles: string[]; examenes?: string[];
+  resultados: Record<string, number>; resultadosTexto?: Record<string, string>;
+  detalles?: Record<string, { nombre: string; unidad?: string; ref?: string; metodo?: string; equipo?: string; obs?: string; externo?: string }>;
+  validacion?: { por: string; fecha: string; registro?: string };
+  publicada?: string;
+  /** Hubo rectificaciones: se usa la versión vigente y se marca en la gráfica. */
+  rectificado?: number;
+  /** La orden está en revisión por una rectificación: se muestra la última versión liberada. */
+  enRectificacion?: boolean;
+  sucursalId?: string;
+};
+export type EventoClinicoLab = { fecha: string; tipo: "Medicamento" | "Suspensión" | "Receta" | "Diagnóstico"; texto: string };
 
 /* ---------- Entrega de turno del laboratorio ---------- */
 export const KEY_LAB_ENTREGAS = "gb_lab_entregas";
