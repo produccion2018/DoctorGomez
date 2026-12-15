@@ -7,14 +7,207 @@
  */
 export const KEY_ESTUDIOS_DX = "gb_estudios_dx";
 
-export type TipoEstudioDx = "MAPA" | "ECG" | "Holter" | "Ecocardiograma" | "Otro";
+/** Modalidades diagnósticas. Cada una tiene su espacio, su plantilla de informe y sus estadísticas. */
+export type TipoEstudioDx = "ECG" | "Holter" | "MAPA" | "Presurometria" | "MDPA" | "Radiografia" | "Tomografia" | "Resonancia" | "Ecocardiograma" | "Otro";
 
 export const TIPOS_ESTUDIO_DX: { id: TipoEstudioDx; corto: string; nombre: string; descripcion: string; disponible: boolean; color: string }[] = [
-  { id: "MAPA", corto: "MAPA", nombre: "Monitoreo Ambulatorio de la Presión Arterial", descripcion: "Presión arterial de 24 horas: gráfica, mediciones, promedios día/noche e informe.", disponible: true, color: "from-[#1E3A8A] to-[#3B5BC0]" },
-  { id: "ECG", corto: "ECG", nombre: "Electrocardiograma", descripcion: "Trazado e informe del electrocardiograma.", disponible: false, color: "from-pink-500 to-rose-600" },
-  { id: "Holter", corto: "Holter", nombre: "Holter cardíaco", descripcion: "Registro del ritmo cardíaco de 24 a 48 horas.", disponible: false, color: "from-violet-500 to-indigo-600" },
-  { id: "Ecocardiograma", corto: "Eco", nombre: "Ecocardiograma", descripcion: "Imágenes, mediciones e informe del ecocardiograma.", disponible: false, color: "from-cyan-500 to-sky-700" },
+  { id: "ECG", corto: "ECG", nombre: "Electrocardiograma", descripcion: "Trazado de 12 derivaciones e informe estructurado.", disponible: true, color: "from-pink-500 to-rose-600" },
+  { id: "Holter", corto: "Holter", nombre: "Holter cardíaco", descripcion: "Registro del ritmo de 24 a 48 horas: arritmias, cargas y pausas.", disponible: true, color: "from-violet-500 to-indigo-600" },
+  { id: "MAPA", corto: "MAPA", nombre: "Monitoreo ambulatorio de presión arterial", descripcion: "Presión arterial de 24 horas: gráfica, promedios día/noche e informe.", disponible: true, color: "from-[#1E3A8A] to-[#3B5BC0]" },
+  { id: "Presurometria", corto: "Presurometría", nombre: "Presurometría", descripcion: "Serie de tomas en consultorio según el protocolo institucional.", disponible: true, color: "from-sky-500 to-blue-700" },
+  { id: "MDPA", corto: "MDPA", nombre: "Monitoreo domiciliario de presión arterial", descripcion: "Tomas en casa (portal del paciente o carga del profesional).", disponible: true, color: "from-emerald-500 to-teal-700" },
+  { id: "Radiografia", corto: "Rx", nombre: "Radiografías", descripcion: "Imágenes radiográficas e informe por región y proyección.", disponible: true, color: "from-slate-500 to-slate-700" },
+  { id: "Tomografia", corto: "TC", nombre: "Tomografías computarizadas", descripcion: "Protocolo, contraste y hallazgos por región.", disponible: true, color: "from-amber-500 to-orange-600" },
+  { id: "Resonancia", corto: "RM", nombre: "Resonancias magnéticas", descripcion: "Secuencias, contraste y hallazgos.", disponible: true, color: "from-fuchsia-500 to-purple-700" },
+  { id: "Ecocardiograma", corto: "Eco", nombre: "Ecocardiografía", descripcion: "Transtorácico, transesofágico y de estrés: función, válvulas y Doppler.", disponible: true, color: "from-cyan-500 to-sky-700" },
+  { id: "Otro", corto: "Otros", nombre: "Otros estudios diagnósticos", descripcion: "Ergometría, espirometría, ecografía, Doppler, EEG y más.", disponible: true, color: "from-zinc-500 to-zinc-700" },
 ];
+
+/* ───────────── Plantillas de informe por modalidad ───────────── */
+export type CampoInforme = {
+  id: string; label: string;
+  tipo: "texto" | "largo" | "numero" | "opcion" | "fechahora";
+  unidad?: string; opciones?: string[];
+  /** Intervalo de referencia por defecto (lo puede ajustar el profesional): solo para graficar y marcar, nunca para diagnosticar. */
+  ref?: { min?: number; max?: number };
+  grupo?: string;
+  /** Se calcula solo (por ejemplo, con las lecturas del MAPA); el profesional lo puede revisar. */
+  calculado?: boolean;
+};
+const comunes = (extra: CampoInforme[] = []): CampoInforme[] => [
+  ...extra,
+  { id: "hallazgos", label: "Hallazgos adicionales", tipo: "largo", grupo: "Conclusión" },
+  { id: "conclusion", label: "Conclusión diagnóstica", tipo: "largo", grupo: "Conclusión" },
+];
+const imagen = (extra: CampoInforme[]): CampoInforme[] => [
+  { id: "region", label: "Región anatómica", tipo: "texto", grupo: "Estudio" },
+  { id: "indicacion", label: "Indicación clínica", tipo: "largo", grupo: "Estudio" },
+  { id: "tecnica", label: "Técnica", tipo: "texto", grupo: "Estudio" },
+  ...extra,
+  { id: "hallazgos", label: "Hallazgos", tipo: "largo", grupo: "Hallazgos" },
+  { id: "comparacion", label: "Comparación con estudios previos", tipo: "largo", grupo: "Hallazgos" },
+  { id: "conclusion", label: "Impresión diagnóstica", tipo: "largo", grupo: "Conclusión" },
+  { id: "recomendaciones", label: "Recomendaciones", tipo: "largo", grupo: "Conclusión" },
+];
+const SI_NO = ["No", "Sí"];
+export const PLANTILLAS: Record<TipoEstudioDx, { subtipos?: string[]; campos: CampoInforme[] }> = {
+  ECG: {
+    campos: comunes([
+      { id: "fechaHora", label: "Fecha y hora", tipo: "fechahora", grupo: "Estudio" },
+      { id: "indicacion", label: "Indicación clínica", tipo: "largo", grupo: "Estudio" },
+      { id: "ritmo", label: "Ritmo", tipo: "opcion", opciones: ["Sinusal", "Fibrilación auricular", "Flutter auricular", "Taquicardia supraventricular", "Ritmo de la unión", "Marcapasos", "Otro"], grupo: "Ritmo y frecuencia" },
+      { id: "fc", label: "Frecuencia cardíaca", tipo: "numero", unidad: "lpm", ref: { min: 60, max: 100 }, grupo: "Ritmo y frecuencia" },
+      { id: "eje", label: "Eje eléctrico", tipo: "numero", unidad: "°", ref: { min: -30, max: 90 }, grupo: "Ritmo y frecuencia" },
+      { id: "pr", label: "Intervalo PR", tipo: "numero", unidad: "ms", ref: { min: 120, max: 200 }, grupo: "Intervalos" },
+      { id: "qrs", label: "Duración del QRS", tipo: "numero", unidad: "ms", ref: { max: 120 }, grupo: "Intervalos" },
+      { id: "qt", label: "QT", tipo: "numero", unidad: "ms", grupo: "Intervalos" },
+      { id: "qtc", label: "QTc", tipo: "numero", unidad: "ms", grupo: "Intervalos" },
+      { id: "conduccionAV", label: "Conducción auriculoventricular", tipo: "opcion", opciones: ["Normal", "BAV de primer grado", "BAV de segundo grado Mobitz I", "BAV de segundo grado Mobitz II", "BAV de tercer grado"], grupo: "Conducción" },
+      { id: "conduccionIV", label: "Conducción intraventricular", tipo: "opcion", opciones: ["Normal", "Bloqueo de rama derecha", "Bloqueo de rama izquierda", "Hemibloqueo anterior izquierdo", "Hemibloqueo posterior izquierdo", "Trastorno inespecífico"], grupo: "Conducción" },
+      { id: "progresionR", label: "Progresión de la onda R", tipo: "opcion", opciones: ["Normal", "Pobre progresión", "Otra"], grupo: "Repolarización" },
+      { id: "st", label: "Segmento ST", tipo: "texto", grupo: "Repolarización" },
+      { id: "ondasT", label: "Ondas T", tipo: "texto", grupo: "Repolarización" },
+      { id: "arritmias", label: "Arritmias", tipo: "largo", grupo: "Repolarización" },
+      { id: "comparacion", label: "Comparación con ECG previos", tipo: "largo", grupo: "Conclusión" },
+    ]),
+  },
+  Holter: {
+    campos: comunes([
+      { id: "duracion", label: "Duración del registro", tipo: "numero", unidad: "h", grupo: "Registro" },
+      { id: "analizable", label: "Tiempo analizable", tipo: "numero", unidad: "h", grupo: "Registro" },
+      { id: "calidad", label: "Calidad técnica", tipo: "opcion", opciones: ["Buena", "Aceptable", "Deficiente"], grupo: "Registro" },
+      { id: "ritmo", label: "Ritmo predominante", tipo: "texto", grupo: "Ritmo" },
+      { id: "fcMin", label: "FC mínima", tipo: "numero", unidad: "lpm", grupo: "Ritmo" },
+      { id: "fcMedia", label: "FC media", tipo: "numero", unidad: "lpm", grupo: "Ritmo" },
+      { id: "fcMax", label: "FC máxima", tipo: "numero", unidad: "lpm", grupo: "Ritmo" },
+      { id: "esv", label: "Extrasístoles supraventriculares", tipo: "numero", unidad: "n", grupo: "Arritmias" },
+      { id: "ev", label: "Extrasístoles ventriculares", tipo: "numero", unidad: "n", grupo: "Arritmias" },
+      { id: "cargaEV", label: "Carga de extrasístoles ventriculares", tipo: "numero", unidad: "%", grupo: "Arritmias" },
+      { id: "tsv", label: "Taquicardias supraventriculares", tipo: "texto", grupo: "Arritmias" },
+      { id: "tv", label: "Taquicardias ventriculares", tipo: "texto", grupo: "Arritmias" },
+      { id: "fa", label: "Fibrilación / flutter auricular", tipo: "opcion", opciones: ["No", "Paroxística", "Persistente durante el registro", "Flutter"], grupo: "Arritmias" },
+      { id: "cargaFA", label: "Carga de fibrilación auricular", tipo: "numero", unidad: "%", grupo: "Arritmias" },
+      { id: "pausas", label: "Pausas registradas", tipo: "numero", unidad: "n", grupo: "Pausas y bloqueos" },
+      { id: "pausaMax", label: "Pausa más larga", tipo: "numero", unidad: "s", grupo: "Pausas y bloqueos" },
+      { id: "bav", label: "Bloqueos auriculoventriculares", tipo: "texto", grupo: "Pausas y bloqueos" },
+      { id: "correlacion", label: "Correlación síntomas–ritmo", tipo: "largo", grupo: "Pausas y bloqueos" },
+    ]),
+  },
+  MAPA: {
+    campos: comunes([
+      { id: "duracion", label: "Duración del registro", tipo: "numero", unidad: "h", calculado: true, grupo: "Registro" },
+      { id: "nMed", label: "Número de mediciones", tipo: "numero", unidad: "n", calculado: true, grupo: "Registro" },
+      { id: "pctValidas", label: "Mediciones válidas", tipo: "numero", unidad: "%", calculado: true, grupo: "Registro" },
+      { id: "calidad", label: "Calidad técnica", tipo: "opcion", opciones: ["Adecuada", "Limitada", "Insuficiente"], grupo: "Registro" },
+      { id: "sueno", label: "Horario real de sueño y vigilia", tipo: "texto", calculado: true, grupo: "Registro" },
+      { id: "pas24", label: "PAS 24 h", tipo: "numero", unidad: "mmHg", calculado: true, ref: { max: 130 }, grupo: "Promedios" },
+      { id: "pad24", label: "PAD 24 h", tipo: "numero", unidad: "mmHg", calculado: true, ref: { max: 80 }, grupo: "Promedios" },
+      { id: "pasDia", label: "PAS diurna", tipo: "numero", unidad: "mmHg", calculado: true, ref: { max: 135 }, grupo: "Promedios" },
+      { id: "padDia", label: "PAD diurna", tipo: "numero", unidad: "mmHg", calculado: true, ref: { max: 85 }, grupo: "Promedios" },
+      { id: "pasNoche", label: "PAS nocturna", tipo: "numero", unidad: "mmHg", calculado: true, ref: { max: 120 }, grupo: "Promedios" },
+      { id: "padNoche", label: "PAD nocturna", tipo: "numero", unidad: "mmHg", calculado: true, ref: { max: 70 }, grupo: "Promedios" },
+      { id: "fc24", label: "FC promedio", tipo: "numero", unidad: "lpm", calculado: true, grupo: "Promedios" },
+      { id: "descenso", label: "Descenso nocturno de la PAS", tipo: "numero", unidad: "%", calculado: true, ref: { min: 10, max: 20 }, grupo: "Patrón" },
+      { id: "patron", label: "Patrón circadiano", tipo: "texto", calculado: true, grupo: "Patrón" },
+      { id: "hipotension", label: "Episodios de hipotensión", tipo: "texto", grupo: "Patrón" },
+    ]),
+  },
+  Presurometria: {
+    campos: comunes([
+      { id: "posicion", label: "Posición corporal (habitual)", tipo: "opcion", opciones: ["Sentado", "Acostado", "De pie", "Variable"], grupo: "Protocolo" },
+      { id: "brazo", label: "Brazo utilizado", tipo: "opcion", opciones: ["Derecho", "Izquierdo", "Ambos"], grupo: "Protocolo" },
+      { id: "condiciones", label: "Condiciones de medición", tipo: "texto", grupo: "Protocolo" },
+      { id: "tratamiento", label: "Tratamiento antihipertensivo registrado", tipo: "texto", grupo: "Protocolo" },
+      { id: "pasProm", label: "PAS promedio", tipo: "numero", unidad: "mmHg", calculado: true, grupo: "Promedios" },
+      { id: "padProm", label: "PAD promedio", tipo: "numero", unidad: "mmHg", calculado: true, grupo: "Promedios" },
+      { id: "fcProm", label: "FC promedio", tipo: "numero", unidad: "lpm", calculado: true, grupo: "Promedios" },
+      { id: "observaciones", label: "Observaciones", tipo: "largo", grupo: "Promedios" },
+    ]),
+  },
+  MDPA: { campos: comunes([]) },
+  Radiografia: { campos: imagen([{ id: "proyeccion", label: "Proyección", tipo: "texto", grupo: "Estudio" }, { id: "calidad", label: "Calidad del estudio", tipo: "opcion", opciones: ["Adecuada", "Limitada", "Inadecuada"], grupo: "Estudio" }]) },
+  Tomografia: {
+    campos: imagen([
+      { id: "contraste", label: "Uso de contraste", tipo: "opcion", opciones: ["Sin contraste", "Con contraste endovenoso", "Con contraste oral", "Simple y contrastada"], grupo: "Estudio" },
+      { id: "protocolo", label: "Protocolo", tipo: "texto", grupo: "Estudio" },
+      { id: "incidentales", label: "Hallazgos incidentales", tipo: "largo", grupo: "Hallazgos" },
+    ]),
+  },
+  Resonancia: {
+    campos: imagen([
+      { id: "secuencias", label: "Secuencias realizadas", tipo: "texto", grupo: "Estudio" },
+      { id: "contraste", label: "Contraste", tipo: "opcion", opciones: ["Sin contraste", "Con gadolinio"], grupo: "Estudio" },
+      { id: "calidad", label: "Calidad técnica", tipo: "opcion", opciones: ["Adecuada", "Limitada", "Inadecuada"], grupo: "Estudio" },
+    ]),
+  },
+  Ecocardiograma: {
+    subtipos: ["Transtorácico", "Transesofágico", "De estrés"],
+    campos: comunes([
+      { id: "indicacion", label: "Indicación clínica", tipo: "largo", grupo: "Estudio" },
+      { id: "ventana", label: "Calidad de la ventana acústica", tipo: "opcion", opciones: ["Buena", "Regular", "Deficiente"], grupo: "Estudio" },
+      { id: "fevi", label: "FEVI", tipo: "numero", unidad: "%", grupo: "Función sistólica VI" },
+      { id: "metodoFevi", label: "Método de la FEVI", tipo: "opcion", opciones: ["Simpson biplano", "Teichholz", "3D", "Visual"], grupo: "Función sistólica VI" },
+      { id: "vtdvi", label: "Volumen telediastólico VI", tipo: "numero", unidad: "ml", grupo: "Función sistólica VI" },
+      { id: "vtsvi", label: "Volumen telesistólico VI", tipo: "numero", unidad: "ml", grupo: "Función sistólica VI" },
+      { id: "ddvi", label: "Diámetro diastólico VI", tipo: "numero", unidad: "mm", grupo: "Función sistólica VI" },
+      { id: "septum", label: "Septum interventricular", tipo: "numero", unidad: "mm", grupo: "Función sistólica VI" },
+      { id: "relEA", label: "Relación E/A", tipo: "numero", grupo: "Función diastólica" },
+      { id: "relEe", label: "Relación E/e′ promedio", tipo: "numero", grupo: "Función diastólica" },
+      { id: "volAI", label: "Volumen indexado de la AI", tipo: "numero", unidad: "ml/m²", grupo: "Función diastólica" },
+      { id: "diastolica", label: "Función diastólica", tipo: "opcion", opciones: ["Normal", "Disfunción grado I", "Disfunción grado II", "Disfunción grado III", "Indeterminada"], grupo: "Función diastólica" },
+      { id: "tapse", label: "TAPSE", tipo: "numero", unidad: "mm", grupo: "Ventrículo derecho" },
+      { id: "sPrimaVD", label: "Onda S′ tricuspídea", tipo: "numero", unidad: "cm/s", grupo: "Ventrículo derecho" },
+      { id: "psap", label: "PSAP estimada", tipo: "numero", unidad: "mmHg", grupo: "Ventrículo derecho" },
+      { id: "gradMaxAo", label: "Gradiente máximo aórtico", tipo: "numero", unidad: "mmHg", grupo: "Válvulas y Doppler" },
+      { id: "gradMedAo", label: "Gradiente medio aórtico", tipo: "numero", unidad: "mmHg", grupo: "Válvulas y Doppler" },
+      { id: "areaAo", label: "Área valvular aórtica", tipo: "numero", unidad: "cm²", grupo: "Válvulas y Doppler" },
+      { id: "valvulas", label: "Evaluación valvular", tipo: "largo", grupo: "Válvulas y Doppler" },
+      { id: "pericardio", label: "Pericardio", tipo: "texto", grupo: "Válvulas y Doppler" },
+    ]),
+  },
+  Otro: {
+    subtipos: ["Ergometría", "Espirometría", "Ecografía general", "Doppler vascular", "Endoscopia", "Electroencefalograma", "Polisomnografía", "Medicina nuclear", "Otro"],
+    campos: [
+      { id: "indicacion", label: "Indicación clínica", tipo: "largo", grupo: "Estudio" },
+      { id: "tecnica", label: "Técnica / protocolo", tipo: "texto", grupo: "Estudio" },
+      { id: "hallazgos", label: "Hallazgos", tipo: "largo", grupo: "Hallazgos" },
+      { id: "conclusion", label: "Conclusión diagnóstica", tipo: "largo", grupo: "Conclusión" },
+      { id: "recomendaciones", label: "Recomendaciones", tipo: "largo", grupo: "Conclusión" },
+    ],
+  },
+};
+
+/* ───────────── Estado del informe ───────────── */
+export const ESTADOS_ESTUDIO = ["Pendiente de informe", "En elaboración", "En revisión", "Informado", "Anulado"] as const;
+export type EstadoEstudio = (typeof ESTADOS_ESTUDIO)[number];
+export const PRIORIDADES_ESTUDIO = ["Rutina", "Prioritario", "Urgente"] as const;
+/** Estado efectivo (los estudios cargados antes de este cambio no traen estado: se deduce). */
+export function estadoEstudio(e: EstudioDx): EstadoEstudio {
+  if (e.anulado) return "Anulado";
+  if (e.estado) return e.estado;
+  return e.informe?.trim() && e.informadoPor ? "Informado" : "Pendiente de informe";
+}
+/** Identificador único e imprimible del informe. */
+export const codigoInforme = (e: EstudioDx) => `EST-${e.id.replace(/[^A-Za-z0-9]/g, "").slice(-10).toUpperCase()}`;
+/** Texto del informe (para la historia clínica, el portal y el PDF) armado con los campos de la plantilla. */
+export function textoInforme(e: { tipo: TipoEstudioDx; campos?: Record<string, string> | undefined; extra?: { nombre: string; valor: string; unidad?: string | undefined }[] | undefined; informe?: string | undefined }): string {
+  const pl = PLANTILLAS[e.tipo];
+  if (!e.campos || !Object.keys(e.campos).length) return e.informe ?? "";
+  const linea = (c: CampoInforme) => { const v = e.campos?.[c.id]?.trim(); return v ? `${c.label}: ${v}${c.unidad && c.tipo === "numero" ? ` ${c.unidad}` : ""}` : ""; };
+  const cuerpo = pl.campos.filter((c) => c.id !== "conclusion").map(linea).filter(Boolean);
+  const extra = (e.extra ?? []).filter((x) => x.nombre && x.valor).map((x) => `${x.nombre}: ${x.valor}${x.unidad ? ` ${x.unidad}` : ""}`);
+  const concl = e.campos["conclusion"]?.trim();
+  return [...cuerpo, ...extra, concl ? `Conclusión: ${concl}` : ""].filter(Boolean).join("\n");
+}
+/** Número de un campo (acepta coma decimal). */
+export const numCampo = (v: string | undefined) => { if (v === undefined) return undefined; const n = Number(String(v).replace(",", ".").trim()); return String(v).trim() !== "" && Number.isFinite(n) ? n : undefined; };
+
+export type ArchivoEstudio = { id: string; nombre: string; tipo: string };
+export type VersionEstudio = { version: number; campos?: Record<string, string>; extra?: { nombre: string; valor: string; unidad?: string }[]; informe?: string; firmado?: FirmaEstudio; fecha: string; por: string; motivo: string };
+export type FirmaEstudio = { id: string; nombre: string; especialidad?: string; matricula?: string; fecha: string };
+/** Plantilla personal de texto de un profesional (frases para rellenar el informe). */
+export const KEY_ESTUDIOS_PLANTILLAS = "gb_estudios_plantillas";
+export type PlantillaPersonal = { id: string; tipo: TipoEstudioDx; nombre: string; campos: Record<string, string>; por?: string; porId?: string; refs?: Record<string, { min?: number; max?: number }> };
 
 /** Una medición del MAPA. La hora va en hora local de la clínica, sin zona: "YYYY-MM-DDTHH:mm". */
 export type LecturaMapa = {
@@ -60,6 +253,30 @@ export type EstudioDx = {
   /** Los estudios no se borran: se anulan con motivo y quedan en la auditoría. */
   anulado?: { por: string; fecha: string; motivo: string };
   auditoria: { fecha: string; por: string; accion: string }[];
+  /* ── Centro de estudios ── */
+  estado?: EstadoEstudio;
+  prioridad?: (typeof PRIORIDADES_ESTUDIO)[number];
+  /** Variante dentro de la modalidad (ecocardiograma transtorácico, ergometría…). */
+  subtipo?: string;
+  /** Informe estructurado según la plantilla de la modalidad. */
+  campos?: Record<string, string>;
+  /** Mediciones adicionales (nuevas sin tocar la estructura): también se pueden graficar. */
+  extra?: { nombre: string; valor: string; unidad?: string }[];
+  /** Archivos del estudio (los originales quedan intactos en los documentos del paciente). */
+  archivos?: ArchivoEstudio[];
+  /** Firma del profesional (la pone el servidor; solo profesionales clínicos). */
+  firmado?: FirmaEstudio;
+  version?: number;
+  versiones?: VersionEstudio[];
+  adendas?: { texto: string; por: string; fecha: string }[];
+  /** Publicado en el portal del paciente (solo informes firmados). */
+  publicado?: { por: string; fecha: string };
+  /** Hallazgo crítico validado por el profesional y su comunicación. */
+  critico?: { texto: string; por: string; fecha: string; comunicado?: { a: string; medio: string; por: string; fecha: string } };
+  /** Solo viaja al servidor: pide una nueva versión de un informe firmado. */
+  nuevaVersion?: { motivo: string };
+  /** Mediciones de presurometría en consultorio. */
+  mediciones?: { t: string; s: number; d: number; fc?: number; posicion?: string; brazo?: string; condiciones?: string; sintomas?: string }[];
 };
 
 export const esMapa = (e: EstudioDx): e is EstudioDx & { datos: DatosMapa } => e.tipo === "MAPA" && Array.isArray((e.datos as DatosMapa).lecturas);
@@ -350,4 +567,27 @@ export function htmlInformeMapa(e: EstudioDx & { datos: DatosMapa }, opciones: {
 <div class="firme"><div>${opciones.firma ? `<img src="${opciones.firma}"><br>` : ""}${esc(e.informadoPor?.nombre ?? e.solicitadoPor ?? "")}${e.informadoPor ? `<br><span class="m">${new Date(e.informadoPor.fecha).toLocaleDateString("es-CO")}</span>` : ""}</div></div>
 <h2>Registro de mediciones</h2><div class="cols">${[0, 1, 2].map((k) => { const parte = a.ordenadas.filter((_, i) => i % 3 === k); return `<table><tr><th>Hora</th><th>PA</th><th>FC</th></tr>${parte.map((l) => `<tr class="${l.excluida ? "x" : ""}"><td>${horaDe(l.t)}${esNocturna(l.t, m.dormir, m.despertar) ? " ☾" : ""}</td><td>${l.s}/${l.d}</td><td>${l.fc ?? "—"}</td></tr>`).join("")}</table>`; }).join("")}</div>
 <script>setTimeout(()=>window.print(),400)</script></body></html>`;
+}
+
+/** Campos calculados del MAPA a partir de las lecturas (el profesional los revisa antes de firmar). */
+export function camposMapa(m: DatosMapa): Record<string, string> {
+  const a = analizarMapa(m);
+  const horas = a.inicio && a.fin ? Math.round(((Date.parse(`${a.fin}:00`) - Date.parse(`${a.inicio}:00`)) / 3600000) * 10) / 10 : undefined;
+  const r: Record<string, string | number | undefined> = {
+    duracion: horas, nMed: a.ordenadas.length, pctValidas: a.ordenadas.length ? Math.round((a.validas.length / a.ordenadas.length) * 1000) / 10 : undefined,
+    sueno: `${m.dormir} a ${m.despertar}`,
+    pas24: a.h24.n ? a.h24.s : undefined, pad24: a.h24.n ? a.h24.d : undefined, pasDia: a.dia.n ? a.dia.s : undefined, padDia: a.dia.n ? a.dia.d : undefined,
+    pasNoche: a.noche.n ? a.noche.s : undefined, padNoche: a.noche.n ? a.noche.d : undefined, fc24: a.h24.fc ?? undefined,
+    descenso: a.caidaS ?? undefined, patron: a.patron?.nombre,
+  };
+  return Object.fromEntries(Object.entries(r).filter(([, v]) => v !== undefined && v !== "").map(([k, v]) => [k, String(v)]));
+}
+/** Fórmula visible del descenso nocturno. */
+export const FORMULA_DESCENSO = "Descenso nocturno (%) = (PAS diurna − PAS nocturna) / PAS diurna × 100";
+/** Promedios de la presurometría (solo con mediciones cargadas). */
+export function camposPresurometria(ms: NonNullable<EstudioDx["mediciones"]>): Record<string, string> {
+  if (!ms.length) return {};
+  const r1 = (x: number) => String(Math.round(x * 10) / 10);
+  const fcs = ms.map((m) => m.fc).filter((x): x is number => typeof x === "number");
+  return { pasProm: r1(ms.reduce((a, m) => a + m.s, 0) / ms.length), padProm: r1(ms.reduce((a, m) => a + m.d, 0) / ms.length), ...(fcs.length ? { fcProm: r1(fcs.reduce((a, b) => a + b, 0) / fcs.length) } : {}) };
 }

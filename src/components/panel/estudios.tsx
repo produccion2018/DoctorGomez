@@ -3,12 +3,13 @@ import type { LucideIcon } from "lucide-react";
 import { Trash2, Sparkles, Loader2, Printer, Upload, Activity, PenLine, X, Ban, CalendarCheck, Check, Clock, FileText, HeartPulse, Lock, Pencil, Plus, ScanLine, Search, TrendingDown, ChevronRight, FileSpreadsheet, Paperclip, Moon, Sun, Gauge } from "lucide-react";
 import { KEY_MDPA, PROTOCOLO_ESTANDAR, MOMENTOS_MDPA, CRITERIOS_MDPA, GUIAS_MDPA, GUIA_POR_DEFECTO, type GuiaMdpa, PATRON_NOCTURNO, AVISO_IA, analizar, type MonitoreoMdpa, type ProtocoloMdpa } from "@/lib/mdpa";
 import { Svg, svgSerie, svgMomentos, svgDiario, htmlInformeMdpa, GuiaMedicion } from "@/components/mdpa";
-import { KEY_ESTUDIOS_DX, TIPOS_ESTUDIO_DX, CRITERIOS_MAPA, analizarMapa, esMapa, esNocturna, horaDe, lecturasDeTabla, lecturasDeTexto, svgMapa, htmlInformeMapa, type EstudioDx, type DatosMapa, type LecturaMapa, type TipoEstudioDx } from "@/lib/estudios";
+import { estadoEstudio, textoInforme, codigoInforme, KEY_ESTUDIOS_DX, TIPOS_ESTUDIO_DX, CRITERIOS_MAPA, analizarMapa, esMapa, esNocturna, horaDe, lecturasDeTabla, lecturasDeTexto, svgMapa, htmlInformeMapa, type EstudioDx, type DatosMapa, type LecturaMapa, type TipoEstudioDx } from "@/lib/estudios";
 import { toast } from "sonner";
 import { confirmar as preguntar } from "@/components/confirmar";
 import { Button } from "@/components/ui/button";
-import { borrarDeColeccion, hora12, useDato, nuevoId, subirDocumento, abrirDocumento, nombrePropio, KEY_FIRMAS, KEY_EVOLUCIONES, type Evolucion, type SessionUser } from "@/lib/auth-local";
-import { Campo, Kpi, LogFn, Modal, PacienteHC, Seccion, Turno, Vacio, datosMedico, estadoPanel, fechaCorta, fechaHora, fechaLarga, hoy, imprimirHtml, inp, nombreCorto, norm, puede, usePacientesClinica } from "./comun";
+import { borrarDeColeccion, hora12, useDato, nuevoId, subirDocumento, abrirDocumento, nombrePropio, KEY_FIRMAS, KEY_EVOLUCIONES, KEY_PADRON, type PacienteClinica, type Evolucion, type SessionUser } from "@/lib/auth-local";
+import { Campo, Kpi, LogFn, Modal, PacienteHC, Seccion, Turno, Vacio, datosMedico, estadoPanel, irASeccion, fechaCorta, fechaHora, fechaLarga, hoy, imprimirHtml, inp, nombreCorto, norm, puede, usePacientesClinica } from "./comun";
+import { CentroEstudios, imprimirInforme } from "./estudios-centro";
 
 
 /* ---------- Historia clínica · pestaña «Estudios» (MAPA y los estudios que se integren después) ---------- */
@@ -18,126 +19,72 @@ const TONO_RES: Record<"verde" | "ambar" | "rojo" | "azul", string> = {
   rojo: "bg-rose-50 text-rose-800 ring-rose-200 dark:bg-rose-500/10 dark:text-rose-200 dark:ring-rose-500/30",
   azul: "bg-[#EEF2FB] text-[#1E3A8A] ring-[#DBE4FB] dark:bg-white/10 dark:text-sky-200 dark:ring-white/15",
 };
-const ICONO_ESTUDIO: Record<TipoEstudioDx, LucideIcon> = { MAPA: Activity, ECG: HeartPulse, Holter: HeartPulse, Ecocardiograma: ScanLine, Otro: FileText };
+const ICONO_ESTUDIO: Record<TipoEstudioDx, LucideIcon> = { MAPA: Activity, ECG: HeartPulse, Holter: HeartPulse, Ecocardiograma: ScanLine, Otro: FileText, Presurometria: Gauge, MDPA: HeartPulse, Radiografia: ScanLine, Tomografia: ScanLine, Resonancia: ScanLine };
 const fdhMapa = (t: string) => `${new Date(`${t.slice(0, 10)}T12:00:00`).toLocaleDateString("es-CO", { day: "2-digit", month: "short" })} · ${hora12(horaDe(t))}`;
 
 export function EstudiosHC({ p, user, log, soloLectura }: { p: PacienteHC; user: SessionUser; log: LogFn; soloLectura: boolean }) {
-  const [todos, setTodos] = useDato<EstudioDx[]>(KEY_ESTUDIOS_DX, []);
-  const [firmas] = useDato<Record<string, string>>(KEY_FIRMAS, {});
+  const [todos] = useDato<EstudioDx[]>(KEY_ESTUDIOS_DX, []);
+  const [padron] = useDato<PacienteClinica[]>(KEY_PADRON, []);
   const delPaciente = todos
-    .filter((e) => !e.anulado && (e.pacienteId === p.id || (!!p.portalId && e.pacienteId === p.portalId)))
+    .filter((e) => e.pacienteId === p.id || (!!p.portalId && e.pacienteId === p.portalId))
     .sort((a, b) => b.fecha.localeCompare(a.fecha) || b.creado.localeCompare(a.creado));
-  const [tipo, setTipo] = useState<TipoEstudioDx>("MAPA");
-  const [selId, setSelId] = useState<string | null>(null);
-  const [cargar, setCargar] = useState(false);
+  // Hasta que el usuario elija, se muestra la modalidad del estudio más reciente (los datos llegan después del primer render)
+  const [tipoSel, setTipo] = useState<TipoEstudioDx | null>(null);
+  const tipo: TipoEstudioDx = tipoSel ?? delPaciente.find((e) => !e.anulado && e.tipo !== "MDPA")?.tipo ?? "ECG";
   const deTipo = delPaciente.filter((e) => e.tipo === tipo);
-  const sel = deTipo.find((e) => e.id === selId) ?? deTipo[0] ?? null;
-  const puede = !soloLectura;
-
-  const cambiar = (id: string, patch: (e: EstudioDx) => Partial<EstudioDx>, accion: string) => {
-    const ahora = new Date().toISOString();
-    setTodos((l) => l.map((e) => (e.id === id ? { ...e, ...patch(e), auditoria: [...(e.auditoria ?? []), { fecha: ahora, por: user.nombre, accion }] } : e)));
-    log(accion, `${p.nombre} · ${tipo}`);
-  };
-  const botonCargar = (
-    <button type="button" onClick={() => setCargar(true)} className="inline-flex items-center gap-1.5 rounded-xl bg-[#1E3A8A] px-4 py-2.5 text-xs font-semibold text-white shadow-sm transition hover:bg-[#172E6E]">
-      <Upload className="size-4" /> Cargar MAPA
-    </button>
-  );
-
+  const [selId, setSelId] = useState<string | null>(null);
+  const sel = deTipo.find((e) => e.id === selId) ?? deTipo.find((e) => !e.anulado) ?? null;
+  // Misma fuente de datos que el centro de estudios: desde aquí se abre el expediente y desde allá se vuelve a la historia
+  const irAEstudios = (t: TipoEstudioDx, id?: string) => { estadoPanel.estudioInicial = id ? { tipo: t, id } : { tipo: t }; irASeccion("estudios"); log("Historia clínica → Estudios", `${p.nombre} · ${t}`); };
   return (
     <div className="min-w-0 space-y-5">
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        {TIPOS_ESTUDIO_DX.map((t) => {
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+        {TIPOS_ESTUDIO_DX.filter((t) => t.id !== "MDPA").map((t) => {
           const Icono = ICONO_ESTUDIO[t.id];
-          const n = delPaciente.filter((e) => e.tipo === t.id).length;
+          const n = delPaciente.filter((e) => e.tipo === t.id && !e.anulado).length;
           const activo = t.id === tipo;
           return (
-            <button key={t.id} type="button" disabled={!t.disponible} onClick={() => { setTipo(t.id); setSelId(null); }} title={t.disponible ? t.descripcion : `${t.nombre}: se integra próximamente`}
-              className={`pn-card pn-up relative flex items-center gap-3 overflow-hidden p-4 text-left transition disabled:cursor-not-allowed disabled:opacity-60 ${activo ? "border-[#1E3A8A]/45 ring-2 ring-[#1E3A8A]/25" : "enabled:hover:border-[#1E3A8A]/30"}`}>
-              <span className={`grid size-11 shrink-0 place-items-center rounded-xl bg-gradient-to-br text-white shadow-sm ${t.color}`}><Icono className="size-5" /></span>
-              <span className="min-w-0 flex-1">
-                <span className="block font-semibold">{t.corto}</span>
-                <span className="block truncate text-xs text-muted-foreground">{t.nombre}</span>
-              </span>
-              {t.disponible
-                ? <span className="rounded-full bg-secondary px-2 py-0.5 text-xs font-semibold tabular-nums">{n}</span>
-                : <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600 dark:bg-white/10 dark:text-slate-300">Próximamente</span>}
+            <button key={t.id} type="button" onClick={() => { setTipo(t.id); setSelId(null); }} title={t.descripcion}
+              className={`pn-card pn-up relative flex items-center gap-3 overflow-hidden p-3 text-left transition ${activo ? "border-[#1E3A8A]/45 ring-2 ring-[#1E3A8A]/25" : "hover:border-[#1E3A8A]/30"}`}>
+              <span className={`grid size-9 shrink-0 place-items-center rounded-xl bg-gradient-to-br text-white shadow-sm ${t.color}`}><Icono className="size-4" /></span>
+              <span className="min-w-0 flex-1"><span className="block text-sm font-semibold">{t.corto}</span></span>
+              <span className="rounded-full bg-secondary px-2 py-0.5 text-xs font-semibold tabular-nums">{n}</span>
             </button>
           );
         })}
       </div>
-
-      {tipo === "MAPA" && (
-        <Seccion
-          icon={Activity}
-          titulo="Monitoreo Ambulatorio de la Presión Arterial (MAPA)"
-          sub={deTipo.length ? `${deTipo.length} ${deTipo.length === 1 ? "estudio" : "estudios"} · el más reciente primero` : "Presión arterial de 24 horas"}
-          acciones={puede && deTipo.length ? botonCargar : undefined}
-        >
-          {!deTipo.length ? (
-            <Vacio icon={Activity} titulo="Todavía no hay estudios disponibles" texto="Este paciente no tiene un MAPA registrado. Cuando se cargue, aquí va a ver la gráfica, las mediciones y el informe del estudio." accion={puede ? botonCargar : undefined} />
-          ) : (
-            <div className="space-y-5">
-              {deTipo.length > 1 && (
-                <div>
-                  <p className="mb-2 text-[11px] font-bold uppercase tracking-[0.12em] text-muted-foreground">Historial de estudios</p>
-                  <div className="flex gap-2 overflow-x-auto pb-1">
-                    {deTipo.map((e) => {
-                      const a = esMapa(e) ? analizarMapa(e.datos) : null;
-                      const act = sel?.id === e.id;
-                      return (
-                        <button key={e.id} type="button" onClick={() => setSelId(e.id)} className={`shrink-0 rounded-2xl border px-3.5 py-2.5 text-left transition ${act ? "border-[#1E3A8A] bg-[#EEF2FB] shadow-sm dark:bg-white/10" : "border-border/70 bg-card hover:border-[#1E3A8A]/35 dark:border-white/10"}`}>
-                          <span className="block text-sm font-semibold">{fechaLarga(e.fecha)}</span>
-                          <span className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
-                            {a?.h24.n ? <b className="tabular-nums text-foreground">{a.h24.s}/{a.h24.d}</b> : null} 24 h
-                            {a && <span className={`size-2 rounded-full ${a.resultado.tono === "verde" ? "bg-emerald-500" : a.resultado.tono === "rojo" ? "bg-rose-500" : "bg-amber-500"}`} />}
-                            {!e.informe && <span className="text-amber-600">· sin informe</span>}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-              {sel && esMapa(sel) && (
-                <VistaMapa
-                  key={sel.id}
-                  e={sel}
-                  puede={puede}
-                  firma={sel.informadoPor?.id ? firmas[sel.informadoPor.id] : undefined}
-                  onExcluir={(i, motivo) => cambiar(sel.id, (e) => ({ datos: { ...(e.datos as DatosMapa), lecturas: (e.datos as DatosMapa).lecturas.map((l, j) => (j === i ? (motivo ? { ...l, excluida: { por: user.nombre, motivo } } : (() => { const { excluida: _x, ...r } = l; return r; })()) : l)) } }), motivo ? "Lectura del MAPA excluida" : "Lectura del MAPA incluida de nuevo")}
-                  onInforme={(texto) => { cambiar(sel.id, () => ({ informe: texto, informadoPor: { id: user.id, nombre: user.nombre, fecha: new Date().toISOString() } }), "Informe del MAPA guardado"); toast.success("Informe guardado en la historia clínica."); }}
-                  onAnular={(motivo) => { cambiar(sel.id, () => ({ anulado: { por: user.nombre, fecha: new Date().toISOString(), motivo } }), "MAPA anulado"); setSelId(null); toast.success("Estudio anulado. Queda guardado en la auditoría."); }}
-                />
-              )}
-            </div>
-          )}
-        </Seccion>
-      )}
-
-      {cargar && (
-        <CargarMapa
-          p={p}
-          user={user}
-          onCerrar={() => setCargar(false)}
-          onGuardar={(e) => {
-            setTodos((l) => [e, ...l]);
-            log("MAPA cargado en la historia clínica", `${p.nombre} · ${fechaLarga(e.fecha)}`);
-            setTipo("MAPA");
-            setSelId(e.id);
-            setCargar(false);
-            toast.success("MAPA guardado en la historia clínica del paciente.");
-          }}
-        />
-      )}
+      <Seccion icon={ICONO_ESTUDIO[tipo]} titulo={TIPOS_ESTUDIO_DX.find((t) => t.id === tipo)?.nombre ?? tipo} sub={deTipo.length ? `${deTipo.length} estudio(s) · el más reciente primero` : "Sin estudios de esta modalidad"}
+        acciones={!soloLectura ? <Button className="h-9 rounded-xl" onClick={() => irAEstudios(tipo)}><Plus className="size-4" /> Registrar en Estudios</Button> : undefined}>
+        {!deTipo.length ? <Vacio icon={ICONO_ESTUDIO[tipo]} titulo="Todavía no hay estudios" texto="Cuando se registre e informe un estudio de esta modalidad en el centro de estudios, aparece aquí automáticamente (es el mismo registro, no una copia)." /> : (
+          <div className="space-y-4">
+            <ul className="space-y-1.5">
+              {deTipo.map((e) => {
+                const st = estadoEstudio(e);
+                return (
+                  <li key={e.id} className={`flex flex-wrap items-center gap-2 rounded-2xl border px-3 py-2 text-sm ${sel?.id === e.id ? "border-[#1E3A8A]/45 bg-[#EEF2FB] dark:bg-white/10" : "border-border/70"}`}>
+                    <button type="button" onClick={() => setSelId(e.id)} className="min-w-0 flex-1 text-left"><b>{fechaLarga(e.fecha)}</b><span className="ml-2 text-xs text-muted-foreground">{e.subtipo ?? ""} {e.firmado?.nombre ?? e.informadoPor?.nombre ?? ""}</span></button>
+                    <span className={`rounded-lg px-2 py-0.5 text-[11px] font-semibold ring-1 ${st === "Informado" ? TONO_RES.verde : st === "Anulado" ? "bg-slate-100 text-slate-500 ring-slate-200" : st === "Pendiente de informe" ? TONO_RES.ambar : TONO_RES.azul}`}>{st === "Informado" ? "Informado y firmado" : st}</span>
+                    {st === "Informado" && <button type="button" onClick={() => void imprimirInforme(e, padron.find((x) => x.id === e.pacienteId))} className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold ring-1 ring-border hover:bg-secondary"><Printer className="size-3.5" /> Informe</button>}
+                    <button type="button" onClick={() => irAEstudios(e.tipo, e.id)} className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold ring-1 ring-border hover:bg-secondary"><ChevronRight className="size-3.5" /> Abrir en Estudios</button>
+                  </li>
+                );
+              })}
+            </ul>
+            {sel && esMapa(sel) && <VistaMapa key={sel.id} e={sel} puede={false} onExcluir={() => undefined} onInforme={() => undefined} onAnular={() => undefined} sinInforme />}
+            {sel && estadoEstudio(sel) === "Informado" && <div className="rounded-2xl bg-secondary/40 p-3 text-sm"><p className="whitespace-pre-line">{textoInforme(sel)}</p><p className="mt-1 text-[11px] text-muted-foreground">Firmado por {sel.firmado?.nombre ?? sel.informadoPor?.nombre} · {fechaHora((sel.firmado ?? sel.informadoPor)!.fecha)} · {codigoInforme(sel)} · versión {sel.version ?? 1}</p>{(sel.adendas ?? []).map((x, i) => <p key={i} className="mt-1 text-xs"><b>Adenda</b> ({x.por}): {x.texto}</p>)}</div>}
+            {sel && estadoEstudio(sel) !== "Informado" && <p className="text-xs text-muted-foreground">Este estudio todavía no tiene informe firmado: se completa en el centro de estudios.</p>}
+          </div>
+        )}
+      </Seccion>
     </div>
   );
 }
 
-function VistaMapa({ e, puede, firma, onExcluir, onInforme, onAnular }: {
+export function VistaMapa({ e, puede, firma, onExcluir, onInforme, onAnular, sinInforme = false }: {
   e: EstudioDx & { datos: DatosMapa }; puede: boolean; firma?: string | undefined;
   onExcluir: (indice: number, motivo: string | null) => void; onInforme: (texto: string) => void; onAnular: (motivo: string) => void;
+  /** En el centro de estudios el informe se hace con el editor estructurado: aquí solo la gráfica y las lecturas. */
+  sinInforme?: boolean;
 }) {
   const m = e.datos;
   const a = analizarMapa(m);
@@ -274,6 +221,7 @@ function VistaMapa({ e, puede, firma, onExcluir, onInforme, onAnular }: {
           </div>
         </div>
 
+        {!sinInforme && (
         <div className="rounded-2xl border border-border/70 dark:border-white/10">
           <div className="flex flex-wrap items-center gap-2 border-b border-border/60 px-4 py-3 dark:border-white/10">
             <p className="mr-auto text-sm font-semibold">Resultados e informe</p>
@@ -303,12 +251,13 @@ function VistaMapa({ e, puede, firma, onExcluir, onInforme, onAnular }: {
             <p className="text-[11px] text-muted-foreground">Cargado por {nombreCorto(e.cargadoPor)} · {fechaHora(e.creado)}</p>
           </div>
         </div>
+        )}
       </div>
     </div>
   );
 }
 
-function CargarMapa({ p, user, onCerrar, onGuardar }: { p: PacienteHC; user: SessionUser; onCerrar: () => void; onGuardar: (e: EstudioDx) => void }) {
+export function CargarMapa({ p, user, onCerrar, onGuardar }: { p: PacienteHC; user: SessionUser; onCerrar: () => void; onGuardar: (e: EstudioDx) => void }) {
   const [fecha, setFecha] = useState(hoy());
   const [dormir, setDormir] = useState("22:00");
   const [despertar, setDespertar] = useState("06:00");
@@ -426,126 +375,9 @@ function CargarMapa({ p, user, onCerrar, onGuardar }: { p: PacienteHC; user: Ses
 /* ---------- Módulo «Estudios» del menú: todos los estudios de la clínica (MAPA, monitoreo en casa…) ---------- */
 /** Sección con la que se abre la próxima historia clínica (ej. desde el módulo Estudios, directo en «Estudios»). */
 
-export function EstudiosTab({ user, log, turnos, soloLectura, abrirEnHistoria }: { user: SessionUser; log: LogFn; turnos: Turno[]; soloLectura: boolean; abrirEnHistoria: (pacienteId: string) => void }) {
-  const [todos, setTodos] = useDato<EstudioDx[]>(KEY_ESTUDIOS_DX, []);
-  const pacientes = usePacientesClinica(turnos);
-  const [vista, setVista] = useState<"diagnosticos" | "mdpa">("diagnosticos");
-  const [q, setQ] = useState("");
-  const [filtro, setFiltro] = useState<"todos" | "pendientes" | "informados" | "alterados">("todos");
-  const [tipo, setTipo] = useState<TipoEstudioDx | "todos">("todos");
-  const [elegir, setElegir] = useState(false);
-  const [buscaPac, setBuscaPac] = useState("");
-  const [cargarPara, setCargarPara] = useState<PacienteHC | null>(null);
-  const activos = todos.filter((e) => !e.anulado).sort((a, b) => b.fecha.localeCompare(a.fecha) || b.creado.localeCompare(a.creado));
-  const analisis = new Map(activos.filter(esMapa).map((e) => [e.id, analizarMapa(e.datos)]));
-  const alterado = (e: EstudioDx) => analisis.get(e.id)?.resultado.tono === "rojo";
-  const mes = hoy().slice(0, 7);
-  const lista = activos.filter((e) =>
-    (tipo === "todos" || e.tipo === tipo) &&
-    (filtro === "todos" || (filtro === "pendientes" ? !e.informe : filtro === "informados" ? !!e.informe : alterado(e))) &&
-    (!q || norm(`${e.paciente} ${e.dni ?? ""}`).includes(norm(q))),
-  );
-  const abrir = (id: string) => { estadoPanel.seccionInicialHC = "estudios"; abrirEnHistoria(id); };
-  const pacFiltrados = pacientes.filter((p) => !buscaPac || norm(`${p.nombre} ${p.dni ?? ""}`).includes(norm(buscaPac))).slice(0, 30);
-
-  return (
-    <div className="space-y-6">
-      <div className="flex w-fit flex-wrap gap-1 rounded-2xl bg-secondary/80 p-1 ring-1 ring-border/60">
-        {([["diagnosticos", "Estudios diagnósticos", Activity], ["mdpa", "Monitoreo de presión en casa", HeartPulse]] as const).map(([id, l, I]) => (
-          <button key={id} type="button" onClick={() => setVista(id)} className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition-all ${vista === id ? "bg-card text-foreground shadow-md" : "text-muted-foreground hover:text-foreground"}`}><I className="size-4" /> {l}</button>
-        ))}
-      </div>
-
-      {vista === "mdpa" ? (
-        <MonitoreoMdpaPanel user={user} log={log} turnos={turnos} soloLectura={soloLectura} />
-      ) : (
-        <>
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <Kpi icon={Activity} label="Estudios" value={String(activos.length)} hint="Toque para ver todos" onClick={() => setFiltro("todos")} activo={filtro === "todos"} />
-            <Kpi icon={PenLine} label="Pendientes de informe" value={String(activos.filter((e) => !e.informe).length)} hint="Falta el informe del médico" tono="ambar" delay={0.05} onClick={() => setFiltro(filtro === "pendientes" ? "todos" : "pendientes")} activo={filtro === "pendientes"} />
-            <Kpi icon={HeartPulse} label="Con valores altos" value={String(activos.filter(alterado).length)} hint="Hipertensión según el MAPA" tono="rojo" delay={0.1} onClick={() => setFiltro(filtro === "alterados" ? "todos" : "alterados")} activo={filtro === "alterados"} />
-            <Kpi icon={CalendarCheck} label="Este mes" value={String(activos.filter((e) => e.fecha.startsWith(mes)).length)} hint="Estudios realizados" tono="verde" delay={0.15} />
-          </div>
-
-          <Seccion
-            icon={Activity}
-            titulo="Estudios de los pacientes"
-            sub="Toque un estudio para abrirlo dentro de la historia clínica del paciente"
-            acciones={!soloLectura ? (
-              <button type="button" onClick={() => setElegir(true)} className="inline-flex items-center gap-1.5 rounded-xl bg-[#1E3A8A] px-4 py-2.5 text-xs font-semibold text-white shadow-sm transition hover:bg-[#172E6E]"><Upload className="size-4" /> Cargar MAPA</button>
-            ) : undefined}
-          >
-            <div className="mb-4 flex flex-wrap items-center gap-2">
-              <div className="relative w-full min-w-[220px] sm:w-auto sm:flex-1">
-                <Search className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-                <input value={q} onChange={(ev) => setQ(ev.target.value)} placeholder="Buscar por paciente o cédula" className={inp + " pl-10"} />
-              </div>
-              <select value={tipo} onChange={(ev) => setTipo(ev.target.value as typeof tipo)} className={inp + " sm:!w-48"}>
-                <option value="todos">Todos los tipos</option>
-                {TIPOS_ESTUDIO_DX.filter((t) => t.disponible).map((t) => <option key={t.id} value={t.id}>{t.corto}</option>)}
-              </select>
-              <select value={filtro} onChange={(ev) => setFiltro(ev.target.value as typeof filtro)} className={inp + " sm:!w-56"}>
-                <option value="todos">Todos</option>
-                <option value="pendientes">Pendientes de informe</option>
-                <option value="informados">Informados</option>
-                <option value="alterados">Con valores altos</option>
-              </select>
-            </div>
-            {lista.length === 0 ? (
-              <Vacio icon={Activity} titulo={activos.length ? "Sin resultados" : "Todavía no hay estudios"} texto={activos.length ? "Pruebe con otra búsqueda o filtro." : "Cuando se cargue un MAPA aparecerá aquí y en la historia clínica del paciente."} />
-            ) : (
-              <ul className="divide-y divide-border/60 overflow-hidden rounded-2xl border border-border/70 dark:border-white/10">
-                {lista.map((e) => {
-                  const a = analisis.get(e.id);
-                  return (
-                    <li key={e.id}>
-                      <button type="button" onClick={() => abrir(e.pacienteId)} className="flex w-full flex-wrap items-center gap-3 px-4 py-3 text-left transition hover:bg-secondary/60">
-                        <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-[#1E3A8A] to-[#3B5BC0] text-[11px] font-bold text-white">{TIPOS_ESTUDIO_DX.find((t) => t.id === e.tipo)?.corto ?? e.tipo}</span>
-                        <span className="min-w-0 flex-1">
-                          <span className="block truncate font-semibold">{nombrePropio(e.paciente)}</span>
-                          <span className="block text-xs text-muted-foreground">{e.dni ? `C.C. ${e.dni} · ` : ""}{fechaLarga(e.fecha)}{e.solicitadoPor ? ` · ${nombreCorto(e.solicitadoPor)}` : ""}</span>
-                        </span>
-                        {a?.h24.n ? <span className="text-sm font-semibold tabular-nums">{a.h24.s}/{a.h24.d} <span className="text-[11px] font-medium text-muted-foreground">24 h</span></span> : null}
-                        {a && <span className={`rounded-lg px-2 py-0.5 text-[11px] font-semibold ring-1 ${TONO_RES[a.resultado.tono]}`}>{a.resultado.titulo}</span>}
-                        <span className={`rounded-lg px-2 py-0.5 text-[11px] font-semibold ring-1 ${e.informe ? TONO_RES.azul : TONO_RES.ambar}`}>{e.informe ? "Informado" : "Sin informe"}</span>
-                        <ChevronRight className="size-4 text-muted-foreground" />
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </Seccion>
-        </>
-      )}
-
-      {elegir && (
-        <Modal titulo="¿A qué paciente le carga el MAPA?" onCerrar={() => setElegir(false)}>
-          <div className="space-y-3">
-            <input autoFocus value={buscaPac} onChange={(ev) => setBuscaPac(ev.target.value)} placeholder="Nombre o cédula" className={inp} />
-            <ul className="max-h-80 divide-y divide-border/60 overflow-y-auto rounded-xl border border-border/70 dark:border-white/10">
-              {pacFiltrados.length === 0 ? <li className="px-4 py-6 text-center text-sm text-muted-foreground">No se encontró el paciente. Regístrelo primero en Pacientes.</li> : pacFiltrados.map((p) => (
-                <li key={p.id}><button type="button" onClick={() => { setCargarPara(p); setElegir(false); setBuscaPac(""); }} className="flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left text-sm hover:bg-secondary"><b>{nombrePropio(p.nombre)}</b><span className="text-xs text-muted-foreground">{p.dni ? `C.C. ${p.dni}` : ""}</span></button></li>
-              ))}
-            </ul>
-          </div>
-        </Modal>
-      )}
-      {cargarPara && (
-        <CargarMapa
-          p={cargarPara}
-          user={user}
-          onCerrar={() => setCargarPara(null)}
-          onGuardar={(e) => {
-            setTodos((l) => [e, ...l]);
-            log("MAPA cargado en la historia clínica", `${cargarPara.nombre} · ${fechaLarga(e.fecha)}`);
-            setCargarPara(null);
-            toast.success("MAPA guardado en la historia clínica del paciente.");
-          }}
-        />
-      )}
-    </div>
-  );
+/** Módulo Estudios del menú: centro integral de estudios diagnósticos. */
+export function EstudiosTab(props: { user: SessionUser; log: LogFn; turnos: Turno[]; soloLectura: boolean; abrirEnHistoria: (pacienteId: string) => void }) {
+  return <CentroEstudios {...props} />;
 }
 
 

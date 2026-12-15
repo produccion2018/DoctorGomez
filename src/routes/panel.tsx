@@ -123,7 +123,7 @@ const GRUPOS_NAV: { grupo: string; items: ItemNav[] }[] = [
       { id: "historia", label: "Historia Clínica", icon: FileText, tono: "text-rose-300" },
       { id: "recetas", label: "Receta digital", icon: PenLine, tono: "text-violet-300" },
       { id: "laboratorio", label: "Laboratorio", icon: FlaskConical, tono: "text-emerald-300" },
-      { id: "estudios", label: "Estudios · MAPA", icon: Activity, tono: "text-rose-300" },
+      { id: "estudios", label: "Estudios", icon: Activity, tono: "text-rose-300" },
       { id: "pacientes", label: "Portal del paciente", icon: LogIn, tono: "text-fuchsia-300" },
     ],
   },
@@ -186,7 +186,7 @@ const TITULOS: Record<Tab, [string, string]> = {
   padron: ["Pacientes", "Padrón de pacientes: datos, cobertura, antecedentes y accesos rápidos."],
   recetas: ["Receta digital", "Recetas con su firma digitalizada, código de verificación y envío por WhatsApp."],
   laboratorio: ["Laboratorio", "Órdenes, muestras, procesamiento, resultados y validación profesional, con trazabilidad completa."],
-  estudios: ["Estudios", "MAPA de 24 horas y monitoreo de presión en casa de todos los pacientes, con su informe."],
+  estudios: ["Estudios", "Gestión integral de estudios diagnósticos, visualización de resultados, elaboración de informes médicos y seguimiento longitudinal de los pacientes."],
   facturacion: ["Facturación", "Comprobantes, cobros por facturar y liquidación de EPS."],
   analitica: ["Analítica y reportes", "Indicadores de la clínica, clínicos y reportes para descargar."],
   automatizaciones: ["Automatizaciones", "Recordatorios, alertas clínicas y avisos que se preparan solos."],
@@ -323,6 +323,13 @@ function Panel() {
 
   const noLeidos = useNoLeidos(user);
   const [horarioSel, setHorarioSel] = useState<string | null>(null);
+  // Navegación pedida desde adentro de una sección (historia clínica → centro de estudios)
+  const irSeccionRef = useRef<((t: Tab) => void) | null>(null);
+  useEffect(() => {
+    const ir = (ev: Event) => { const t = (ev as CustomEvent<string>).detail as Tab; if (t) irSeccionRef.current?.(t); };
+    window.addEventListener("hego:ir-seccion", ir);
+    return () => window.removeEventListener("hego:ir-seccion", ir);
+  }, []);
   if (!user) return null;
   if (obliga2fa)
     return (
@@ -392,6 +399,7 @@ function Panel() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
   const subActual = (id: Tab) => (id === "finanzas" ? finVista : id === "facturacion" ? factVista : "");
+  irSeccionRef.current = irTab;
   const abrirPaciente = (t: Tab, id: string) => {
     irTab(t);
     setPacSel(id);

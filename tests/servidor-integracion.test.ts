@@ -1334,3 +1334,103 @@ describe("Evolución longitudinal de laboratorio: solo liberados y solo profesio
     expect(r.ok && r.seguimiento.some((x) => x.id === "obj-1")).toBe(true);
   });
 });
+
+describe("Centro de estudios diagnósticos: firma, versiones, publicación y trazabilidad (datos ficticios)", () => {
+  const PID = "pest1";
+  const leer = async (id: string) => (await C.uno("gb_estudios_dx", id)) as Record<string, any>;
+  const est = (f: Record<string, unknown>, borrar: string[] = []) => S.aplicarCambios({ data: { coleccion: "gb_estudios_dx", upserts: f.id ? [JSON.stringify(f)] : [], borrar } });
+  const base = { pacienteId: PID, paciente: "Ernesto Estudio Ficticio", dni: "94000001", tipo: "ECG", fecha: "2026-12-10", datos: {}, cargadoPor: "x", creado: "x", auditoria: [], version: 1 };
+  beforeAll(async () => {
+    await C.guardar("gb_padron", { id: PID, nombre: "Ernesto Estudio Ficticio", dni: "94000001" });
+    await crearUsuario("tece", "Tomás Técnico Estudios", "personal", "Estudios y laboratorio");
+    await crearUsuario("mede", "Mónica Médica Estudios", "personal", "Cardiología (médicos)");
+    await crearUsuario("med2", "Manuel Médico Dos", "personal", "Medicina Interna");
+    await sqlCrudo(`UPDATE usuarios SET totp_ok = true WHERE id IN ('mede', 'med2')`);
+  });
+
+  it("el técnico registra el estudio pendiente pero no puede firmarlo; el servidor pone quién lo cargó", async () => {
+    await entrarComo("tece");
+    expect((await est({ ...base, id: "e1", estado: "Pendiente de informe", campos: { indicacion: "Control (prueba)" } })).ok).toBe(true);
+    expect((await leer("e1")).cargadoPor).toBe("Tomás Técnico Estudios");
+    const r = await est({ ...(await leer("e1")), campos: { conclusion: "Normal" }, estado: "Informado" });
+    expect(r.ok).toBe(false);
+    // tampoco puede «escribir» una firma a mano
+    await est({ ...(await leer("e1")), firmado: { id: "mede", nombre: "Mónica", fecha: "2026-01-01" }, informadoPor: { nombre: "Mónica", fecha: "x" } });
+    const forjado = await leer("e1");
+    expect(forjado.firmado).toBeUndefined();
+    expect(forjado.informadoPor).toBeUndefined();
+    expect(forjado.estado).toBe("Pendiente de informe");
+  });
+
+  it("borradores: se guardan y quedan en la trazabilidad; la firma la pone el servidor (médico invitado puede informar lo que cargó otro)", async () => {
+    await entrarComo("mede");
+    expect((await est({ ...(await leer("e1")), campos: { fc: "72", qtc: "430" }, estado: "En elaboración" })).ok).toBe(true);
+    expect((await leer("e1")).estado).toBe("En elaboración");
+    expect((await est({ ...(await leer("e1")), campos: { fc: "72", qtc: "430" }, estado: "Informado" })).ok).toBe(false); // sin conclusión
+    expect((await est({ ...(await leer("e1")), campos: { fc: "72", qtc: "430", conclusion: "ECG normal (prueba)" }, informe: "ECG normal", estado: "Informado", firmado: { id: "otro", nombre: "Falso", especialidad: "Cardiología", matricula: "RM 1", fecha: "2000-01-01" } })).ok).toBe(true);
+    const e = await leer("e1");
+    expect(e.firmado.id).toBe("mede");
+    expect(e.firmado.nombre).toBe("Mónica Médica Estudios");
+    expect(e.firmado.fecha).not.toBe("2000-01-01");
+    expect(e.estado).toBe("Informado");
+    expect(e.auditoria.some((x: { accion: string }) => /firmado/.test(x.accion))).toBe(true);
+  });
+
+  it("un informe firmado no cambia en silencio: adenda o nueva versión (se conserva la anterior); no se borra", async () => {
+    await entrarComo("mede");
+    const e = await leer("e1");
+    const cambio = await est({ ...e, campos: { ...e.campos, conclusion: "Cambiado" } });
+    expect(cambio.ok).toBe(false);
+    expect((cambio as { error: string }).error).toMatch(/adenda|nueva versión/);
+    expect((await est({ ...e, adendas: [{ texto: "Adenda de prueba", por: "Falso", fecha: "x" }] })).ok).toBe(true);
+    expect((await leer("e1")).adendas[0].por).toBe("Mónica Médica Estudios");
+    expect((await est({ ...(await leer("e1")), nuevaVersion: { motivo: "Corrección de prueba" } })).ok).toBe(true);
+    const v = await leer("e1");
+    expect(v.version).toBe(2);
+    expect(v.estado).toBe("En revisión");
+    expect(v.firmado).toBeUndefined();
+    expect(v.versiones[0].campos.conclusion).toBe("ECG normal (prueba)");
+    expect(v.versiones[0].firmado.nombre).toBe("Mónica Médica Estudios");
+    expect((await est({ ...v, campos: { ...v.campos, conclusion: "ECG normal, corregido (prueba)" }, estado: "Informado" })).ok).toBe(true);
+    expect((await est({}, ["e1"])).ok).toBe(false);
+  });
+
+  it("otro médico no modifica un informe firmado ajeno, pero puede agregar adenda", async () => {
+    await entrarComo("med2");
+    const e = await leer("e1");
+    expect((await est({ ...e, campos: { ...e.campos, conclusion: "Otro" } })).ok).toBe(false);
+    expect((await est({ ...e, adendas: [...(e.adendas ?? []), { texto: "Opinión adicional (prueba)" }] })).ok).toBe(true);
+  });
+
+  it("portal: el paciente ve el estudio recién cuando está firmado y publicado; nunca borradores ni datos internos", async () => {
+    await entrarComo("tece");
+    expect((await est({ ...(await leer("e1")), publicado: { por: "x", fecha: "x" } })).ok).toBe(false); // publicar: solo médico
+    await entrarComo("mede");
+    expect((await est({ ...base, id: "e2", estado: "En elaboración", campos: { conclusion: "borrador" } })).ok).toBe(true);
+    expect((await est({ ...(await leer("e2")), publicado: { por: "x", fecha: "x" } })).ok).toBe(false); // sin firmar no se publica
+    await C.guardar("gb_pacientes", { id: PID, nombre: "Ernesto Estudio Ficticio", dni: "94000001", codigo: "246813", estado: "Invitado" });
+    h.jar.clear();
+    expect((await S.ingresarPacienteServidor({ data: { usuario: "94000001", codigo: "246813" } })).ok).toBe(true);
+    let r = await S.leerColeccion({ data: { coleccion: "gb_estudios_dx" } });
+    expect(r.ok && (JSON.parse(r.json) as unknown[]).length).toBe(0); // firmado pero no publicado: no se ve
+    await entrarComo("mede");
+    expect((await est({ ...(await leer("e1")), publicado: { por: "x", fecha: "x" } })).ok).toBe(true);
+    expect((await leer("e1")).publicado.por).toBe("Mónica Médica Estudios");
+    h.jar.clear();
+    expect((await S.ingresarPacienteServidor({ data: { usuario: "94000001", codigo: "246813" } })).ok).toBe(true);
+    r = await S.leerColeccion({ data: { coleccion: "gb_estudios_dx" } });
+    const filas = r.ok ? (JSON.parse(r.json) as Record<string, unknown>[]) : [];
+    expect(filas.map((x) => x["id"])).toEqual(["e1"]);
+    expect(filas[0]!["versiones"]).toBeUndefined();
+    expect(filas[0]!["auditoria"]).toBeUndefined();
+  });
+
+  it("anular exige motivo y lo firma el servidor; queda en la auditoría institucional", async () => {
+    await entrarComo("mede");
+    expect((await est({ ...(await leer("e2")), anulado: { motivo: "" } })).ok).toBe(false);
+    expect((await est({ ...(await leer("e2")), anulado: { motivo: "Duplicado (prueba)", por: "Falso" } })).ok).toBe(true);
+    expect((await leer("e2")).anulado.por).toBe("Mónica Médica Estudios");
+    const aud = await sqlCrudo(`SELECT count(*)::int n FROM registros WHERE coleccion = 'gb_audit' AND valor->>'accion' LIKE 'Estudios:%'`);
+    expect(Number(aud[0]!["n"])).toBeGreaterThanOrEqual(4);
+  });
+});

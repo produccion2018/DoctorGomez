@@ -157,11 +157,14 @@ export function useAgendasSede(): Agendas {
 }
 
 /** Valores que se pasan entre pantallas del panel (qué sección abrir al llegar, caché del CIE-10). */
-export const estadoPanel: { secCarpetaInicial: SecCarpeta | null; cacheCie: [string, string][] | null; seccionInicialHC: "historia" | "estudios" } = {
+export const estadoPanel: { secCarpetaInicial: SecCarpeta | null; cacheCie: [string, string][] | null; seccionInicialHC: "historia" | "estudios"; estudioInicial: { tipo: import("@/lib/estudios").TipoEstudioDx; id?: string } | null } = {
   secCarpetaInicial: null,
   cacheCie: null,
   seccionInicialHC: "historia",
+  estudioInicial: null,
 };
+/** Pide al panel que muestre otra sección (por ejemplo, de la historia clínica al centro de estudios). */
+export const irASeccion = (tab: string) => window.dispatchEvent(new CustomEvent("hego:ir-seccion", { detail: tab }));
 
 /* ---------- Datos del administrador ---------- */
 export function fotoDe(id: string): string | null {

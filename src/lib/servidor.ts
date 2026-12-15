@@ -1041,7 +1041,11 @@ export const leerColeccion = createServerFn({ method: "GET" })
       else if (c.DEL_PACIENTE.includes(data.coleccion)) filas = filas.filter((t) => t["pacienteId"] === q.id);
       else filas = [];
       // Estudios diagnósticos (MAPA, Holter, eco…): el paciente los ve recién cuando el médico los informó, nunca los anulados
-      if (data.coleccion === "gb_estudios_dx") filas = filas.filter((e) => e["informadoPor"] && !e["anulado"]).map(({ auditoria: _a, ...e }) => e);
+      if (data.coleccion === "gb_estudios_dx")
+        filas = filas
+          // Anteriores al centro de estudios: los informados. Nuevos: firmados y publicados por el profesional. Nunca borradores ni anulados.
+          .filter((e) => !e["anulado"] && (e["estado"] === undefined ? !!e["informadoPor"] : e["estado"] === "Informado" && !!e["firmado"] && !!e["publicado"]))
+          .map(({ auditoria: _a, versiones: _v, critico: _c, nuevaVersion: _n, ...e }) => e);
       // Laboratorio: el paciente ve solo lo validado y publicado, sin el registro interno del laboratorio
       // Lo no publicado: solo el estado de la orden (nunca resultados sin validar)
       if (data.coleccion === "gb_laboratorio")
@@ -1207,6 +1211,18 @@ export const aplicarCambios = createServerFn({ method: "POST" })
         const r = await reglasLegajos(c, q, filas);
         if (!r.ok) return r;
       }
+      if (data.coleccion === "gb_estudios_dx") {
+        const r = await reglasEstudiosDx(c, q, filas, data.borrar);
+        if (!r.ok) return r;
+      }
+      if (data.coleccion === "gb_estudios_plantillas") {
+        for (const f of filas) {
+          const previo = await c.uno("gb_estudios_plantillas", f.id);
+          if (previo && previo["porId"] !== q.id) return { ok: false, error: "Esa plantilla es de otro profesional." };
+          f["por"] = q.nombre; f["porId"] = q.id;
+        }
+        for (const id of data.borrar) { const previo = await c.uno("gb_estudios_plantillas", id); if (previo && previo["porId"] !== q.id) return { ok: false, error: "Esa plantilla es de otro profesional." }; }
+      }
       if (data.coleccion === "gb_lab_seguimiento") {
         const r = await reglasSeguimiento(c, q, filas, data.borrar);
         if (!r.ok) return r;
@@ -1234,7 +1250,7 @@ export const aplicarCambios = createServerFn({ method: "POST" })
         }
       }
       // Médicos invitados: solo cambian o borran lo que cargaron ellos (nunca lo de otra especialidad)
-      const AUTOR: Record<string, string> = { gb_derivaciones: "doctor", gb_evoluciones: "doctor", gb_recetas: "doctor", gb_laboratorio: "doctor", gb_estudios: "cargadoPor", gb_estudios_dx: "cargadoPor" };
+      const AUTOR: Record<string, string> = { gb_derivaciones: "doctor", gb_evoluciones: "doctor", gb_recetas: "doctor", gb_laboratorio: "doctor", gb_estudios: "cargadoPor" };
       const campoAutor = AUTOR[data.coleccion];
       if (campoAutor && AREAS_MEDICAS.includes(q.area)) {
         for (const id of [...filas.map((f) => f.id), ...data.borrar]) {
@@ -1680,6 +1696,123 @@ async function reglasSeguimiento(c: Awaited<ReturnType<typeof colecciones>>, q: 
       Object.assign(f, JSON.parse(JSON.stringify(limpio)));
       await a.auditar(q.nombre, "Laboratorio: perfil de seguimiento guardado", limpio.nombre);
     }
+  }
+  return { ok: true };
+}
+
+/**
+ * Estudios diagnósticos: nada se borra (se anula con motivo); firma solo un profesional clínico (médico) y la firma la pone
+ * el servidor; un informe firmado no cambia en silencio: se agrega una adenda o se abre una nueva versión que conserva la anterior.
+ */
+async function reglasEstudiosDx(c: Awaited<ReturnType<typeof colecciones>>, q: NonNullable<Quien> & { tipo: "staff" }, filas: { id: string; [k: string]: unknown }[], borrar: string[]): Promise<{ ok: true } | { ok: false; error: string }> {
+  const a = await acceso();
+  if (borrar.length) return { ok: false, error: "Los estudios no se eliminan: se anulan con un motivo y quedan en la auditoría." };
+  const clinico = q.medico || AREAS_MEDICAS.includes(q.area);
+  const ahora = new Date().toISOString();
+  const CONTENIDO = ["campos", "extra", "informe", "datos", "mediciones", "subtipo"];
+  const firma = (x: unknown) => JSON.stringify(CONTENIDO.map((k) => (x as Record<string, unknown> | null)?.[k] ?? null));
+  for (const f of filas) {
+    const previo = await c.uno("gb_estudios_dx", f.id);
+    const aud = [...((previo?.["auditoria"] as unknown[] | undefined) ?? (Array.isArray(f["auditoria"]) ? (f["auditoria"] as unknown[]).slice(-50) : []))].slice(-200);
+    const anota = (accion: string) => aud.push({ fecha: ahora, por: q.nombre, accion });
+    if (!previo) {
+      f["cargadoPor"] = q.nombre;
+      f["creado"] = ahora;
+      if (f["estado"] === "Informado" || f["firmado"] || f["informadoPor"]) {
+        // Un estudio puede cargarse ya informado solo si lo firma un médico en ese momento
+        if (!clinico) { await a.auditar(q.nombre, "Seguridad: firma de estudio bloqueada (sin perfil clínico)", String(f["tipo"] ?? "")); return { ok: false, error: "Los informes los firma un médico. El personal administrativo o técnico puede cargar el estudio y dejarlo pendiente de informe." }; }
+      }
+    }
+    const estPrev = previo ? (previo["anulado"] ? "Anulado" : (previo["estado"] as string | undefined) ?? (previo["informadoPor"] && String(previo["informe"] ?? "").trim() ? "Informado" : "Pendiente de informe")) : null;
+    // Médicos invitados: informan los estudios pendientes y corrigen los suyos; no tocan lo firmado por otro
+    if (previo && AREAS_MEDICAS.includes(q.area) && estPrev === "Informado" && (previo["firmado"] as { id?: string } | undefined)?.id !== q.id && (previo["informadoPor"] as { id?: string } | undefined)?.id !== q.id && previo["cargadoPor"] !== q.nombre) {
+      const soloAdenda = firma(f) === firma(previo);
+      if (!soloAdenda) return { ok: false, error: "Ese informe lo firmó otro profesional: puede agregar una adenda, no modificarlo." };
+    }
+    // Anulación
+    if (f["anulado"] && !previo?.["anulado"]) {
+      const m = String((f["anulado"] as { motivo?: string }).motivo ?? "").trim();
+      if (!m) return { ok: false, error: "Indique el motivo de la anulación." };
+      f["anulado"] = { por: q.nombre, fecha: ahora, motivo: m.slice(0, 300) };
+      anota(`Estudio anulado: ${m}`);
+      await a.auditar(q.nombre, "Estudios: estudio anulado", `${String(f["paciente"] ?? "")} · ${String(f["tipo"] ?? "")} · ${m}`);
+    } else if (previo?.["anulado"]) f["anulado"] = previo["anulado"];
+    // Adendas: solo se agregan; quién y cuándo los pone el servidor
+    const adPrev = (previo?.["adendas"] as unknown[] | undefined) ?? [];
+    const adN = (Array.isArray(f["adendas"]) ? (f["adendas"] as { texto?: string }[]) : []);
+    const nuevas = adN.slice(adPrev.length).map((x) => String(x?.texto ?? "").trim()).filter(Boolean);
+    if (nuevas.length && !clinico) return { ok: false, error: "Las adendas al informe las agrega un médico." };
+    f["adendas"] = [...adPrev, ...nuevas.map((t) => ({ texto: t.slice(0, 2000), por: q.nombre, fecha: ahora }))];
+    if (nuevas.length) { anota("Adenda agregada"); await a.auditar(q.nombre, "Estudios: adenda al informe", `${String(f["paciente"] ?? "")} · ${String(f["tipo"] ?? "")}`); }
+    // Informe firmado: el contenido no cambia en silencio
+    const versiones = [...((previo?.["versiones"] as unknown[] | undefined) ?? [])];
+    let version = Number(previo?.["version"] ?? 1) || 1;
+    const pideVersion = f["nuevaVersion"] as { motivo?: string } | undefined;
+    delete f["nuevaVersion"];
+    if (estPrev === "Informado" && previo) {
+      if (pideVersion) {
+        const m = String(pideVersion.motivo ?? "").trim();
+        if (!clinico) return { ok: false, error: "Una nueva versión del informe la abre un médico." };
+        if (!m) return { ok: false, error: "Indique el motivo de la nueva versión." };
+        versiones.push(JSON.parse(JSON.stringify({ version, campos: previo["campos"], extra: previo["extra"], informe: previo["informe"], firmado: previo["firmado"] ?? previo["informadoPor"], fecha: ahora, por: q.nombre, motivo: m.slice(0, 300) })));
+        version += 1;
+        f["estado"] = "En revisión";
+        delete f["firmado"]; delete f["informadoPor"]; delete f["publicado"];
+        anota(`Nueva versión ${version} abierta: ${m}`);
+        await a.auditar(q.nombre, "Estudios: nueva versión de un informe firmado", `${String(f["paciente"] ?? "")} · ${String(f["tipo"] ?? "")} · ${m}`);
+      } else if (firma(f) !== firma(previo)) {
+        await a.auditar(q.nombre, "Seguridad: intento de modificar un informe firmado (bloqueado)", `${String(f["paciente"] ?? "")} · ${String(f["tipo"] ?? "")}`);
+        return { ok: false, error: "El informe ya está firmado: agregue una adenda o abra una nueva versión (la anterior se conserva)." };
+      } else {
+        // Firmado y sin cambios de contenido: se conservan la firma y el estado
+        for (const k of ["firmado", "informadoPor"]) if (previo[k] !== undefined) f[k] = previo[k]; else delete f[k];
+        if (!f["anulado"]) f["estado"] = previo["estado"] ?? "Informado";
+      }
+    }
+    f["versiones"] = versiones;
+    f["version"] = version;
+    // Firma: solo un profesional clínico; el servidor pone quién y cuándo
+    const firmaNueva = !f["anulado"] && (f["estado"] === "Informado" || (!f["estado"] && f["informadoPor"])) && estPrev !== "Informado";
+    if (firmaNueva) {
+      if (!clinico) { await a.auditar(q.nombre, "Seguridad: firma de informe bloqueada (sin perfil clínico)", `${String(f["paciente"] ?? "")} · ${String(f["tipo"] ?? "")}`); return { ok: false, error: "Los informes los firma un médico. Usted puede dejarlo en revisión." }; }
+      const campos = (f["campos"] as Record<string, string> | undefined) ?? {};
+      if (!String(campos["conclusion"] ?? "").trim() && !String(f["informe"] ?? "").trim()) return { ok: false, error: "Falta la conclusión del informe." };
+      const fc = (f["firmado"] as { especialidad?: string; matricula?: string } | undefined) ?? {};
+      const fm = { id: q.id, nombre: q.nombre, especialidad: String(fc.especialidad ?? "").slice(0, 80) || undefined, matricula: String(fc.matricula ?? "").slice(0, 60) || undefined, fecha: ahora };
+      f["firmado"] = JSON.parse(JSON.stringify(fm));
+      f["informadoPor"] = { id: q.id, nombre: q.nombre, fecha: ahora };
+      f["estado"] = "Informado";
+      anota(`Informe firmado (versión ${version})`);
+      await a.auditar(q.nombre, "Estudios: informe firmado", `${String(f["paciente"] ?? "")} · ${String(f["tipo"] ?? "")} · v${version}`);
+    } else if (!firmaNueva && estPrev !== "Informado") {
+      // Sin firmar: nadie puede dejar una firma escrita a mano
+      delete f["firmado"]; delete f["informadoPor"];
+      if (f["estado"] === "Informado") f["estado"] = "En revisión";
+      if (previo && firma(f) !== firma(previo)) anota(`Borrador guardado (${String(f["estado"] ?? "En elaboración")})`);
+    }
+    // Publicación en el portal: solo informes firmados y por un médico
+    if (f["publicado"] && !previo?.["publicado"]) {
+      if (!clinico) return { ok: false, error: "La publicación en el portal la autoriza un médico." };
+      if (f["estado"] !== "Informado") return { ok: false, error: "Solo se publican informes firmados." };
+      f["publicado"] = { por: q.nombre, fecha: ahora };
+      anota("Publicado en el portal del paciente");
+      await a.auditar(q.nombre, "Estudios: informe publicado en el portal", `${String(f["paciente"] ?? "")} · ${String(f["tipo"] ?? "")}`);
+    } else if (previo?.["publicado"] && f["publicado"]) f["publicado"] = previo["publicado"];
+    else if (previo?.["publicado"] && !f["publicado"] && f["estado"] === "Informado") anota("Retirado del portal del paciente");
+    // Hallazgo crítico: lo valida un médico; la comunicación queda registrada
+    const cr = f["critico"] as { texto?: string; comunicado?: { a?: string; medio?: string } } | undefined;
+    const crPrev = previo?.["critico"] as { comunicado?: unknown } | undefined;
+    if (cr && !crPrev) {
+      if (!clinico) return { ok: false, error: "Un hallazgo crítico lo valida un médico." };
+      f["critico"] = { texto: String(cr.texto ?? "").slice(0, 500), por: q.nombre, fecha: ahora };
+      anota("Hallazgo crítico registrado");
+      await a.auditar(q.nombre, "Estudios: hallazgo crítico registrado", `${String(f["paciente"] ?? "")} · ${String(f["tipo"] ?? "")}`);
+    } else if (cr && crPrev) {
+      const base = { ...(crPrev as Record<string, unknown>) };
+      if (cr.comunicado && !crPrev.comunicado) { base["comunicado"] = { a: String(cr.comunicado.a ?? "").slice(0, 120), medio: String(cr.comunicado.medio ?? "").slice(0, 60), por: q.nombre, fecha: ahora }; anota("Hallazgo crítico comunicado"); }
+      f["critico"] = base;
+    } else if (crPrev && !cr) f["critico"] = crPrev;
+    f["auditoria"] = aud;
   }
   return { ok: true };
 }

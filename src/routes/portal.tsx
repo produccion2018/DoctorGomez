@@ -67,7 +67,7 @@ import { waLink, Electro, InstalarApp, CalendarioMes, SelectorHorarios } from "@
 import { CLINICA, DOCTORS, ESPECIALIDADES, fotoDoctor, iconoEspecialidad } from "@/data/clinic";
 import { KEY_MDPA, GUIAS_MDPA, GUIA_POR_DEFECTO, clasificarDomiciliaria, PROTOCOLO_ESTANDAR, MOMENTOS_MDPA, SINTOMAS_MDPA, analizar, validarMedicion, alertaSesion, finDe, type MonitoreoMdpa, type MedicionMdpa, type MomentoMdpa, type AlertaMdpa } from "@/lib/mdpa";
 import { GuiaMedicion, Svg, svgSerie } from "@/components/mdpa";
-import { KEY_ESTUDIOS_DX, type EstudioDx } from "@/lib/estudios";
+import { KEY_ESTUDIOS_DX, TIPOS_ESTUDIO_DX, textoInforme, codigoInforme, type EstudioDx } from "@/lib/estudios";
 import {
   KEY_LAB,
   type PedidoLab,
@@ -692,13 +692,18 @@ function unificarEstudios(clinica: Estudio[], dx: EstudioDx[], docs: DocumentoPa
     const cat = catDe(e.tipo, e.titulo);
     return { id: e.id, cat: cat === "otro" && conValores && e.valores.fevi === undefined ? "lab" : cat, tipo: e.tipo, titulo: e.titulo, fecha: e.fecha, publicado: e.creado, informe: e.informe, informadoPor: e.cargadoPor, original: e };
   });
-  // Estudios de la historia clínica: solo los informados por el médico y no anulados.
+  // Estudios diagnósticos: el servidor solo entrega los firmados y publicados (y los informados del sistema anterior).
   const b: ItemEstudio[] = dx
-    .filter((e) => !e.anulado && e.informadoPor && e.informe?.trim())
+    .filter((e) => !e.anulado && (e.firmado || e.informadoPor) && (e.informe?.trim() || e.campos))
     .map((e) => {
-      const nombre = e.tipo === "ECG" ? "Electrocardiograma" : String(e.tipo);
-      const cat: CatEstudio = e.tipo === "ECG" ? "ecg" : e.tipo === "Ecocardiograma" ? "imagen" : "otro";
-      return { id: `dx-${e.id}`, cat, tipo: nombre, titulo: `Informe de ${nombre.toLowerCase().startsWith("mapa") ? nombre : nombre.toLowerCase()}`, fecha: e.fecha, publicado: e.informadoPor!.fecha, informe: e.informe!, informadoPor: e.informadoPor!.nombre, ...(e.documentoId ? { documentoId: e.documentoId } : {}) };
+      const info = TIPOS_ESTUDIO_DX.find((t) => t.id === e.tipo);
+      const nombre = e.tipo === "ECG" ? "Electrocardiograma" : info?.nombre ?? String(e.tipo);
+      const cat: CatEstudio = e.tipo === "ECG" ? "ecg" : ["Ecocardiograma", "Radiografia", "Tomografia", "Resonancia"].includes(e.tipo) ? "imagen" : "otro";
+      const firma = e.firmado ?? e.informadoPor!;
+      const quien = [firma.nombre, e.firmado?.especialidad, e.firmado?.matricula ? `Reg. ${e.firmado.matricula}` : ""].filter(Boolean).join(" · ");
+      const adendas = (e.adendas ?? []).map((a) => `\nAdenda (${a.por ?? ""}, ${a.fecha ? fechaHoraDe(a.fecha) : ""}): ${a.texto}`).join("");
+      const texto = textoInforme(e) + adendas + (e.estado ? `\n\nInforme ${codigoInforme(e)} · versión ${e.version ?? 1}` : "");
+      return { id: `dx-${e.id}`, cat, tipo: nombre, titulo: `Informe de ${nombre.toLowerCase().startsWith("mapa") ? nombre : nombre.toLowerCase()}${e.subtipo ? ` (${e.subtipo.toLowerCase()})` : ""}`, fecha: e.fecha, publicado: e.publicado?.fecha ?? firma.fecha, informe: texto, informadoPor: quien, ...(e.documentoId ? { documentoId: e.documentoId } : {}) };
     });
   // Informes y documentos escaneados que cargó la clínica
   const c: ItemEstudio[] = docs

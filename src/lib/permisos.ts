@@ -86,6 +86,8 @@ export const MODULO_COLECCION: Record<string, { ver: string[]; editar: string[] 
   gb_lab_catalogo: { ver: ["Laboratorio", "Historias clínicas", "Recepción", "Validación de laboratorio"], editar: ["Validación de laboratorio", "Permisos"] },
   /** Estudios diagnósticos de la historia clínica (MAPA y los que se integren después). */
   gb_estudios_dx: { ver: ["Historias clínicas", "Estudios"], editar: ["Historias clínicas", "Estudios"] },
+  /** Plantillas de texto personales de cada profesional para los informes de estudios. */
+  gb_estudios_plantillas: { ver: ["Historias clínicas", "Estudios"], editar: ["Historias clínicas", "Estudios"] },
   gb_autorizaciones: { ver: ["Pacientes", "Facturación", "Portal del paciente"], editar: ["Pacientes", "Facturación", "Portal del paciente"] },
   gb_facturas: { ver: ["Facturación", "Finanzas"], editar: ["Facturación"] },
   gb_cobros: { ver: ["Facturación", "Finanzas", "Turnos"], editar: ["Facturación", "Finanzas", "Turnos"] },
