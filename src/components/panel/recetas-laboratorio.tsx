@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type PointerEvent as RPointerEvent } from "react";
 import { Electro } from "@/components/site/PublicLayout";
-import { QrCode, Landmark, ShieldCheck, History, Siren, Truck, Columns3, ScanLine, RotateCcw, Activity, AlertTriangle, PenLine, X, ArrowRight, Ban, CalendarCheck, Check, ClipboardList, Clock, Droplets, FileText, FlaskConical, HeartPulse, Pencil, Pill, Plus, Search, Send, Trash2, TrendingDown, TrendingUp, Users, ChevronDown } from "lucide-react";
+import { Microscope, TestTubes, FileCheck, QrCode, Landmark, ShieldCheck, History, Siren, Truck, Columns3, ScanLine, RotateCcw, Activity, AlertTriangle, PenLine, X, ArrowRight, Ban, CalendarCheck, Check, ClipboardList, Clock, Droplets, FileText, FlaskConical, HeartPulse, Pencil, Pill, Plus, Search, Send, Trash2, TrendingDown, TrendingUp, Users, ChevronDown } from "lucide-react";
 import { buscarExamenes, examenPorNombre, normExamen, type TipoMuestra } from "@/data/examenes";
 import { MEDICAMENTOS as MEDICAMENTOS_CAT } from "@/data/medicamentos";
 import { toast } from "sonner";
-import { verificarSello } from "@/lib/servidor";
+import { verificarSello, miPerfilLab, intentoValidacionLab } from "@/lib/servidor";
 import { nivelPersona, SEED_PERMISOS, AREAS_MEDICAS, type Permisos } from "@/lib/permisos";
 import { Button } from "@/components/ui/button";
-import { KEY_LAB_CATALOGO, CATEGORIAS_LAB, type ExamenLab, type MuestraLab, type DetalleResultadoLab, guardarEnColeccion, LAB_CERRADO, LAB_PUBLICADO, subirDocumento, KEY_SUCURSALES, sucursalesDe, type Sucursal, KEY_AGENDA, type Agendas, profesionalesAgenda, ADMINS, useDato, nuevoId, KEY_ESTUDIOS, codigoReceta, codigoRecetaUnico, tokenVerificacion, KEY_RECETAS, KEY_FIRMAS, KEY_LAB, type Receta, type ItemReceta, type PedidoLab, type EstadoLab, type Estudio, type ValoresEstudio, isoDe, type SessionUser, KEY_PADRON, type PacienteClinica, PRIORIDADES_LAB, type PrioridadLab, type ConfigLab, ID_CONFIG_LAB, KEY_SITIO, sitioDe, leerDato, ESTADOS_MUESTRA, CAUSAS_RECHAZO, type AlertaCriticaLab, type RemisionLab } from "@/lib/auth-local";
+import { turnoEn, inicioTurno, TURNOS_LAB_BASE, KEY_LAB_ENTREGAS, type EntregaTurnoLab, KEY_LAB_CATALOGO, CATEGORIAS_LAB, type ExamenLab, type MuestraLab, type DetalleResultadoLab, guardarEnColeccion, LAB_CERRADO, LAB_PUBLICADO, subirDocumento, KEY_SUCURSALES, sucursalesDe, type Sucursal, KEY_AGENDA, type Agendas, profesionalesAgenda, ADMINS, useDato, nuevoId, KEY_ESTUDIOS, codigoReceta, codigoRecetaUnico, tokenVerificacion, KEY_RECETAS, KEY_FIRMAS, KEY_LAB, type Receta, type ItemReceta, type PedidoLab, type EstadoLab, type Estudio, type ValoresEstudio, isoDe, type SessionUser, KEY_PADRON, type PacienteClinica, PRIORIDADES_LAB, type PrioridadLab, type ConfigLab, ID_CONFIG_LAB, KEY_SITIO, sitioDe, leerDato, ESTADOS_MUESTRA, CAUSAS_RECHAZO, type AlertaCriticaLab, type RemisionLab } from "@/lib/auth-local";
 import logoClinica from "@/assets/logo.png";
 import { Modal, catalogoLabBase, flagExamen, refExamen, buscarEnCatalogo, Avatar, Campo, DET_TODAS, ESTADO_LAB, Interruptor, Kpi, LogFn, MIPRES_URL, PANELES_LAB, Seccion, SelectorPaciente, Turno, Vacio, datosMedico, familiaMuestra, fechaDe, fechaHora, flagDe, hoy, htmlReceta, imprimirHtml, inp, nombreCorto, nombresPedidoLab, norm, rangoTxt, selloSvg, usePacientesClinica, useVerMas, waDe, edadAnios, rangoPara, type PacRango, configLabBase, codigoBarrasSvg, descargarExcel, type Cie, NOMBRES_ESPECIALIDADES } from "./comun";
 import { BuscadorCie } from "./historia";
@@ -889,13 +889,14 @@ function SubTabs<T extends string>({ valor, opciones, onChange }: { valor: T; op
 const btn = "inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold ring-1 ring-border transition hover:bg-secondary disabled:opacity-50";
 
 /* ---------- Contexto compartido por las pestañas ---------- */
+type PerfilLabSrv = Awaited<ReturnType<typeof miPerfilLab>>;
 type Preset = { estado?: string; prioridad?: string; vencidas?: boolean; derivadas?: boolean; pendientes?: boolean; sub?: string; hoy?: boolean };
 type FichaPac = { id: string; nombre: string; dni?: string | undefined; tipoDoc?: string | undefined; nacimiento?: string | undefined; sexo?: string | undefined; entidad?: string | undefined; telefono?: string | undefined; email?: string | undefined; municipio?: string | undefined; regimen?: string | undefined };
 type CtxLab = {
   user: SessionUser; log: LogFn; pedidos: PedidoLab[]; catalogo: ExamenLab[]; config: ConfigLab;
   guardarCatalogo: (filas: (ExamenLab | ConfigLab)[], txt: string) => Promise<boolean>;
   pacientes: ReturnType<typeof usePacientesClinica>; ficha: (id: string) => FichaPac | undefined;
-  tecnico: boolean; validador: boolean; recepcion: boolean; esMedico: boolean; puedeOrdenar: boolean; sedes: Sucursal[];
+  tecnico: boolean; validador: boolean; perfil: PerfilLabSrv | null; recepcion: boolean; esMedico: boolean; puedeOrdenar: boolean; sedes: Sucursal[];
   guardar: (p: PedidoLab, txt?: string) => Promise<boolean>; abrir: (id: string) => void; irA: (t: PestanaLab, preset?: Preset) => void;
   editar: (p: PedidoLab | null, base?: PedidoLab) => void; cargar: (p: PedidoLab) => void;
   informe: (p: PedidoLab) => void; etiquetas: (p: PedidoLab, ms?: MuestraLab[]) => void;
@@ -916,8 +917,16 @@ export function LaboratorioTab({ user, log, turnos, inicial }: { user: SessionUs
   const area = user.area ?? "";
   const nivel = (m: string) => (user.rol === "medico" ? "editar" : nivelPersona(permisos, user.id, area, m));
   const tecnico = nivel("Laboratorio") === "editar";
-  // Igual que el servidor: valida solo quien tiene el permiso asignado (ser dueño o Dirección no alcanza)
-  const validador = nivelPersona(permisos, user.id, user.rol === "medico" ? "" : area, "Validación de laboratorio") === "editar";
+  // Quién valida lo decide el servidor (perfil de bacteriólogo, credenciales verificadas, autorización y permiso): la pantalla solo lo refleja
+  const [perfilSrv, setPerfilSrv] = useState<PerfilLabSrv | null>(null);
+  useEffect(() => {
+    let vivo = true;
+    const leer = () => miPerfilLab().then((r) => vivo && setPerfilSrv(r)).catch(() => undefined);
+    void leer();
+    const t = window.setInterval(leer, 5 * 60000);
+    return () => { vivo = false; window.clearInterval(t); };
+  }, []);
+  const validador = !!perfilSrv?.ok;
   const recepcion = !tecnico && nivel("Recepción") === "editar";
   const esMedico = user.rol === "medico" || AREAS_MEDICAS.includes(area);
   const sedes = sucursalesDe(sucursales);
@@ -944,7 +953,8 @@ export function LaboratorioTab({ user, log, turnos, inicial }: { user: SessionUs
     { id: "control", l: "Panel de control", icon: Activity },
     { id: "solicitudes", l: "Solicitudes", icon: ClipboardList },
     ...(tecnico ? [{ id: "muestras" as const, l: "Muestras", icon: Droplets }, { id: "procesamiento" as const, l: "Procesamiento", icon: FlaskConical }] : []),
-    ...(validador || esMedico || tecnico ? [{ id: "validacion" as const, l: validador ? "Validación" : "Alertas críticas", icon: ShieldCheck }] : []),
+    // El técnico no ve Validación: solo las alertas críticas (activarlas y comunicarlas sí es parte de su trabajo)
+    ...(validador || esMedico || tecnico ? [{ id: "validacion" as const, l: validador ? "Validación" : "Alertas críticas", icon: validador ? ShieldCheck : Siren }] : []),
     { id: "historial", l: "Historial", icon: History },
     ...(tecnico || validador ? [{ id: "estadisticas" as const, l: "Estadísticas y calidad", icon: TrendingUp }] : []),
     { id: "catalogo", l: "Catálogo", icon: Search },
@@ -956,7 +966,7 @@ export function LaboratorioTab({ user, log, turnos, inicial }: { user: SessionUs
   const [cargarId, setCargarId] = useState<string | null>(null);
   const alertasAbiertas = pedidos.flatMap((p) => (p.alertas ?? []).filter((a) => a.estado !== "Cerrada"));
   const c: CtxLab = {
-    user, log, pedidos, catalogo, config, guardarCatalogo, pacientes, ficha, tecnico, validador, recepcion, esMedico, puedeOrdenar: tecnico || recepcion || esMedico, sedes, guardar,
+    user, log, pedidos, catalogo, config, guardarCatalogo, pacientes, ficha, tecnico, validador, perfil: perfilSrv, recepcion, esMedico, puedeOrdenar: tecnico || recepcion || esMedico, sedes, guardar,
     abrir: setAbierta,
     irA: (t, pr = {}) => { setPreset(pr); setPestana(t); setAbierta(null); window.scrollTo({ top: 0, behavior: "smooth" }); },
     editar: (p, base) => { setForm(base ? { p, base } : { p }); setPestana("solicitudes"); setAbierta(null); window.scrollTo({ top: 0, behavior: "smooth" }); },
@@ -1016,6 +1026,7 @@ function PanelControl({ c }: { c: CtxLab }) {
         <span>Supervisión del laboratorio. Toque una tarjeta para abrir la bandeja con ese filtro.</span>
         <span>Actualizado: {new Date().toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit" })} · se actualiza solo</span>
       </div>
+      {c.validador && <BienvenidaBacteriologo c={c} />}
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">
         <Mini icon={ClipboardList} label="Solicitudes de hoy" value={activos.filter((p) => p.fecha.slice(0, 10) === hoy).length} onClick={() => c.irA("solicitudes", { hoy: true })} />
         <Mini icon={Clock} label="Pendientes de atención" value={porEtapa("Orden recibida").length} tono="amarillo" onClick={() => c.irA("solicitudes", { estado: "Emitida" })} />
@@ -1023,7 +1034,7 @@ function PanelControl({ c }: { c: CtxLab }) {
         <Mini icon={Check} label="Muestras recibidas" value={muestras.filter((m) => m.estado === "Recibida" || m.estado === "Aceptada").length} tono="verde" onClick={() => c.irA("muestras", { sub: "aceptadas" })} />
         <Mini icon={Ban} label="Muestras rechazadas" value={muestras.filter((m) => m.estado === "Rechazada").length} tono="rojo" onClick={() => c.irA("muestras", { sub: "rechazadas" })} />
         <Mini icon={FlaskConical} label="En procesamiento" value={porEtapa("Muestra aceptada", "En procesamiento", "Corrección solicitada").length} onClick={() => c.irA("procesamiento")} />
-        <Mini icon={ShieldCheck} label="Por validar" value={porEtapa("Pendiente de validación", "Validada").length} tono="violeta" onClick={() => c.irA("validacion", { sub: "validar" })} />
+        <Mini icon={ShieldCheck} label="Por validar" value={porEtapa("Pendiente de validación", "Validada").length} tono="violeta" onClick={() => (c.validador ? c.irA("validacion", { sub: "pendientes" }) : c.irA("procesamiento", { sub: "enviados" }))} />
         <Mini icon={CalendarCheck} label="Informes liberados hoy" value={liberadosHoy.length} tono="verde" onClick={() => c.irA("historial")} />
         <Mini icon={AlertTriangle} label="Solicitudes urgentes" value={activos.filter((p) => ["Urgente", "Inmediata"].includes(prioridadLab(p)) && !LAB_PUBLICADO.includes(p.estado)).length} tono="naranja" onClick={() => c.irA("solicitudes", { prioridad: "Urgentes" })} />
         <Mini icon={Siren} label="Críticos sin confirmar" value={alertas.length} tono="rojo" onClick={() => c.irA("validacion", { sub: "alertas" })} />
@@ -1291,6 +1302,7 @@ function DetalleSolicitud({ c, p, onCerrar }: { c: CtxLab; p: PedidoLab; onCerra
   return (
     <Modal titulo={`Solicitud ${numeroLab(p)}`} onCerrar={onCerrar} ancho="max-w-4xl">
       <div className="space-y-4 text-sm">
+        {conResultados(p) && !LAB_CERRADO.includes(p.estado) && <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs font-bold tracking-wide text-amber-900 ring-1 ring-amber-200">RESULTADO PRELIMINAR — PENDIENTE DE VALIDACIÓN PROFESIONAL</p>}
         <div className="flex flex-wrap gap-2"><Insignia className={COLOR_SOL[est]}>{est}</Insignia><Insignia className={COLOR_PRIO[prioridadLab(p)]}>{prioridadLab(p)}</Insignia>{vencida(p, c.config) && <Insignia className="bg-orange-100 text-orange-800">Fuera de tiempo</Insignia>}<span className="text-xs text-muted-foreground">Circuito: {etapaLab(p)}</span></div>
         <div className="grid gap-x-6 gap-y-1.5 sm:grid-cols-2">
           <p><b>Paciente:</b> {p.paciente}</p><p><b>Documento:</b> {f?.dni ? `${f.tipoDoc || "CC"} ${f.dni}` : "—"}{pr.edad !== undefined ? ` · ${pr.edad} años` : ""}</p>
@@ -1481,6 +1493,7 @@ function Procesamiento({ c, preset }: { c: CtxLab; preset: Preset }) {
   const { pedidos, catalogo, config } = c;
   const [area, setArea] = useState("");
   const [prio, setPrio] = useState(preset.prioridad ?? "");
+  const [sub, setSub] = useState<string>(preset.sub ?? "bandeja");
   const bandeja = pedidos.filter((p) => ["Muestra aceptada", "En procesamiento", "Corrección solicitada"].includes(etapaLab(p)))
     .filter((p) => (!area || itemsDeOrden(p, catalogo).some((it) => it.ex?.categoria === area)) && (!prio || (prio === "Urgentes" ? ["Urgente", "Inmediata"].includes(prioridadLab(p)) : prioridadLab(p) === prio)))
     .map((p) => ({ p, resta: (config.tat[prioridadLab(p)] ?? 24) - (Date.now() - Date.parse(p.fecha)) / 3600000 }))
@@ -1488,6 +1501,8 @@ function Procesamiento({ c, preset }: { c: CtxLab; preset: Preset }) {
   const areas = [...new Set(pedidos.filter((p) => !LAB_CERRADO.includes(p.estado)).flatMap((p) => itemsDeOrden(p, catalogo).map((it) => it.ex?.categoria).filter((x): x is string => !!x)))].sort();
   return (
     <Seccion icon={FlaskConical} titulo="Procesamiento" sub="Bandeja de trabajo: lo urgente y lo que vence primero arriba">
+      <SubTabs valor={sub} onChange={setSub} opciones={[{ v: "bandeja", l: "Bandeja de trabajo", n: bandeja.length }, { v: "enviados", l: "Resultados enviados a validación", n: pedidos.filter((p) => etapaLab(p) === "Pendiente de validación").length }, { v: "entregas", l: "Entrega de turno" }]} />
+      {sub === "enviados" ? <EnviadosValidacion c={c} /> : sub === "entregas" ? <EntregasTurno c={c} /> : <>
       <div className="mb-3 grid gap-2 sm:grid-cols-3">
         <select value={area} onChange={(e) => setArea(e.target.value)} className={inp} aria-label="Área analítica"><option value="">Todas las áreas analíticas</option>{areas.map((x) => <option key={x}>{x}</option>)}</select>
         <select value={prio} onChange={(e) => setPrio(e.target.value)} className={inp} aria-label="Prioridad"><option value="">Todas las prioridades</option><option value="Urgentes">Urgente o inmediata</option>{PRIORIDADES_LAB.map((x) => <option key={x}>{x}</option>)}</select>
@@ -1507,6 +1522,7 @@ function Procesamiento({ c, preset }: { c: CtxLab; preset: Preset }) {
         ))}</ul>
       )}
       <p className="mt-4 rounded-xl bg-secondary/50 px-3 py-2 text-[11px] text-muted-foreground">Conexión con analizadores (HL7 v2, ASTM o la interfaz del fabricante): pendiente de configuración y pruebas con cada equipo. Mientras tanto los resultados se registran manualmente y quedan a nombre de quien los carga.</p>
+      </>}
     </Seccion>
   );
 }
@@ -1567,6 +1583,7 @@ function CargaResultados({ c, p, onCerrar }: { c: CtxLab; p: PedidoLab; onCerrar
         <div><h3 className="text-[15px] font-semibold">{cerrado ? "Rectificar informe" : "Registro de resultados"} · {p.paciente}</h3><p className="text-xs text-muted-foreground">{numeroLab(p)} · {f?.dni ? `CC ${f.dni} · ` : ""}{pr.edad !== undefined ? `${pr.edad} años · ` : ""}{f?.sexo ?? ""} · Solicita {p.doctor}{p.diagnosticos?.length ? ` · Dx ${p.diagnosticos.map((d) => d.codigo).join(", ")}` : ""}</p></div>
         <button type="button" onClick={onCerrar} className="rounded-lg p-2 text-muted-foreground hover:bg-secondary" aria-label="Cerrar"><X className="size-4" /></button>
       </div>
+      {!cerrado && <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs font-bold tracking-wide text-amber-900 ring-1 ring-amber-200">RESULTADO PRELIMINAR — PENDIENTE DE VALIDACIÓN PROFESIONAL</p>}
       {etapaLab(p) === "Corrección solicitada" && p.motivo && <p className="rounded-xl bg-orange-50 px-4 py-3 text-sm text-orange-900 ring-1 ring-orange-200">Pedido del bacteriólogo: {p.motivo}</p>}
       <div className="space-y-2">
         {its.map((it) => {
@@ -1612,65 +1629,372 @@ function CargaResultados({ c, p, onCerrar }: { c: CtxLab; p: PedidoLab; onCerrar
   );
 }
 
-/* ═══════════════ VALIDACIÓN (bacteriólogo) y ALERTAS CRÍTICAS ═══════════════ */
-function Validacion({ c, preset }: { c: CtxLab; preset: Preset }) {
-  const [sub, setSub] = useState<string>(c.validador ? preset.sub ?? "validar" : "alertas");
-  const abiertas = c.pedidos.flatMap((p) => (p.alertas ?? []).filter((a) => a.estado !== "Cerrada"));
+/* ═══════════════ VALIDACIÓN PROFESIONAL (exclusiva del bacteriólogo habilitado) ═══════════════ */
+const MSG_RESTRINGIDO = "ACCESO RESTRINGIDO. La validación, firma y liberación de resultados de laboratorio están reservadas exclusivamente al bacteriólogo profesional autorizado por HEGO Especialidades Médicas.";
+const ORDEN_PRIO = ["Inmediata", "Urgente", "Preferente", "Rutina"];
+const turnosDe = (c: CtxLab) => (c.config.turnos?.length ? c.config.turnos : TURNOS_LAB_BASE);
+/** Cuándo se envió a validación (último paso a «Pendiente de validación») y en qué turno. */
+function envioDe(p: PedidoLab, c: CtxLab) {
+  const h = [...(p.historial ?? [])].reverse().find((x) => x.estado === "Pendiente de validación");
+  const fecha = h?.fecha ?? p.fechaResultado ?? p.fecha;
+  return { fecha, turno: h?.turno ?? turnoEn(fecha, turnosDe(c)), por: h?.por };
+}
+const detsDe = (p: PedidoLab) => Object.entries(p.detalles ?? {});
+const tecnicosDe = (p: PedidoLab) => [...new Set(detsDe(p).map(([, d]) => d.por).filter((x): x is string => !!x))];
+function marcasDe(p: PedidoLab, c: CtxLab) {
+  const f = c.ficha(p.pacienteId);
+  const pr: PacRango = { sexo: f?.sexo, edad: edadAnios(f?.nacimiento) };
+  let anormal = false, critico = (p.alertas ?? []).some((a) => a.estado !== "Cerrada");
+  for (const it of itemsDeOrden(p, c.catalogo)) {
+    const i = interpretar(it, valorDe(p, it), pr, p.detalles?.[it.clave]);
+    if (esCritico(i)) critico = true;
+    else if (i !== "ok" && i !== "pendiente") anormal = true;
+  }
+  return { anormal, critico, pr, f };
+}
+function Restringido() {
+  return <div className="flex items-start gap-3 rounded-2xl bg-red-50 p-4 text-sm text-red-900 ring-1 ring-red-200" role="alert"><ShieldCheck className="mt-0.5 size-5 shrink-0" aria-hidden="true" /><p className="font-semibold">{MSG_RESTRINGIDO}</p></div>;
+}
+
+/** Aviso al bacteriólogo al empezar: lo que quedó del turno anterior (con datos reales, nunca inventados). */
+function BienvenidaBacteriologo({ c }: { c: CtxLab }) {
+  const ahora = new Date().toISOString();
+  const actual = inicioTurno(ahora, turnosDe(c));
+  const pend = c.pedidos.filter((p) => etapaLab(p) === "Pendiente de validación");
+  const previos = pend.filter((p) => envioDe(p, c).fecha < actual.desde);
+  if (!previos.length) return null;
+  const dets = previos.reduce((n, p) => n + detsDe(p).filter(([, d]) => !d.validado).length, 0);
+  const masVieja = [...previos].sort((a, b) => envioDe(a, c).fecha.localeCompare(envioDe(b, c).fecha))[0]!;
+  const noche = previos.filter((p) => envioDe(p, c).turno === "Noche").length;
+  const alertas = c.pedidos.flatMap((p) => (p.alertas ?? []).filter((a) => a.estado !== "Cerrada")).length;
+  const repet = c.pedidos.filter((p) => etapaLab(p) === "Corrección solicitada").length;
   return (
-    <Seccion icon={ShieldCheck} titulo={c.validador ? "Validación profesional" : "Alertas críticas"} sub={c.validador ? "Revise, compare, valide y libere. Las rectificaciones conservan la versión anterior." : "Valores críticos de sus pacientes: confirme que los recibió"}>
-      {c.validador && <SubTabs valor={sub} onChange={setSub} opciones={[{ v: "validar", l: "Resultados por validar", n: c.pedidos.filter((p) => ["Pendiente de validación", "Validada"].includes(etapaLab(p))).length }, { v: "alertas", l: "Alertas críticas", n: abiertas.length }]} />}
-      {sub === "validar" && c.validador ? <BandejaValidacion c={c} /> : <Alertas c={c} />}
+    <div className="rounded-2xl bg-[rgba(var(--acc),.07)] p-4 ring-1 ring-[rgba(var(--acc),.35)]">
+      <p className="flex items-center gap-2 font-semibold"><Microscope className="size-5 text-[rgb(var(--acc))]" aria-hidden="true" /> Bienvenido a HEGO Especialidades Médicas. Existen resultados del turno anterior pendientes de revisión y validación profesional.</p>
+      <p className="mt-1 text-sm text-muted-foreground">{previos.length} orden(es) · {dets} determinación(es) por validar · {noche} acumulada(s) durante la noche · la más antigua: {masVieja.paciente} ({numeroLab(masVieja)}), espera {hTxt(horasEntre(envioDe(masVieja, c).fecha, ahora))} · {previos.filter((p) => ["Urgente", "Inmediata"].includes(prioridadLab(p))).length} urgente(s) · {alertas} alerta(s) crítica(s) sin cerrar · {repet} repetición(es) pendiente(s)</p>
+      <Button className="mt-3 h-9 rounded-lg" onClick={() => c.irA("validacion", { sub: "anterior" })}><Clock className="size-4" /> Revisar resultados del turno anterior</Button>
+    </div>
+  );
+}
+
+function Validacion({ c, preset }: { c: CtxLab; preset: Preset }) {
+  const pidioValidar = !!preset.sub && preset.sub !== "alertas";
+  useEffect(() => { if (!c.validador && pidioValidar) void intentoValidacionLab().catch(() => undefined); }, [c.validador, pidioValidar]);
+  if (!c.validador) return (
+    <Seccion icon={Siren} titulo="Alertas críticas" sub="Valores críticos: comunicar, confirmar, escalar y cerrar. La comunicación de una alerta preliminar no es una validación.">
+      {pidioValidar && <div className="mb-4"><Restringido /></div>}
+      <Alertas c={c} />
+    </Seccion>
+  );
+  return <ValidacionProfesional c={c} preset={preset} />;
+}
+
+function ValidacionProfesional({ c, preset }: { c: CtxLab; preset: Preset }) {
+  const { pedidos, perfil } = c;
+  const [sub, setSub] = useState<string>(preset.sub && preset.sub !== "validar" ? preset.sub : "pendientes");
+  const [rev, setRev] = useState<string | null>(null);
+  const [fil, setFil] = useState({ fecha: "", turno: "", medico: "", tecnico: "", prioridad: "", sede: "", categoria: "", estado: "" });
+  const [entregas] = useDato<EntregaTurnoLab[]>(KEY_LAB_ENTREGAS, []);
+  const ahora = new Date().toISOString();
+  const hoy = isoDe(new Date());
+  const tActual = inicioTurno(ahora, turnosDe(c));
+  const pend = pedidos.filter((p) => etapaLab(p) === "Pendiente de validación");
+  const conMarcas = (l: PedidoLab[]) => l.map((p) => ({ p, ...marcasDe(p, c), envio: envioDe(p, c) }));
+  const grupos = {
+    pendientes: pend,
+    anterior: pend.filter((p) => envioDe(p, c).fecha < tActual.desde),
+    urgentes: pend.filter((p) => ["Urgente", "Inmediata"].includes(prioridadLab(p))),
+    criticos: pend.filter((p) => marcasDe(p, c).critico),
+    vencidas: pend.filter((p) => vencida(p, c.config)),
+    repeticiones: pedidos.filter((p) => etapaLab(p) === "Corrección solicitada"),
+    validados: pedidos.filter((p) => (p.validacion?.fecha ?? "").slice(0, 10) === hoy),
+    firma: pedidos.filter((p) => p.estado === "Validada"),
+    liberados: pedidos.filter((p) => (p.publicada?.fecha ?? "").slice(0, 10) === hoy),
+    rectificaciones: pedidos.filter((p) => (p.versiones ?? []).length > 0),
+  };
+  const sinConfirmar = entregas.filter((e) => !e.recibida).length;
+  const alertasAb = pedidos.flatMap((p) => (p.alertas ?? []).filter((a) => a.estado !== "Cerrada")).length;
+  const detPend = pend.reduce((n, p) => n + detsDe(p).filter(([, d]) => !d.validado).length, 0);
+  const lista = conMarcas((grupos as Record<string, PedidoLab[]>)[sub] ?? [])
+    .filter(({ p, envio }) => (!fil.fecha || envio.fecha.slice(0, 10) === fil.fecha) && (!fil.turno || envio.turno === fil.turno) && (!fil.medico || p.doctor === fil.medico) && (!fil.tecnico || tecnicosDe(p).includes(fil.tecnico)) && (!fil.prioridad || prioridadLab(p) === fil.prioridad) && (!fil.sede || (p.sucursalId ?? c.sedes[0]?.id) === fil.sede) && (!fil.categoria || itemsDeOrden(p, c.catalogo).some((it) => it.ex?.categoria === fil.categoria)) && (!fil.estado || estadoSolicitud(p, c.catalogo) === fil.estado))
+    .sort((a, b) => Number(b.critico) - Number(a.critico) || ORDEN_PRIO.indexOf(prioridadLab(a.p)) - ORDEN_PRIO.indexOf(prioridadLab(b.p)) || a.envio.fecha.localeCompare(b.envio.fecha));
+  const opciones = (xs: string[]) => [...new Set(xs.filter(Boolean))].sort();
+  const base = conMarcas(pedidos.filter((p) => !["Borrador", "Anulada"].includes(p.estado)));
+  const sel = (k: keyof typeof fil, label: string, ops: string[]) => <select value={fil[k]} onChange={(e) => setFil({ ...fil, [k]: e.target.value })} className={`${inp} h-9 px-2 text-xs`} aria-label={label}><option value="">{label}</option>{ops.map((o) => <option key={o}>{o}</option>)}</select>;
+  const abierta = pedidos.find((x) => x.id === rev) ?? null;
+  return (
+    <Seccion icon={ShieldCheck} titulo="Validación profesional de laboratorio" sub="Revisión, validación, firma y liberación: solo el bacteriólogo habilitado">
+      <div className="mb-4 flex flex-wrap items-center gap-3 rounded-2xl bg-secondary/50 p-3 ring-1 ring-border/60">
+        <Avatar nombre={c.user.nombre} size="size-11" />
+        <div className="min-w-[12rem] flex-1 text-sm">
+          <p className="flex flex-wrap items-center gap-2 font-semibold"><Microscope className="size-4 text-[rgb(var(--acc))]" aria-hidden="true" /> {c.user.nombre}<Insignia className="bg-emerald-100 text-emerald-800"><ShieldCheck className="mr-0.5 inline size-3" /> Autorizado para validar</Insignia></p>
+          <p className="text-xs text-muted-foreground">{perfil?.perfil ?? "Bacteriólogo"} · Registro profesional {perfil?.registro ?? "—"} · ReTHUS {perfil?.rethus ?? "—"} · {perfil?.estado ?? ""}{perfil?.autorizacion?.fecha ? ` · autorizado por ${perfil.autorizacion.por} el ${fechaDe(perfil.autorizacion.fecha)}${perfil.autorizacion.vigenteHasta ? ` (hasta ${fechaDe(perfil.autorizacion.vigenteHasta)})` : ""}` : ""}</p>
+          <p className="text-xs text-muted-foreground">Sede: {perfil?.sedes?.length ? c.sedes.filter((x) => perfil.sedes!.includes(x.id)).map((x) => x.nombre).join(", ") : "todas"} · Turno actual: <b>{tActual.nombre}</b> · {new Date().toLocaleString("es-CO", { dateStyle: "full", timeStyle: "short", timeZone: "America/Bogota" })}</p>
+        </div>
+      </div>
+      <div className="mb-4"><BienvenidaBacteriologo c={c} /></div>
+      <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
+        <Mini icon={Clock} label="Órdenes pendientes" value={grupos.pendientes.length} tono="amarillo" onClick={() => setSub("pendientes")} />
+        <Mini icon={FlaskConical} label="Determinaciones pendientes" value={detPend} tono="amarillo" onClick={() => setSub("pendientes")} />
+        <Mini icon={History} label="Del turno anterior" value={grupos.anterior.length} tono="violeta" onClick={() => setSub("anterior")} />
+        <Mini icon={AlertTriangle} label="Urgentes" value={grupos.urgentes.length} tono="naranja" onClick={() => setSub("urgentes")} />
+        <Mini icon={Siren} label="Resultados críticos" value={grupos.criticos.length} tono="rojo" onClick={() => setSub("criticos")} />
+        <Mini icon={Clock} label="Fuera del tiempo esperado" value={grupos.vencidas.length} tono="naranja" onClick={() => setSub("vencidas")} />
+        <Mini icon={RotateCcw} label="Pendientes de repetición" value={grupos.repeticiones.length} tono="naranja" onClick={() => setSub("repeticiones")} />
+        <Mini icon={Check} label="Validados hoy" value={grupos.validados.length} tono="verde" onClick={() => setSub("validados")} />
+        <Mini icon={PenLine} label="Firmados sin liberar" value={grupos.firma.length} tono="violeta" onClick={() => setSub("firma")} />
+        <Mini icon={FileCheck} label="Informes liberados hoy" value={grupos.liberados.length} tono="verde" onClick={() => setSub("liberados")} />
+      </div>
+      <SubTabs valor={sub} onChange={setSub} opciones={[{ v: "pendientes", l: "Pendientes", n: grupos.pendientes.length }, { v: "anterior", l: "Turno anterior", n: grupos.anterior.length }, { v: "urgentes", l: "Urgentes", n: grupos.urgentes.length }, { v: "criticos", l: "Críticos", n: grupos.criticos.length }, { v: "repeticiones", l: "Repeticiones", n: grupos.repeticiones.length }, { v: "validados", l: "Validados hoy", n: grupos.validados.length }, { v: "firma", l: "Sin liberar", n: grupos.firma.length }, { v: "liberados", l: "Liberados hoy", n: grupos.liberados.length }, { v: "rectificaciones", l: "Rectificaciones", n: grupos.rectificaciones.length }, { v: "alertas", l: "Alertas críticas", n: alertasAb }, { v: "entregas", l: "Entregas de turno", n: sinConfirmar }]} />
+      {sub === "alertas" ? <Alertas c={c} /> : sub === "entregas" ? <EntregasTurno c={c} /> : (
+        <>
+          <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-8">
+            <input type="date" value={fil.fecha} onChange={(e) => setFil({ ...fil, fecha: e.target.value })} className={`${inp} h-9 min-w-0 px-2 text-xs`} aria-label="Fecha de registro" />
+            {sel("turno", "Turno", turnosDe(c).map((t) => t.nombre))}
+            {sel("medico", "Profesional", opciones(base.map((x) => x.p.doctor)))}
+            {sel("tecnico", "Técnico", opciones(base.flatMap((x) => tecnicosDe(x.p))))}
+            {sel("prioridad", "Prioridad", [...PRIORIDADES_LAB])}
+            {sel("sede", "Sede", [])}
+            {sel("categoria", "Tipo de estudio", [...CATEGORIAS_LAB])}
+            {sel("estado", "Estado", Object.keys(COLOR_SOL))}
+          </div>
+          {lista.length === 0 ? <Vacio icon={ShieldCheck} texto="No hay estudios en esta bandeja con esos filtros." /> : (
+            <div className="overflow-x-auto"><table className="w-full text-xs [&_td]:pr-2 [&_th]:pr-2"><thead><tr className="text-left text-[10px] uppercase tracking-wider text-muted-foreground"><th className="py-1.5">N.º</th><th>Paciente</th><th>Documento</th><th>Edad</th><th>Procedencia</th><th>Estudios</th><th>Det.</th><th>Médico</th><th>Registró</th><th>Registro</th><th>Turno</th><th>Espera</th><th>Prioridad</th><th>Marcas</th><th>Estado</th><th /></tr></thead><tbody>
+              {lista.map(({ p, anormal, critico, pr, f, envio }) => (
+                <tr key={p.id} className={`border-t border-border/60 align-top ${critico ? "bg-red-50/60" : ""}`}>
+                  <td className="py-2 font-mono">{numeroLab(p)}</td><td className="font-semibold">{p.paciente}</td><td>{f?.dni ?? "—"}</td><td>{pr.edad ?? "—"}</td><td>{p.procedencia ?? "—"}</td>
+                  <td className="max-w-[12rem] truncate" title={nombresPedidoLab(p).join(", ")}>{nombresPedidoLab(p).join(", ")}</td><td>{detsDe(p).filter(([, d]) => d.validado).length}/{detsDe(p).length || itemsDeOrden(p, c.catalogo).length}</td>
+                  <td>{nombreCorto(p.doctor)}</td><td>{tecnicosDe(p).join(", ") || "—"}</td><td>{fechaHora(envio.fecha)}</td><td>{envio.turno}</td><td>{hTxt(horasEntre(envio.fecha, ahora))}</td>
+                  <td><Insignia className={COLOR_PRIO[prioridadLab(p)]}>{prioridadLab(p)}</Insignia></td>
+                  <td>{critico && <Insignia className="bg-red-600 text-white"><Siren className="mr-0.5 inline size-3" />Crítico</Insignia>} {anormal && <Insignia className="bg-amber-100 text-amber-800">Anormal</Insignia>}</td>
+                  <td><Insignia className={COLOR_SOL[estadoSolicitud(p, c.catalogo)]}>{estadoSolicitud(p, c.catalogo)}</Insignia></td>
+                  <td><button type="button" onClick={() => setRev(p.id)} className={btn}><Search className="size-3.5" /> Revisar</button></td>
+                </tr>
+              ))}
+            </tbody></table></div>
+          )}
+        </>
+      )}
+      {abierta && <RevisionLab c={c} p={abierta} onCerrar={() => setRev(null)} />}
     </Seccion>
   );
 }
-function BandejaValidacion({ c }: { c: CtxLab }) {
-  const { pedidos, catalogo } = c;
+
+/** Ventana de revisión: datos clínicos, preanalíticos y analíticos, y la validación determinación por determinación. */
+function RevisionLab({ c, p, onCerrar }: { c: CtxLab; p: PedidoLab; onCerrar: () => void }) {
   const [, setEstudios] = useDato<Estudio[]>(KEY_ESTUDIOS, []);
-  const lista = pedidos.filter((p) => ["Pendiente de validación", "Validada"].includes(etapaLab(p))).sort((a, b) => Number(!!(b.alertas ?? []).length) - Number(!!(a.alertas ?? []).length) || ["Inmediata", "Urgente", "Preferente", "Rutina"].indexOf(prioridadLab(a)) - ["Inmediata", "Urgente", "Preferente", "Rutina"].indexOf(prioridadLab(b)));
-  const liberar = async (p: PedidoLab, publicar: boolean) => {
-    const ok = await c.guardar({ ...p, estado: publicar ? "Publicada" : "Validada" }, publicar ? "Validado y liberado: ya está en la historia clínica y en el portal." : "Resultado validado (falta liberar).");
-    if (!ok) return;
-    c.log(publicar ? "Laboratorio: informe validado y liberado" : "Laboratorio: resultado validado", `${p.paciente} · ${numeroLab(p)} · versión ${(p.versiones ?? []).length + 1}`);
-    if (publicar) {
-      // Copia en Estudios: la usan los gráficos de evolución de la historia clínica (es el mismo resultado, no otro registro clínico)
-      const its = itemsDeOrden(p, catalogo);
+  const { pr, f } = marcasDe(p, c);
+  const its = itemsDeOrden(p, c.catalogo);
+  const [sel, setSel] = useState<string[]>([]);
+  const [confirmando, setConfirmando] = useState(false);
+  const [revise, setRevise] = useState(false);
+  const [enviando, setEnviando] = useState(false);
+  const dets = p.detalles ?? {};
+  const faltan = Object.entries(dets).filter(([, d]) => !d.validado);
+  const pendienteVal = etapaLab(p) === "Pendiente de validación";
+  const accion = async (cambio: Partial<PedidoLab>, txt: string, evento: string) => {
+    if (enviando) return false;
+    setEnviando(true);
+    const ok = await c.guardar(JSON.parse(JSON.stringify({ ...p, ...cambio })) as PedidoLab, txt);
+    setEnviando(false);
+    if (ok) c.log(evento, `${p.paciente} · ${numeroLab(p)}`);
+    return ok;
+  };
+  const validarSel = async () => {
+    if (!revise) return void toast.error("Confirme que revisó cada resultado seleccionado.");
+    if (await accion({ validarDet: sel }, `${sel.length} determinación(es) validada(s).`, "Laboratorio: determinaciones validadas")) { setSel([]); setConfirmando(false); setRevise(false); }
+  };
+  const devolver = async (tipo: "Repetir" | "Corrección") => {
+    const m = motivoPedido(tipo === "Repetir" ? "¿Qué determinación repetir y por qué?" : "¿Qué hay que corregir?");
+    if (m) await accion({ estado: "Corrección solicitada", motivo: `${tipo}: ${m}` }, "Se devolvió al procesamiento.", tipo === "Repetir" ? "Laboratorio: repetición solicitada" : "Laboratorio: devuelto para corrección");
+  };
+  const nuevaMuestra = async () => {
+    const m = motivoPedido("Motivo de la nueva muestra:");
+    if (!m) return;
+    const act = (p.muestras ?? []).filter((x) => ["Aceptada", "Recibida"].includes(x.estado));
+    if (!act.length) return void toast.error("No hay una muestra aceptada para reemplazar.");
+    const ms = [...(p.muestras ?? []).map((x) => (act.some((y) => y.id === x.id) ? { ...x, estado: "Rechazada" as const, causaRechazo: "Nueva muestra solicitada por el bacteriólogo", motivoRechazo: m } : x)), ...act.map((x) => JSON.parse(JSON.stringify({ id: nuevoId(), tipo: x.tipo, estado: "Pendiente de nueva extracción", reemplazaA: x.id, recipiente: x.recipiente, examenes: x.examenes })) as MuestraLab)];
+    await accion({ muestras: ms, estado: "Muestra rechazada", motivo: `Nueva muestra: ${m}` }, "Se pidió una nueva muestra.", "Laboratorio: nueva muestra solicitada");
+  };
+  const firmar = async (liberar: boolean) => {
+    const ok = await accion({ estado: liberar ? "Publicada" : "Validada" }, liberar ? "Informe autorizado, firmado y liberado: ya está en la historia clínica y en el portal." : "Informe autorizado y firmado (falta liberarlo).", liberar ? "Laboratorio: informe liberado" : "Laboratorio: informe autorizado y firmado");
+    if (ok && liberar) {
       const r = p.resultados ?? {};
       setEstudios((prev) => [{ id: `lab-${p.id}`, pacienteId: p.pacienteId, tipo: (p.paneles ?? []).some((x) => ["renal", "iono", "orina", "fosfo"].includes(x)) ? "Laboratorio renal" : "Laboratorio general", fecha: isoDe(new Date()), titulo: `Laboratorio: ${nombresPedidoLab(p).join(", ")}`, informe: its.map((it) => { const v = valorDe(p, it); return v === undefined ? "" : `${it.nombre}: ${v}${it.ex?.unidad ? ` ${it.ex.unidad}` : ""}`; }).filter(Boolean).join(" · "), valores: JSON.parse(JSON.stringify({ creatinina: r["creatinina"], egfr: r["egfr"], potasio: r["potasio"], urea: r["urea"], proteinuria: r["proteinuria"], hemoglobina: r["hemoglobina"], ldl: r["ldl"] })) as ValoresEstudio, cargadoPor: c.user.nombre, creado: new Date().toISOString(), labPedidoId: p.id } as Estudio, ...prev.filter((x) => x.id !== `lab-${p.id}`)]);
+      onCerrar();
     }
   };
-  const devolver = async (p: PedidoLab, tipo: "Rechazado" | "Repetir") => {
-    const m = motivoPedido(tipo === "Repetir" ? "¿Qué determinación repetir y por qué?" : "Motivo del rechazo del resultado:");
-    if (!m) return;
-    if (await c.guardar({ ...p, estado: "Corrección solicitada", motivo: `${tipo}: ${m}` }, "Se devolvió al procesamiento.")) c.log(tipo === "Repetir" ? "Laboratorio: repetición solicitada" : "Laboratorio: resultado rechazado", `${p.paciente} · ${m}`);
-  };
-  if (!lista.length) return <Vacio icon={ShieldCheck} texto="No hay resultados esperando validación." />;
+  const marcadas = sel.map((k) => its.find((it) => it.clave === k)).filter((x): x is ItemLab => !!x);
   return (
-    <ul className="space-y-4">{lista.map((p) => {
-      const f = c.ficha(p.pacienteId);
-      const pr: PacRango = { sexo: f?.sexo, edad: edadAnios(f?.nacimiento) };
-      return (
-        <li key={p.id} className="space-y-3 rounded-2xl border border-border/70 bg-card p-4">
-          <div className="flex flex-wrap items-center gap-2"><button type="button" onClick={() => c.abrir(p.id)} className="font-semibold hover:underline">{p.paciente}</button><Insignia className={COLOR_PRIO[prioridadLab(p)]}>{prioridadLab(p)}</Insignia>{etapaLab(p) === "Validada" && <Insignia className="bg-teal-100 text-teal-800">Validado · falta liberar</Insignia>}{(p.versiones ?? []).length > 0 && <Insignia className="bg-orange-100 text-orange-800">Rectificación · versión {(p.versiones ?? []).length + 1}</Insignia>}{(p.alertas ?? []).some((a) => a.estado !== "Cerrada") && <Insignia className="bg-red-600 text-white">Valor crítico</Insignia>}<span className="text-xs text-muted-foreground">{numeroLab(p)} · {pr.edad !== undefined ? `${pr.edad} años · ` : ""}{f?.sexo ?? ""} · {p.doctor}</span></div>
-          <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="text-left text-[11px] uppercase tracking-wider text-muted-foreground"><th className="py-1.5">Estudio</th><th>Resultado</th><th>Referencia</th><th>Anterior</th><th>Registro</th></tr></thead><tbody>
-            {itemsDeOrden(p, catalogo).map((it) => {
-              const v = valorDe(p, it);
-              const det = p.detalles?.[it.clave];
-              const i = interpretar(it, v, pr, det);
-              const ex = it.ex ? rangoPara(it.ex, pr) : undefined;
-              return <tr key={it.clave} className="border-t border-border/60 align-top"><td className="py-2 font-medium">{it.nombre}{det?.externo && <span className="block text-[11px] font-normal text-sky-700">Externo: {det.externo}</span>}</td><td className={i !== "ok" && i !== "pendiente" ? "font-bold text-red-700" : ""}>{v ?? "—"} {it.ex?.unidad}{i !== "ok" && <Insignia className={`ml-1 ${INTERP[i].c}`}>{INTERP[i].l}</Insignia>}{det?.delta && <span className="block text-[11px] font-semibold text-orange-700">Delta: {det.delta}</span>}</td><td className="text-xs text-muted-foreground">{ex ? refExamen(ex) : "—"}</td><td className="text-xs text-muted-foreground">{det?.previo ? `${det.previo.valor} (${fechaDe(det.previo.fecha)})` : "—"}</td><td className="text-xs">{[det?.metodo, det?.equipo && `equipo ${det.equipo}`, det?.lote && `lote ${det.lote}`, det?.obs, det?.por && `por ${det.por}`].filter(Boolean).join(" · ")}</td></tr>;
-            })}
-          </tbody></table></div>
-          {(p.versiones ?? []).length > 0 && <p className="text-xs text-muted-foreground">Motivo de la rectificación: {p.versiones![p.versiones!.length - 1]!.motivo}</p>}
-          <p className="text-[11px] text-muted-foreground">Al validar quedan registrados su nombre, la fecha y hora, la versión del informe y un sello verificable (firma electrónica; no es una firma digital certificada). El control de calidad analítico del día se revisa en Estadísticas y calidad.</p>
-          <div className="flex flex-wrap justify-end gap-2">
-            <button type="button" onClick={() => void devolver(p, "Rechazado")} className={`${btn} text-red-700`}><Ban className="size-3.5" /> Rechazar</button>
-            <button type="button" onClick={() => void devolver(p, "Repetir")} className={btn}><RotateCcw className="size-3.5" /> Solicitar repetición</button>
-            {etapaLab(p) === "Pendiente de validación" && <button type="button" onClick={() => void liberar(p, false)} className={btn}><Check className="size-3.5" /> Validar sin liberar</button>}
-            <Button className="h-8 rounded-lg" onClick={() => void liberar(p, true)}><ShieldCheck className="size-4" /> {etapaLab(p) === "Validada" ? "Liberar informe" : "Validar y liberar"}</Button>
+    <Modal titulo={`Revisión profesional · ${p.paciente} · ${numeroLab(p)}`} onCerrar={onCerrar} ancho="max-w-6xl">
+      <div className="space-y-4 text-sm">
+        {!LAB_CERRADO.includes(p.estado) && <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs font-bold tracking-wide text-amber-900 ring-1 ring-amber-200">RESULTADO PRELIMINAR — PENDIENTE DE VALIDACIÓN PROFESIONAL</p>}
+        <div className="grid gap-3 lg:grid-cols-2">
+          <div className="rounded-2xl p-3 ring-1 ring-border/60">
+            <p className="mb-1 text-xs font-bold uppercase tracking-wider text-muted-foreground">Información clínica</p>
+            <p><b>{p.paciente}</b> · {f?.tipoDoc ?? "CC"} {f?.dni ?? "—"} · {pr.edad !== undefined ? `${pr.edad} años` : "edad sin dato"} · {f?.sexo ?? "sexo sin dato"}</p>
+            <p className="text-xs">Diagnóstico: {p.diagnosticos?.length ? p.diagnosticos.map((d) => `${d.codigo} ${d.descripcion}`).join(" · ") : p.justificacion ?? "—"}</p>
+            <p className="text-xs">Solicita: {p.doctor}{p.especialidad ? ` (${p.especialidad})` : ""} · Procedencia: {p.procedencia ?? "—"} · Prioridad: {prioridadLab(p)}{p.medicacion ? ` · Medicación: ${p.medicacion}` : ""}</p>
           </div>
-        </li>
-      );
-    })}</ul>
+          <div className="rounded-2xl p-3 ring-1 ring-border/60">
+            <p className="mb-1 text-xs font-bold uppercase tracking-wider text-muted-foreground">Información preanalítica</p>
+            {(p.muestras ?? []).length === 0 ? <p className="text-xs text-muted-foreground">Sin muestras registradas.</p> : <ul className="space-y-0.5 text-xs">{(p.muestras ?? []).map((m) => <li key={m.id}><b>{m.codigo ?? "—"}</b> {m.tipo}{m.recipiente ? ` · ${m.recipiente}` : ""} · {m.estado}{m.extraidaPor ? ` · extrajo ${m.extraidaPor} ${fechaHora(m.fechaExtraccion!)}` : ""}{m.recibidaPor ? ` · recibió ${m.recibidaPor} ${fechaHora(m.fechaRecepcion!)}` : ""}{m.conservacion ? ` · ${m.conservacion}` : ""}{m.causaRechazo ? ` · ${m.causaRechazo}` : ""}</li>)}</ul>}
+            {(p.historial ?? []).some((h) => /incidencia/i.test(h.nota ?? "")) && <p className="mt-1 text-xs text-orange-700">Hay incidencias en el historial de la orden.</p>}
+          </div>
+        </div>
+        <div className="overflow-x-auto rounded-2xl ring-1 ring-border/60">
+          <table className="w-full text-xs [&_td]:px-2 [&_th]:px-2"><thead><tr className="bg-secondary/50 text-left text-[10px] uppercase tracking-wider text-muted-foreground"><th className="py-2">Sel.</th><th>Determinación</th><th>Resultado</th><th>Referencia</th><th>Método · equipo · lote</th><th>Control de calidad</th><th>Anterior</th><th>Delta</th><th>Observaciones</th><th>Registró</th><th>Validación</th></tr></thead><tbody>
+            {its.map((it) => {
+              const d = dets[it.clave];
+              const v = valorDe(p, it);
+              const i = interpretar(it, v, pr, d);
+              const ex = it.ex ? rangoPara(it.ex, pr) : undefined;
+              const ya = !!d?.validado;
+              return (
+                <tr key={it.clave} className={`border-t border-border/60 align-top ${esCritico(i) ? "bg-red-50" : i !== "ok" && i !== "pendiente" ? "bg-amber-50/60" : ""}`}>
+                  <td className="py-2">{d && !ya && pendienteVal ? <input type="checkbox" checked={sel.includes(it.clave)} onChange={(e) => setSel(e.target.checked ? [...sel, it.clave] : sel.filter((x) => x !== it.clave))} aria-label={`Seleccionar ${it.nombre}`} /> : ya ? <Check className="size-4 text-emerald-600" aria-label="Validada" /> : null}</td>
+                  <td className="font-semibold">{it.nombre}{d?.externo && <span className="block font-normal text-sky-700">Externo: {d.externo}</span>}</td>
+                  <td className={i !== "ok" && i !== "pendiente" ? "font-bold text-red-700" : ""}>{v ?? "—"} {it.ex?.unidad}{i !== "ok" && i !== "pendiente" && <Insignia className={`ml-1 ${INTERP[i].c}`}>{INTERP[i].l}</Insignia>}</td>
+                  <td className="text-muted-foreground">{ex ? refExamen(ex) : "—"}</td>
+                  <td>{[d?.metodo, d?.equipo, d?.lote && `lote ${d.lote}`].filter(Boolean).join(" · ") || "—"}</td>
+                  <td className="text-muted-foreground">Sin registro (pendiente)</td>
+                  <td className="text-muted-foreground">{d?.previo ? `${d.previo.valor} (${fechaDe(d.previo.fecha)})` : "—"}</td>
+                  <td className={d?.delta ? "font-semibold text-orange-700" : "text-muted-foreground"}>{d?.delta ?? "—"}</td>
+                  <td>{d?.obs ?? "—"}</td>
+                  <td>{d?.por ? <><TestTubes className="mr-0.5 inline size-3" aria-hidden="true" />{d.por}<span className="block text-muted-foreground">{d.fecha ? fechaHora(d.fecha) : ""}{d.turno ? ` · ${d.turno}` : ""}</span></> : "—"}</td>
+                  <td>{d?.validado ? <><Microscope className="mr-0.5 inline size-3 text-emerald-700" aria-hidden="true" />{d.validado.por}<span className="block text-muted-foreground">{fechaHora(d.validado.fecha)}</span></> : <span className="text-amber-700">Pendiente</span>}</td>
+                </tr>
+              );
+            })}
+          </tbody></table>
+        </div>
+        {confirmando && (
+          <div className="space-y-2 rounded-2xl bg-secondary/50 p-3 ring-1 ring-border/60">
+            <p className="font-semibold">Vista previa · {marcadas.length} determinación(es) a validar</p>
+            <ul className="text-xs">{marcadas.map((it) => { const d = dets[it.clave]; const i = interpretar(it, valorDe(p, it), pr, d); return <li key={it.clave} className={esCritico(i) ? "font-bold text-red-700" : i !== "ok" ? "text-amber-800" : ""}>{it.nombre}: {String(valorDe(p, it) ?? "—")} {it.ex?.unidad ?? ""} {i !== "ok" && i !== "pendiente" ? `· ${INTERP[i].l}` : ""}{d?.delta ? ` · delta ${d.delta}` : ""}</li>; })}</ul>
+            {marcadas.some((it) => esCritico(interpretar(it, valorDe(p, it), pr, dets[it.clave]))) && (p.alertas ?? []).some((a) => a.estado !== "Cerrada") && <p className="text-xs font-semibold text-red-700">Hay una alerta crítica abierta: gestiónela en «Alertas críticas» (la comunicación no reemplaza la validación).</p>}
+            <p className="text-xs text-muted-foreground">Control de calidad analítico del día: el sistema todavía no lo registra; verifíquelo según el protocolo del laboratorio.</p>
+            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={revise} onChange={(e) => setRevise(e.target.checked)} /> Revisé cada resultado seleccionado y lo valido con mi usuario.</label>
+            <div className="flex justify-end gap-2"><Button variant="ghost" onClick={() => { setConfirmando(false); setRevise(false); }}>Cancelar</Button><Button disabled={enviando || !revise} onClick={() => void validarSel()}><ShieldCheck className="size-4" /> Validar {marcadas.length}</Button></div>
+          </div>
+        )}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-[11px] text-muted-foreground">Cada acción queda a su nombre, con fecha, hora y turno. La firma es electrónica con su sesión y segundo factor, sellada por el servidor (no es firma digital certificada). Quien registró y quien validó quedan separados.</p>
+          <div className="flex flex-wrap gap-1.5">
+            {pendienteVal && <button type="button" disabled={!sel.length} onClick={() => setConfirmando(true)} className={`${btn} disabled:opacity-40`}><ShieldCheck className="size-3.5" /> Validar seleccionadas ({sel.length})</button>}
+            {pendienteVal && <button type="button" onClick={() => void devolver("Repetir")} className={btn}><RotateCcw className="size-3.5" /> Solicitar repetición</button>}
+            {pendienteVal && <button type="button" onClick={() => void nuevaMuestra()} className={btn}><Droplets className="size-3.5" /> Solicitar nueva muestra</button>}
+            {pendienteVal && <button type="button" onClick={() => void devolver("Corrección")} className={`${btn} text-red-700`}><Ban className="size-3.5" /> Devolver para corrección</button>}
+            {(p.alertas ?? []).some((a) => a.estado !== "Cerrada") && <button type="button" onClick={() => { onCerrar(); c.irA("validacion", { sub: "alertas" }); }} className={`${btn} text-red-700`}><Siren className="size-3.5" /> Gestionar alerta crítica</button>}
+            {pendienteVal && <Button className="h-8 rounded-lg" variant="outline" disabled={enviando || faltan.length > 0} title={faltan.length ? "Primero valide cada determinación" : undefined} onClick={() => void firmar(false)}><PenLine className="size-4" /> Firmar informe</Button>}
+            {(pendienteVal || p.estado === "Validada") && <Button className="h-8 rounded-lg" disabled={enviando || faltan.length > 0} title={faltan.length ? "Primero valide cada determinación" : undefined} onClick={() => void firmar(true)}><FileCheck className="size-4" /> {p.estado === "Validada" ? "Liberar informe" : "Firmar y liberar"}</Button>}
+            {LAB_CERRADO.includes(p.estado) && <button type="button" onClick={() => { onCerrar(); c.cargar(p); }} className={btn}><Pencil className="size-3.5" /> Rectificar</button>}
+          </div>
+        </div>
+        {faltan.length > 0 && pendienteVal && <p className="text-right text-xs text-amber-700">Faltan {faltan.length} determinación(es) por validar antes de firmar.</p>}
+      </div>
+    </Modal>
+  );
+}
+
+/* ═══════════════ ENTREGA DIGITAL DE TURNO ═══════════════ */
+function resumenTurno(c: CtxLab, desde: string) {
+  const dentro = (f?: string) => !!f && f >= desde;
+  const ps = c.pedidos.filter((p) => p.estado !== "Borrador");
+  const ms = ps.flatMap((p) => p.muestras ?? []);
+  const al = ps.flatMap((p) => p.alertas ?? []);
+  return {
+    "Solicitudes recibidas": ps.filter((p) => dentro(p.fecha)).length,
+    "Muestras recibidas": ms.filter((m) => dentro(m.fechaRecepcion)).length,
+    "Muestras pendientes": ms.filter((m) => ["Pendiente de extracción", "Pendiente de nueva extracción", "Extraída", "En transporte"].includes(m.estado)).length,
+    "Muestras rechazadas": ms.filter((m) => m.estado === "Rechazada" && dentro(m.fecha)).length,
+    "Resultados registrados": ps.reduce((n, p) => n + Object.values(p.detalles ?? {}).filter((d) => dentro(d.fecha)).length, 0),
+    "Pendientes de validación": ps.filter((p) => etapaLab(p) === "Pendiente de validación").length,
+    "Críticos detectados": al.filter((a) => dentro(a.detectada)).length,
+    "Alertas comunicadas": al.filter((a) => a.intentos.some((x) => dentro(x.fecha))).length,
+    "Alertas sin cerrar": al.filter((a) => a.estado !== "Cerrada").length,
+    "Repeticiones pendientes": ps.filter((p) => etapaLab(p) === "Corrección solicitada").length,
+  };
+}
+function EntregasTurno({ c }: { c: CtxLab }) {
+  const [entregas] = useDato<EntregaTurnoLab[]>(KEY_LAB_ENTREGAS, []);
+  const [nueva, setNueva] = useState(false);
+  const lista = [...entregas].sort((a, b) => (b.fecha ?? "").localeCompare(a.fecha ?? ""));
+  const vm = useVerMas(lista, 6);
+  const confirmar = async (e: EntregaTurnoLab) => {
+    const nota = window.prompt("Nota de recepción (opcional). Confirmar la entrega no valida ningún estudio.") ?? null;
+    if (nota === null) return;
+    const r = await guardarEnColeccion(KEY_LAB_ENTREGAS, [JSON.parse(JSON.stringify({ ...e, recibida: { nota: nota.trim() || undefined } })) as EntregaTurnoLab]);
+    if (!r.ok) return void toast.error(r.error);
+    toast.success("Recepción del turno confirmada.");
+    c.log("Laboratorio: recepción de entrega de turno", `${e.turno} · ${e.por}`);
+  };
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2"><p className="text-xs text-muted-foreground">Las entregas no se borran. La confirma el bacteriólogo entrante; confirmar la recepción no equivale a validar los estudios.</p>{(c.tecnico || c.validador) && <Button className="h-9 rounded-lg" onClick={() => setNueva(true)}><ClipboardList className="size-4" /> Entrega de turno</Button>}</div>
+      {lista.length === 0 ? <Vacio icon={ClipboardList} texto="Todavía no hay entregas de turno." /> : (
+        <ul className="space-y-2">{vm.items.map((e) => (
+          <li key={e.id} className="rounded-2xl border border-border/70 bg-card p-3 text-sm">
+            <div className="flex flex-wrap items-center gap-2"><b>Turno {e.turno}</b><span className="text-xs text-muted-foreground">cerró {e.por} · {e.fecha ? fechaHora(e.fecha) : ""}</span>{e.recibida ? <Insignia className="bg-emerald-100 text-emerald-800">Recibida por {e.recibida.por}{e.recibida.fecha ? ` · ${fechaHora(e.recibida.fecha)}` : ""}</Insignia> : <Insignia className="bg-amber-100 text-amber-800">Sin confirmar</Insignia>}{!e.recibida && c.validador && e.porId !== c.user.id && <button type="button" onClick={() => void confirmar(e)} className={btn}><Check className="size-3.5" /> Confirmar recepción</button>}</div>
+            <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-0.5 text-xs sm:grid-cols-5">{Object.entries(e.resumen).map(([k, v]) => <span key={k}>{k}: <b>{v}</b></span>)}</div>
+            {e.pendientes.length > 0 && <p className="mt-1 text-xs">Pendientes: {e.pendientes.map((x) => `${x.paciente}${x.numero ? ` (N.º ${String(x.numero).padStart(6, "0")})` : ""}`).join(" · ")}</p>}
+            {[["Incidencias técnicas", e.incidencias], ["Fallos de equipos", e.fallosEquipos], ["Observaciones", e.observaciones], ["Nota de recepción", e.recibida?.nota]].filter(([, v]) => v).map(([k, v]) => <p key={k} className="text-xs"><b>{k}:</b> {v}</p>)}
+          </li>
+        ))}{vm.boton && <li className="list-none">{vm.boton}</li>}</ul>
+      )}
+      {nueva && <FormEntrega c={c} onCerrar={() => setNueva(false)} />}
+    </div>
+  );
+}
+function FormEntrega({ c, onCerrar }: { c: CtxLab; onCerrar: () => void }) {
+  const turno = inicioTurno(new Date().toISOString(), turnosDe(c));
+  const resumen = resumenTurno(c, turno.desde);
+  const pendientes = c.pedidos.filter((p) => ["Pendiente de validación", "Corrección solicitada", "En procesamiento", "Muestra aceptada"].includes(etapaLab(p))).slice(0, 200).map((p) => ({ id: p.id, numero: p.numero, paciente: p.paciente, estado: etapaLab(p) }));
+  const [inc, setInc] = useState("");
+  const [fallos, setFallos] = useState("");
+  const [obs, setObs] = useState("");
+  const [enviando, setEnviando] = useState(false);
+  const guardar = async () => {
+    setEnviando(true);
+    const r = await guardarEnColeccion(KEY_LAB_ENTREGAS, [JSON.parse(JSON.stringify({ id: nuevoId(), turno: turno.nombre, desde: turno.desde, resumen, pendientes, incidencias: inc.trim() || undefined, fallosEquipos: fallos.trim() || undefined, observaciones: obs.trim() || undefined })) as EntregaTurnoLab]);
+    setEnviando(false);
+    if (!r.ok) return void toast.error(r.error);
+    toast.success("Entrega de turno registrada. Las solicitudes pendientes siguen en sus bandejas.");
+    c.log("Laboratorio: entrega de turno", turno.nombre);
+    onCerrar();
+  };
+  return (
+    <Modal titulo={`Entrega de turno de laboratorio · ${turno.nombre}`} onCerrar={onCerrar} ancho="max-w-3xl">
+      <div className="space-y-3 text-sm">
+        <p className="text-xs text-muted-foreground">Desde {fechaHora(turno.desde)} hasta ahora. Los números salen de los registros del laboratorio; nada se borra al cerrar el turno.</p>
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">{Object.entries(resumen).map(([k, v]) => <div key={k} className="rounded-xl bg-secondary/50 p-2 text-center ring-1 ring-border/60"><p className="text-lg font-semibold tabular-nums">{v}</p><p className="text-[10px] text-muted-foreground">{k}</p></div>)}</div>
+        {pendientes.length > 0 && <p className="text-xs">Quedan {pendientes.length} orden(es) en curso: {pendientes.slice(0, 8).map((x) => x.paciente).join(", ")}{pendientes.length > 8 ? "…" : ""}</p>}
+        <Campo label="Incidencias técnicas"><textarea value={inc} onChange={(e) => setInc(e.target.value)} rows={2} className={`${inp} h-auto py-2`} /></Campo>
+        <Campo label="Fallos de equipos"><textarea value={fallos} onChange={(e) => setFallos(e.target.value)} rows={2} className={`${inp} h-auto py-2`} /></Campo>
+        <Campo label="Observaciones"><textarea value={obs} onChange={(e) => setObs(e.target.value)} rows={2} className={`${inp} h-auto py-2`} /></Campo>
+        <p className="text-[11px] text-muted-foreground">Queda a nombre de {c.user.nombre}; fecha, hora y turno los pone el servidor.</p>
+        <div className="flex justify-end gap-2"><Button variant="ghost" onClick={onCerrar}>Cancelar</Button><Button disabled={enviando} onClick={() => void guardar()}><Check className="size-4" /> Cerrar turno y entregar</Button></div>
+      </div>
+    </Modal>
+  );
+}
+
+/** Lo que el laboratorio envió a validación: solo consulta (sin botones de validar, firmar ni liberar). */
+function EnviadosValidacion({ c }: { c: CtxLab }) {
+  const lista = c.pedidos.filter((p) => ["Pendiente de validación", "Corrección solicitada", "Validada"].includes(etapaLab(p)) || ((p.publicada?.fecha ?? "").slice(0, 10) === isoDe(new Date()))).sort((a, b) => envioDe(b, c).fecha.localeCompare(envioDe(a, c).fecha));
+  const vm = useVerMas(lista, 10);
+  if (!lista.length) return <Vacio icon={ShieldCheck} texto="No hay resultados enviados a validación." />;
+  return (
+    <div className="overflow-x-auto"><table className="w-full text-xs [&_td]:pr-2 [&_th]:pr-2"><thead><tr className="text-left text-[10px] uppercase tracking-wider text-muted-foreground"><th className="py-1.5">N.º</th><th>Paciente</th><th>Estudios</th><th>Enviado</th><th>Procesamiento</th><th>Validación</th><th>Devolución</th><th>Pendientes</th><th>Responsable</th></tr></thead><tbody>
+      {vm.items.map((p) => { const ds = detsDe(p); const e = envioDe(p, c); return (
+        <tr key={p.id} className="border-t border-border/60 align-top">
+          <td className="py-2 font-mono"><button type="button" onClick={() => c.abrir(p.id)} className="hover:underline">{numeroLab(p)}</button></td><td className="font-semibold">{p.paciente}</td><td className="max-w-[12rem] truncate">{nombresPedidoLab(p).join(", ")}</td>
+          <td>{fechaHora(e.fecha)} · {e.turno}</td><td>{etapaLab(p) === "Corrección solicitada" ? "Devuelto" : "Completo"}</td>
+          <td><Insignia className={COLOR_SOL[estadoSolicitud(p, c.catalogo)]}>{p.estado === "Publicada" ? "Liberado" : p.estado === "Validada" ? "Firmado, sin liberar" : etapaLab(p) === "Corrección solicitada" ? "Devuelto" : "Pendiente de validación profesional"}</Insignia></td>
+          <td className="text-orange-800">{etapaLab(p) === "Corrección solicitada" ? p.motivo ?? "—" : "—"}</td><td>{ds.filter(([, d]) => !d.validado).length} de {ds.length}</td><td>{p.validacion?.por ?? "Bacteriólogo de turno"}</td>
+        </tr>
+      ); })}
+    </tbody></table>{vm.boton}</div>
   );
 }
 function Alertas({ c }: { c: CtxLab }) {
@@ -1974,11 +2298,14 @@ function ConfigLabModal({ c, onCerrar }: { c: CtxLab; onCerrar: () => void }) {
   const [proc, setProc] = useState(c.config.procedencias.join("\n"));
   const [perf, setPerf] = useState(c.config.perfiles.map((p) => `${p.nombre}: ${p.examenes.join(", ")}`).join("\n"));
   const [labs, setLabs] = useState(c.config.laboratoriosExternos.map((l) => [l.nombre, l.nit ?? "", l.habilitacion ?? ""].join(" | ")).join("\n"));
+  const [turnosTxt, setTurnosTxt] = useState((c.config.turnos?.length ? c.config.turnos : TURNOS_LAB_BASE).map((t) => `${t.nombre} | ${t.desde} | ${t.hasta}`).join("\n"));
   const guardar = async () => {
     const perfiles = perf.split("\n").map((l) => l.trim()).filter(Boolean).map((l) => { const [nom, resto = ""] = l.split(":"); return { id: normTxt(nom ?? "").replace(/ /g, "-") || nuevoId(), nombre: (nom ?? "").trim(), examenes: resto.split(",").map((x) => x.trim()).filter(Boolean) }; });
     const malos = perfiles.flatMap((p) => p.examenes.filter((x) => !c.catalogo.some((e) => normTxt(e.nombre) === normTxt(x))).map((x) => `${p.nombre}: ${x}`));
     if (malos.length) return void toast.error(`Estos estudios no están en el catálogo: ${malos.slice(0, 4).join(" · ")}`);
-    const cfg: ConfigLab = JSON.parse(JSON.stringify({ ...f, id: ID_CONFIG_LAB, procedencias: proc.split("\n").map((x) => x.trim()).filter(Boolean), perfiles, laboratoriosExternos: labs.split("\n").map((l) => l.split("|").map((x) => x.trim())).filter((x) => x[0]).map(([nombre, nit, habilitacion]) => ({ nombre, nit: nit || undefined, habilitacion: habilitacion || undefined })) }));
+    const turnos = turnosTxt.split("\n").map((l) => l.split("|").map((x) => x.trim())).filter((x) => x[0]).map(([nombre, desde = "", hasta = ""]) => ({ nombre: nombre!, desde, hasta }));
+    if (!turnos.length || turnos.some((t) => !/^\d{2}:\d{2}$/.test(t.desde) || !/^\d{2}:\d{2}$/.test(t.hasta))) return void toast.error("Turnos: escriba cada uno como «Nombre | 07:00 | 13:00».");
+    const cfg: ConfigLab = JSON.parse(JSON.stringify({ ...f, turnos, id: ID_CONFIG_LAB, procedencias: proc.split("\n").map((x) => x.trim()).filter(Boolean), perfiles, laboratoriosExternos: labs.split("\n").map((l) => l.split("|").map((x) => x.trim())).filter((x) => x[0]).map(([nombre, nit, habilitacion]) => ({ nombre, nit: nit || undefined, habilitacion: habilitacion || undefined })) }));
     if (await c.guardarCatalogo([cfg], "Configuración guardada.")) { c.log("Laboratorio: configuración modificada", ""); onCerrar(); }
   };
   return (
@@ -1991,6 +2318,7 @@ function ConfigLabModal({ c, onCerrar }: { c: CtxLab; onCerrar: () => void }) {
         <div><p className="mb-1 text-xs text-muted-foreground">Meta de entrega por prioridad (horas)</p><div className="grid grid-cols-4 gap-2">{PRIORIDADES_LAB.map((p) => <Campo key={p} label={p}><input type="number" min={0.25} step={0.25} value={f.tat[p]} onChange={(e) => setF({ ...f, tat: { ...f.tat, [p]: Number(e.target.value) || 1 } })} className={inp} /></Campo>)}</div></div>
         <Campo label="Procedencias (una por línea)"><textarea value={proc} onChange={(e) => setProc(e.target.value)} rows={4} className={`${inp} h-auto py-2`} /></Campo>
         <Campo label="Perfiles rápidos (Nombre: estudio, estudio…)"><textarea value={perf} onChange={(e) => setPerf(e.target.value)} rows={7} className={`${inp} h-auto py-2 font-mono text-xs`} /></Campo>
+        <Campo label="Turnos del laboratorio, hora de Colombia (Nombre | desde | hasta)"><textarea value={turnosTxt} onChange={(e) => setTurnosTxt(e.target.value)} rows={3} className={`${inp} h-auto py-2 font-mono text-xs`} /></Campo>
         <Campo label="Laboratorios externos (Nombre | NIT | código de habilitación)"><textarea value={labs} onChange={(e) => setLabs(e.target.value)} rows={3} placeholder="Escriba solo datos reales del laboratorio receptor" className={`${inp} h-auto py-2 font-mono text-xs`} /></Campo>
         <div><p className="mb-1 text-xs text-muted-foreground">Categorías activas</p><div className="flex flex-wrap gap-x-4 gap-y-1">{CATEGORIAS_LAB.map((x) => <label key={x} className="inline-flex items-center gap-1.5 text-xs"><input type="checkbox" checked={!f.categoriasInactivas.includes(x)} onChange={(e) => setF({ ...f, categoriasInactivas: e.target.checked ? f.categoriasInactivas.filter((y) => y !== x) : [...f.categoriasInactivas, x] })} /> {x}</label>)}</div></div>
         <div className="flex justify-end gap-2"><Button variant="ghost" onClick={onCerrar}>Cancelar</Button><Button onClick={() => void guardar()}><Check className="size-4" /> Guardar</Button></div>

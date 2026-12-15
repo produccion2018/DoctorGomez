@@ -4,7 +4,7 @@ import type { LucideIcon } from "lucide-react";
 import { Activity, Accessibility, Apple, Baby, Bone, Brain, BrainCircuit, Dna, Ear, HandHeart, Hospital, PersonStanding, Ribbon, Smile, Sparkle, Venus, Wind, X, ArrowRight, Building2, CalendarDays, Check, ChevronDown, Clock, ConciergeBell, Droplets, Eye, FlaskConical, Headphones, HeartPulse, NotebookPen, Pill, Receipt, ScanLine, Server, Stethoscope, Syringe, UserCog, Crown, Megaphone, MessagesSquare } from "lucide-react";
 import { type TipoMuestra, EXAMENES, buscarExamenes, normExamen } from "@/data/examenes";
 import { buscarMedicamentos, type Medicamento as MedCatalogo } from "@/data/medicamentos";
-import { type ExamenLab, type ConfigLab, ID_CONFIG_LAB, ADMINS, profesionalesAgenda, hora12, bloquesDe, horasDeBloque, useDato, leerDato, agendaDe, KEY_AGENDA, KEY_PACIENTES, SUCURSAL_PRINCIPAL, agendaEnSucursal, type Sucursal, KEY_PAPELERA, type ItemPapelera, nombrePropio, limpiarDoc, clasificarPresion, KEY_PADRON, type PacienteClinica, type Receta, type PedidoLab, type EstadoLab, type Factura, type NotaEnfermeria, type Triage, type Evolucion, isoDe, type Agendas, type PacientePortal, type Evento, type SessionUser } from "@/lib/auth-local";
+import { type ExamenLab, type ConfigLab, ID_CONFIG_LAB, TURNOS_LAB_BASE, ADMINS, profesionalesAgenda, hora12, bloquesDe, horasDeBloque, useDato, leerDato, agendaDe, KEY_AGENDA, KEY_PACIENTES, SUCURSAL_PRINCIPAL, agendaEnSucursal, type Sucursal, KEY_PAPELERA, type ItemPapelera, nombrePropio, limpiarDoc, clasificarPresion, KEY_PADRON, type PacienteClinica, type Receta, type PedidoLab, type EstadoLab, type Factura, type NotaEnfermeria, type Triage, type Evolucion, isoDe, type Agendas, type PacientePortal, type Evento, type SessionUser } from "@/lib/auth-local";
 import { DOCTORS, ESPECIALIDADES } from "@/data/clinic";
 import { ESPECIALIDADES_CONSULTA, sugerirFrase } from "@/data/sugerencias";
 import fotoAlberto from "@/assets/doctor-alberto.jpg";
@@ -1499,6 +1499,7 @@ export function configLabBase(): ConfigLab {
     procedencias: ["Consulta externa", "Medicina interna", "Cardiología", "Orden médica externa"],
     categoriasInactivas: [],
     laboratoriosExternos: [],
+    turnos: TURNOS_LAB_BASE,
     perfiles: [
       perfil("cardiovascular", "Perfil cardiovascular", ["Colesterol total", "HDL", "LDL", "Triglicéridos", "Glucemia", "Creatinina", "Proteína C reactiva (PCR)"]),
       perfil("metabolico", "Perfil metabólico", ["Glucemia", "Urea", "Creatinina", "Sodio", "Potasio", "Cloro", "Calcio"]),

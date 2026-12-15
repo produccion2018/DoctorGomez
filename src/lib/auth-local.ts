@@ -574,7 +574,7 @@ const COLECCIONES = [
   "gb_controles", "gb_medicacion", "gb_autorizaciones",
   "gb_facturas", "gb_cobros", "gb_equipo", "gb_cierres", "gb_movs",
   "gb_audit", "gb_mensajes", "gb_documentos", "gb_mdpa", "gb_estudios_dx",
-  "gb_empleados", "gb_nomina", "gb_nomina_param", "gb_prestaciones", "gb_inv_productos", "gb_inv_movimientos", "gb_inv_proveedores", "gb_derivaciones", "gb_ingresos", "gb_lab_catalogo",
+  "gb_empleados", "gb_nomina", "gb_nomina_param", "gb_prestaciones", "gb_inv_productos", "gb_inv_movimientos", "gb_inv_proveedores", "gb_derivaciones", "gb_ingresos", "gb_lab_catalogo", "gb_lab_entregas",
 ];
 type ConId = { id: string };
 const hayQuien = () => !!sesionActual() || !!localStorage.getItem("gb_sesion_paciente");
@@ -1460,7 +1460,7 @@ export const LAB_CERRADO: readonly string[] = ["Validada", "Publicada", "Resulta
 export const LAB_PUBLICADO: readonly string[] = ["Publicada", "Resultado"];
 /** Tiene resultados cargados (validados o no). */
 export const labConResultado = (p: { resultados?: Record<string, unknown>; resultadosTexto?: Record<string, unknown> }) => Object.keys(p.resultados ?? {}).length + Object.keys(p.resultadosTexto ?? {}).length > 0;
-export type TransicionLab = { estado: string; por: string; fecha: string; nota?: string };
+export type TransicionLab = { estado: string; por: string; fecha: string; nota?: string; porId?: string; turno?: string };
 export type VersionLab = { resultados: Record<string, number>; resultadosTexto?: Record<string, string>; validacion?: { por: string; fecha: string }; fecha: string; por: string; motivo: string };
 export type PedidoLab = {
   id: string;
@@ -1487,8 +1487,10 @@ export type PedidoLab = {
   /** Cada cambio de estado, con quién y cuándo (lo lleva el servidor). */
   historial?: TransicionLab[];
   /** Profesional que validó (lo pone el servidor). */
-  validacion?: { por: string; usuarioId: string; fecha: string };
-  publicada?: { por: string; fecha: string };
+  validacion?: { por: string; usuarioId: string; fecha: string; turno?: string; registro?: string; perfil?: string };
+  publicada?: { por: string; fecha: string; usuarioId?: string; turno?: string };
+  /** Solo viaja al servidor: determinaciones que el bacteriólogo valida en este envío (una por una). */
+  validarDet?: string[];
   /** Resultados anteriores a cada corrección de un resultado ya validado (lo lleva el servidor). */
   versiones?: VersionLab[];
   /** Motivo al corregir un resultado validado, al rechazar o al pedir corrección. */
@@ -1539,7 +1541,9 @@ export const ESTADOS_MUESTRA = ["Pendiente de extracción", "Extraída", "En tra
 export type EstadoMuestra = (typeof ESTADOS_MUESTRA)[number] | "Pendiente";
 export const CAUSAS_RECHAZO = ["Hemólisis", "Muestra coagulada", "Volumen insuficiente", "Identificación incorrecta", "Recipiente inadecuado", "Contaminación", "Transporte inadecuado", "Temperatura incorrecta", "Tiempo de estabilidad superado", "Otra causa"] as const;
 export type MuestraLab = { id: string; codigo?: string; tipo: string; estado: EstadoMuestra; examenes?: string[]; fecha?: string; por?: string; obs?: string; motivoRechazo?: string; causaRechazo?: string; recipiente?: string; volumen?: string; conservacion?: string; destino?: string; extraidaPor?: string; fechaExtraccion?: string; recibidaPor?: string; fechaRecepcion?: string; reemplazaA?: string };
-export type DetalleResultadoLab = { nombre: string; tipo: "numerico" | "cualitativo" | "descriptivo"; unidad?: string; ref?: string; metodo?: string; obs?: string; fecha?: string; por?: string; flag?: "alto" | "bajo" | "critico"; equipo?: string; lote?: string; externo?: string; delta?: string; previo?: { valor: string; fecha: string }; noProcesable?: boolean };
+export type DetalleResultadoLab = { nombre: string; tipo: "numerico" | "cualitativo" | "descriptivo"; unidad?: string; ref?: string; metodo?: string; obs?: string; fecha?: string; por?: string; porId?: string; turno?: string;
+  /** Validación profesional de esta determinación (la pone el servidor, solo para el bacteriólogo habilitado). */
+  validado?: { por: string; porId?: string; fecha: string; turno?: string }; flag?: "alto" | "bajo" | "critico"; equipo?: string; lote?: string; externo?: string; delta?: string; previo?: { valor: string; fecha: string }; noProcesable?: boolean };
 /* ---------- Catálogo de exámenes del laboratorio (editable desde Laboratorio → Catálogo) ---------- */
 export const KEY_LAB_CATALOGO = "gb_lab_catalogo";
 export const CATEGORIAS_LAB = ["Hematología", "Bioquímica clínica", "Química sanguínea", "Coagulación y hemostasia", "Inmunología", "Serología", "Microbiología", "Endocrinología", "Cardiología", "Función renal", "Función hepática", "Uroanálisis", "Parasitología", "Biología molecular", "Marcadores tumorales", "Toxicología", "Estudios especializados", "Estudios remitidos a laboratorios externos"] as const;
@@ -1603,6 +1607,90 @@ export type ConfigLab = {
   perfiles: { id: string; nombre: string; examenes: string[] }[];
   categoriasInactivas: string[];
   laboratoriosExternos: { nombre: string; nit?: string; habilitacion?: string }[];
+  /** Turnos del laboratorio (hora de Colombia). Cada actividad queda marcada con el turno en que ocurrió. */
+  turnos?: TurnoLab[];
+};
+export type TurnoLab = { nombre: string; desde: string; hasta: string };
+/** Ejemplo inicial: se cambia en Catálogo → Configuración (no queda fijo en el código). */
+export const TURNOS_LAB_BASE: TurnoLab[] = [{ nombre: "Mañana", desde: "07:00", hasta: "13:00" }, { nombre: "Tarde", desde: "13:00", hasta: "19:00" }, { nombre: "Noche", desde: "19:00", hasta: "07:00" }];
+/** Hora y minuto de Colombia (UTC−5, sin horario de verano). */
+export const horaColombia = (iso: string) => { const d = new Date(Date.parse(iso) - 5 * 3600000); return `${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")}`; };
+/** Turno en que cae un momento (los turnos que cruzan la medianoche se contemplan). */
+export function turnoEn(iso: string, turnos: TurnoLab[] = TURNOS_LAB_BASE): string {
+  const t = horaColombia(iso);
+  const x = turnos.find((u) => (u.desde <= u.hasta ? t >= u.desde && t < u.hasta : t >= u.desde || t < u.hasta));
+  return x?.nombre ?? "Fuera de turno";
+}
+/** Inicio (ISO) del turno anterior al actual: para «resultados del turno anterior». */
+export function inicioTurno(iso: string, turnos: TurnoLab[] = TURNOS_LAB_BASE, atras = 0): { nombre: string; desde: string; hasta: string } {
+  // Recorre hacia atrás de 15 en 15 minutos hasta encontrar los cambios de turno
+  let fin = Date.parse(iso);
+  let actual = turnoEn(iso, turnos);
+  for (let k = 0; k <= atras; k++) {
+    let ini = fin;
+    while (turnoEn(new Date(ini - 60000).toISOString(), turnos) === actual && fin - ini < 2 * 86400000) ini -= 15 * 60000;
+    // ajuste fino al minuto
+    while (turnoEn(new Date(ini - 60000).toISOString(), turnos) === actual) ini -= 60000;
+    while (turnoEn(new Date(ini).toISOString(), turnos) !== actual) ini += 60000;
+    if (k === atras) return { nombre: actual, desde: new Date(ini).toISOString(), hasta: new Date(fin).toISOString() };
+    fin = ini;
+    actual = turnoEn(new Date(ini - 60000).toISOString(), turnos);
+  }
+  return { nombre: actual, desde: iso, hasta: iso };
+}
+
+/* ---------- Perfil profesional de laboratorio (vive en el legajo de Recursos Humanos) ---------- */
+/** Departamento del laboratorio clínico: quien se registra en él debe tener perfil profesional. */
+export const AREA_LAB = "Estudios y laboratorio";
+export const PERFILES_LAB = ["Técnico / Auxiliar de Laboratorio Clínico", "Bacteriólogo Profesional Universitario"] as const;
+export type PerfilLabNombre = (typeof PERFILES_LAB)[number];
+export const BACTERIOLOGO: PerfilLabNombre = "Bacteriólogo Profesional Universitario";
+export const TECNICO_LAB: PerfilLabNombre = "Técnico / Auxiliar de Laboratorio Clínico";
+export const ESTADOS_CRED_LAB = ["Documentación pendiente", "En revisión", "Credenciales verificadas", "Documentación rechazada", "Credenciales vencidas", "Autorización suspendida"] as const;
+export type EstadoCredLab = (typeof ESTADOS_CRED_LAB)[number];
+export const COMPETENCIAS_TECNICO = ["Recepción de muestras", "Extracción de muestras", "Etiquetas y códigos de barras", "Registro de datos de equipos", "Resultados preliminares", "Controles de calidad", "Incidencias preanalíticas"];
+/** Verificación documental manual (no hay consulta oficial automática a ReTHUS): fecha, fuente, evidencia y responsable. */
+export type VerificacionCred = { fuente: string; evidencia: string; fecha?: string; por?: string; porId?: string };
+export type ClaveVerif = "titulo" | "tarjeta" | "rethus";
+export const VERIF_REQUERIDAS: Record<PerfilLabNombre, ClaveVerif[]> = { "Bacteriólogo Profesional Universitario": ["titulo", "tarjeta", "rethus"], "Técnico / Auxiliar de Laboratorio Clínico": ["titulo"] };
+export type PerfilLab = {
+  perfil: PerfilLabNombre;
+  /** Título o certificado, institución y fecha. */
+  titulo?: string; institucion?: string; fechaTitulo?: string;
+  /** Registro o tarjeta profesional aplicable. */
+  tarjeta?: string;
+  rethus?: string;
+  convalidacion?: string;
+  servicioSocial?: string;
+  supervisor?: string;
+  competencias?: string[];
+  /** Sedes donde puede actuar (ids); vacío = todas. */
+  sedes?: string[];
+  servicio?: string;
+  verificaciones?: Partial<Record<ClaveVerif, VerificacionCred>>;
+  estado: EstadoCredLab;
+  /** Autorización institucional para validar (solo bacteriólogo): la da un responsable distinto de la persona. */
+  autorizacion?: { fecha?: string; por?: string; porId?: string; vigenteHasta?: string; nota?: string };
+  revocacion?: { fecha?: string; por?: string; motivo: string };
+  /** Restricción profesional vigente: bloquea la validación mientras exista. */
+  restriccion?: string;
+  /** Lo escribe el servidor: cada verificación, autorización o revocación. */
+  historial?: { fecha: string; por: string; accion: string }[];
+};
+
+/* ---------- Entrega de turno del laboratorio ---------- */
+export const KEY_LAB_ENTREGAS = "gb_lab_entregas";
+export type EntregaTurnoLab = {
+  id: string;
+  turno: string;
+  desde: string;
+  /** Los pone el servidor. */
+  fecha?: string; por?: string; porId?: string;
+  resumen: Record<string, number>;
+  pendientes: { id: string; numero?: number; paciente: string; estado: string }[];
+  incidencias?: string; fallosEquipos?: string; observaciones?: string;
+  /** Confirmación del bacteriólogo entrante (no equivale a validar los estudios). */
+  recibida?: { fecha?: string; por?: string; porId?: string; nota?: string };
 };
 
 /* ---------- Facturación ---------- */

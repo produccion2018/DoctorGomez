@@ -64,6 +64,14 @@ async function crearUsuario(id: string, nombre: string, rol: string, area: strin
   ]);
 }
 
+/** Datos ficticios: legajo de RR. HH. con perfil de bacteriólogo verificado y autorizado (siembra directa para pruebas). */
+async function habilitarBacteriologo(id: string, documento: string, nombre: string) {
+  await sqlCrudo(`UPDATE usuarios SET documento = $2 WHERE id = $1`, [id, documento]);
+  const v = { fuente: "Documento físico (prueba)", evidencia: "Copia ficticia", fecha: "2026-01-01T00:00:00.000Z", por: "Siembra de prueba", porId: "seed" };
+  await C.guardar("gb_empleados", { id: `emp-${id}`, nombre, tipoDoc: "CC", documento, cargo: "Bacterióloga", area: "Estudios y laboratorio", tipoContrato: "Término indefinido", fechaIngreso: "2026-01-01", salario: 3000000, riesgoArl: 2, estado: "Activo", creado: "2026-01-01", creadoPor: "seed",
+    perfilLab: { perfil: "Bacteriólogo Profesional Universitario", titulo: "Bacteriología (ficticio)", institucion: "Universidad ficticia", fechaTitulo: "2015-01-01", tarjeta: "TP-FICTICIA-1", rethus: "RETHUS-FICTICIO-1", verificaciones: { titulo: v, tarjeta: v, rethus: v }, estado: "Credenciales verificadas", autorizacion: { fecha: "2026-01-02T00:00:00.000Z", por: "Siembra", porId: "seed" } } });
+}
+
 beforeAll(async () => {
   h.pg = new PGlite();
   process.env.DATABASE_URL = "postgres://prueba-aislada";
@@ -812,6 +820,7 @@ describe("Laboratorio: circuito completo, validación y trazabilidad (datos fict
     await crearUsuario("lab1", "Tomás Técnico", "personal", "Estudios y laboratorio");
     await crearUsuario("bac1", "Berta Bacterióloga", "personal", "Estudios y laboratorio");
     await sqlCrudo(`INSERT INTO datos (clave, valor) VALUES ('gb_permisos', $1::jsonb) ON CONFLICT (clave) DO UPDATE SET valor = EXCLUDED.valor`, [JSON.stringify({ "persona:bac1": { Laboratorio: "editar", "Validación de laboratorio": "editar" } })]);
+    await habilitarBacteriologo("bac1", "91000001", "Berta Bacterióloga");
     await C.guardar("gb_pacientes", { id: "plab", nombre: PAC.paciente, dni: "70707070", codigo: "555000", estado: "Invitado" });
     h.estado.ip = "10.0.55.55"; // el portal limita ingresos por IP: este bloque usa la suya
   });
@@ -970,6 +979,7 @@ describe("Laboratorio: seguridad clínica (concurrencia, duplicados, muestras, a
     await crearUsuario("bac2", "Bea Bacterióloga", "personal", "Estudios y laboratorio");
     await crearUsuario("dir2", "Dora Dirección", "personal", "Dirección general");
     await sqlCrudo(`INSERT INTO datos (clave, valor) VALUES ('gb_permisos', $1::jsonb) ON CONFLICT (clave) DO UPDATE SET valor = EXCLUDED.valor`, [JSON.stringify({ "persona:bac2": { Laboratorio: "editar", "Validación de laboratorio": "editar" } })]);
+    await habilitarBacteriologo("bac2", "91000002", "Bea Bacterióloga");
     h.estado.ip = "10.0.66.66";
   });
   afterAll(async () => { await sqlCrudo(`DELETE FROM datos WHERE clave = 'gb_permisos'`); });
@@ -1077,5 +1087,156 @@ describe("Laboratorio: seguridad clínica (concurrencia, duplicados, muestras, a
     expect(c.max).toBe(12);
     expect(c.historial[0]).toMatchObject({ por: "Bea Bacterióloga", antes: { max: 10 } });
     expect((await S.aplicarCambios({ data: { coleccion: "gb_lab_catalogo", upserts: [], borrar: ["ex-h"] } })).ok).toBe(false);
+  });
+});
+
+
+describe("RR. HH. + Laboratorio: perfiles, credenciales, autorización y validación exclusiva del bacteriólogo (datos ficticios)", () => {
+  const PAC = { pacienteId: "plab3", paciente: "Paula Perfil Ficticia" };
+  const leerLab = async (id: string) => (await C.uno("gb_laboratorio", id)) as Record<string, any>;
+  const leerEmp = async (id: string) => (await C.uno("gb_empleados", id)) as Record<string, any>;
+  const lab = (f: Record<string, unknown>) => S.aplicarCambios({ data: { coleccion: "gb_laboratorio", upserts: [JSON.stringify(f)], borrar: [] } });
+  const emp = (f: Record<string, unknown>) => S.aplicarCambios({ data: { coleccion: "gb_empleados", upserts: [JSON.stringify(f)], borrar: [] } });
+  const entrega = (f: Record<string, unknown>, borrar: string[] = []) => S.aplicarCambios({ data: { coleccion: "gb_lab_entregas", upserts: f.id ? [JSON.stringify(f)] : [], borrar } });
+  const legajo = (id: string, doc: string, nombre: string, extra: Record<string, unknown> = {}) => ({ id, nombre, tipoDoc: "CC", documento: doc, cargo: "Laboratorio", area: "Estudios y laboratorio", tipoContrato: "Término indefinido", fechaIngreso: "2026-01-01", salario: 2000000, riesgoArl: 2, estado: "Activo", creado: "2026-01-01", creadoPor: "rh", ...extra });
+  const base = { ...PAC, doctor: "Dr. Carlos Alonso Gómez Bolaño", doctorId: "alonso", paneles: [], urgente: false, ayuno: false, resultados: {} };
+  beforeAll(async () => {
+    await crearUsuario("tec3", "Teo Técnico", "personal", "Estudios y laboratorio");
+    await crearUsuario("bac3", "Bruno Bacteriólogo", "personal", "Estudios y laboratorio");
+    await crearUsuario("rh3", "Raquel Recursos", "personal", "Recursos Humanos");
+    await crearUsuario("dir3", "Diego Dirección", "personal", "Dirección general");
+    await sqlCrudo(`UPDATE usuarios SET documento = '92000001' WHERE id = 'tec3'`);
+    await sqlCrudo(`UPDATE usuarios SET documento = '92000002' WHERE id = 'bac3'`);
+    await sqlCrudo(`UPDATE usuarios SET documento = '92000003' WHERE id = 'rh3'`);
+    await sqlCrudo(`UPDATE usuarios SET documento = '92000004', totp_ok = true WHERE id = 'dir3'`); // Dirección exige el segundo paso
+    // Permiso de validación asignado a los dos (al técnico «por error»): el servidor igual decide por perfil y credenciales
+    await sqlCrudo(`INSERT INTO datos (clave, valor) VALUES ('gb_permisos', $1::jsonb) ON CONFLICT (clave) DO UPDATE SET valor = EXCLUDED.valor`, [JSON.stringify({ "persona:tec3": { Laboratorio: "editar", "Validación de laboratorio": "editar" }, "persona:bac3": { Laboratorio: "editar", "Validación de laboratorio": "editar" } })]);
+  });
+  afterAll(async () => { await sqlCrudo(`DELETE FROM datos WHERE clave = 'gb_permisos'`); });
+
+  it("RR. HH. no puede registrar personal de laboratorio sin perfil profesional", async () => {
+    await entrarComo("rh3");
+    const r = await emp(legajo("e-tec3", "92000001", "Teo Técnico"));
+    expect(r.ok).toBe(false);
+    expect((r as { error: string }).error).toMatch(/perfil profesional de laboratorio/);
+    expect((await emp(legajo("e-tec3", "92000001", "Teo Técnico", { perfilLab: { perfil: "Técnico / Auxiliar de Laboratorio Clínico", titulo: "Técnico laboral (ficticio)", estado: "Documentación pendiente" } }))).ok).toBe(true);
+    expect((await emp(legajo("e-bac3", "92000002", "Bruno Bacteriólogo", { perfilLab: { perfil: "Bacteriólogo Profesional Universitario", titulo: "Bacteriología", institucion: "U. ficticia", fechaTitulo: "2018-06-01", tarjeta: "TP-FIC-3", rethus: "RT-FIC-3", estado: "En revisión" } }))).ok).toBe(true);
+  });
+
+  it("con credenciales pendientes, el bacteriólogo (aun con el permiso) no valida; el técnico tampoco", async () => {
+    await entrarComo("tec3");
+    expect((await lab({ ...base, id: "rp-1", examenes: ["Potasio"], estado: "Orden recibida" })).ok).toBe(true);
+    const o = await leerLab("rp-1");
+    expect((await lab({ ...o, estado: "Pendiente de validación", resultados: { potasio: 4.2 }, detalles: { potasio: { nombre: "Potasio", tipo: "numerico", por: "Otro Nombre", porId: "falso" } } })).ok).toBe(true);
+    const p = await leerLab("rp-1");
+    expect(p.detalles.potasio.por).toBe("Teo Técnico"); // el servidor ignora el nombre que manda el navegador
+    expect(p.detalles.potasio.porId).toBe("tec3");
+    expect(typeof p.detalles.potasio.turno).toBe("string");
+    const tecVal = await lab({ ...p, validarDet: ["potasio"], estado: "Validada" });
+    expect(tecVal.ok).toBe(false);
+    expect((tecVal as { error: string }).error).toMatch(/ACCESO RESTRINGIDO/);
+    await entrarComo("bac3");
+    expect((await lab({ ...(await leerLab("rp-1")), validarDet: ["potasio"], estado: "Validada" })).ok).toBe(false);
+    expect((await S.miPerfilLab()).ok).toBe(false);
+    const aud = await sqlCrudo(`SELECT count(*)::int n FROM registros WHERE coleccion = 'gb_audit' AND valor->>'accion' LIKE 'Seguridad:%'`);
+    expect(Number(aud[0]!["n"])).toBeGreaterThan(0);
+  });
+
+  it("verificación: la firma el servidor, pide fuente y evidencia, y nadie verifica lo propio", async () => {
+    const v = { fuente: "Consulta manual ReTHUS (prueba)", evidencia: "Captura ficticia" };
+    const pl = { perfil: "Bacteriólogo Profesional Universitario", titulo: "Bacteriología", institucion: "U. ficticia", fechaTitulo: "2018-06-01", tarjeta: "TP-FIC-3", rethus: "RT-FIC-3", estado: "Credenciales verificadas", verificaciones: { titulo: v, tarjeta: v, rethus: { fuente: "", evidencia: "" } } };
+    await entrarComo("rh3");
+    expect((await emp(legajo("e-bac3", "92000002", "Bruno Bacteriólogo", { perfilLab: pl }))).ok).toBe(false); // ReTHUS sin fuente
+    expect((await emp(legajo("e-bac3", "92000002", "Bruno Bacteriólogo", { perfilLab: { ...pl, verificaciones: { titulo: v, tarjeta: v, rethus: { ...v, por: "Otro", fecha: "2020-01-01" } } } }))).ok).toBe(true);
+    const e = await leerEmp("e-bac3");
+    expect(e.perfilLab.verificaciones.rethus.por).toBe("Raquel Recursos");
+    expect(e.perfilLab.verificaciones.rethus.fecha).not.toBe("2020-01-01");
+    expect(e.perfilLab.estado).toBe("Credenciales verificadas");
+    // Nadie verifica su propio legajo
+    await emp(legajo("e-rh3", "92000003", "Raquel Recursos", { area: "Recursos Humanos" }));
+    expect((await emp(legajo("e-rh3", "92000003", "Raquel Recursos", { area: "Recursos Humanos", perfilLab: { perfil: "Técnico / Auxiliar de Laboratorio Clínico", titulo: "x", estado: "En revisión", verificaciones: { titulo: v } } }))).ok).toBe(false);
+  });
+
+  it("autorización institucional: RR. HH. no la da, nadie se la da a sí mismo, Dirección sí; recién entonces valida", async () => {
+    const e = await leerEmp("e-bac3");
+    await entrarComo("rh3");
+    expect((await emp({ ...e, perfilLab: { ...e.perfilLab, autorizacion: { nota: "x" } } })).ok).toBe(false);
+    await entrarComo("bac3");
+    // el propio bacteriólogo tampoco (y además no tiene permiso para editar legajos)
+    expect((await emp({ ...e, perfilLab: { ...e.perfilLab, autorizacion: { nota: "x" } } })).ok).toBe(false);
+    await entrarComo("dir3");
+    const okDir = await emp({ ...e, perfilLab: { ...e.perfilLab, autorizacion: { nota: "Autorizado (prueba)", por: "Falso", fecha: "2001-01-01" } } });
+    expect(okDir).toEqual({ ok: true });
+    const e2 = await leerEmp("e-bac3");
+    expect(e2.perfilLab.autorizacion.por).toBe("Diego Dirección");
+    expect(e2.perfilLab.autorizacion.porId).toBe("dir3");
+    // Dirección, con todos los permisos, no valida por ser Dirección
+    expect((await lab({ ...(await leerLab("rp-1")), validarDet: ["potasio"], estado: "Validada" })).ok).toBe(false);
+    await entrarComo("bac3");
+    expect((await S.miPerfilLab()).faltan).toEqual([]);
+    const sinDet = await lab({ ...(await leerLab("rp-1")), estado: "Validada" });
+    expect(sinDet.ok).toBe(false); // hay que validar cada determinación
+    expect((await lab({ ...(await leerLab("rp-1")), validarDet: ["potasio"], estado: "Validada" })).ok).toBe(true);
+    const v = await leerLab("rp-1");
+    expect(v.detalles.potasio.validado.por).toBe("Bruno Bacteriólogo");
+    expect(v.detalles.potasio.por).toBe("Teo Técnico"); // quien registró y quien validó quedan separados
+    expect(v.validacion).toMatchObject({ por: "Bruno Bacteriólogo", usuarioId: "bac3", registro: "TP-FIC-3" });
+    expect((await lab({ ...v, estado: "Publicada" })).ok).toBe(true);
+  });
+
+  it("el técnico no rectifica un informe liberado; si el dato cambia, pierde la validación", async () => {
+    await entrarComo("tec3");
+    const r = await lab({ ...(await leerLab("rp-1")), resultados: { potasio: 5.9 }, motivo: "error" });
+    expect(r.ok).toBe(false);
+    expect((r as { error: string }).error).toMatch(/ACCESO RESTRINGIDO/);
+    await entrarComo("bac3");
+    expect((await lab({ ...(await leerLab("rp-1")), resultados: { potasio: 5.1 }, motivo: "Rectificación (prueba)" })).ok).toBe(true);
+    const x = await leerLab("rp-1");
+    expect(x.estado).toBe("Pendiente de validación");
+    expect(x.detalles.potasio.validado).toBeUndefined();
+    expect(x.versiones.length).toBe(1);
+  });
+
+  it("entrega de turno: queda a nombre de quien la cierra, no se borra y la confirma otro (el bacteriólogo)", async () => {
+    await entrarComo("tec3");
+    expect((await entrega({ id: "ent-1", desde: "2026-12-14T00:00:00.000Z", resumen: { "Resultados registrados": 3 }, pendientes: [], observaciones: "Sin novedad (prueba)", por: "Otro" })).ok).toBe(true);
+    const e = (await C.uno("gb_lab_entregas", "ent-1")) as Record<string, any>;
+    expect(e.por).toBe("Teo Técnico");
+    expect(typeof e.turno).toBe("string");
+    expect((await entrega({ ...e, recibida: { nota: "x" } })).ok).toBe(false); // no se confirma a sí mismo
+    expect((await entrega({}, ["ent-1"])).ok).toBe(false);
+    await entrarComo("bac3");
+    expect((await entrega({ ...e, resumen: { "Resultados registrados": 0 }, recibida: { nota: "Recibido (prueba)" } })).ok).toBe(true);
+    const r = (await C.uno("gb_lab_entregas", "ent-1")) as Record<string, any>;
+    expect(r.recibida.por).toBe("Bruno Bacteriólogo");
+    expect(r.resumen["Resultados registrados"]).toBe(3); // el resumen no se reescribe
+  });
+
+  it("suspensión: corta las sesiones y bloquea nuevas validaciones aunque tenga sesión abierta", async () => {
+    await entrarComo("bac3");
+    const s0 = await sqlCrudo(`SELECT count(*)::int n FROM sesiones WHERE usuario_id = 'bac3'`);
+    expect(Number(s0[0]!["n"])).toBeGreaterThan(0);
+    await entrarComo("rh3");
+    const e = await leerEmp("e-bac3");
+    expect((await emp({ ...e, suspendido: { motivo: "Suspensión de prueba" } })).ok).toBe(true);
+    const s1 = await sqlCrudo(`SELECT count(*)::int n FROM sesiones WHERE usuario_id = 'bac3'`);
+    expect(Number(s1[0]!["n"])).toBe(0);
+    await entrarComo("bac3"); // aun con una sesión nueva, la suspensión del legajo bloquea
+    expect((await S.miPerfilLab()).faltan).toContain("Sin suspensión vigente");
+    expect((await lab({ ...(await leerLab("rp-1")), validarDet: ["potasio"], estado: "Validada" })).ok).toBe(false);
+  });
+
+  it("revocación: retira la autorización y el permiso de validación, y queda en el historial del perfil", async () => {
+    await entrarComo("dir3");
+    const e = await leerEmp("e-bac3");
+    const { autorizacion: _a, ...sinAu } = e.perfilLab;
+    expect((await emp({ ...e, perfilLab: { ...sinAu } })).ok).toBe(false); // sin motivo, no
+    expect((await emp({ ...e, perfilLab: { ...sinAu, revocacion: { motivo: "Revocación de prueba" } } })).ok).toBe(true);
+    const r = await leerEmp("e-bac3");
+    expect(r.perfilLab.autorizacion).toBeUndefined();
+    expect(r.perfilLab.revocacion.por).toBe("Diego Dirección");
+    expect(r.perfilLab.historial.some((h: { accion: string }) => /revocada/.test(h.accion))).toBe(true);
+    const perm = await sqlCrudo(`SELECT valor FROM datos WHERE clave = 'gb_permisos'`);
+    expect((perm[0]!["valor"] as Record<string, Record<string, string>>)["persona:bac3"]!["Validación de laboratorio"]).toBe("ninguno");
   });
 });

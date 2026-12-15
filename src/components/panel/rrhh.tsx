@@ -12,8 +12,8 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { confirmar as preguntar } from "@/components/confirmar";
-import { useDato, nuevoId, nombrePropio, KEY_ENFERMERIA, KEY_AGENDA, ADMIN_IDS, claveNombre, eliminarPersonalDefinitivo, areaDe, type Agendas, type Personal, type SessionUser } from "@/lib/auth-local";
-import { clavePersona, type Permisos } from "@/lib/permisos";
+import { useDato, nuevoId, nombrePropio, KEY_ENFERMERIA, KEY_AGENDA, ADMIN_IDS, claveNombre, eliminarPersonalDefinitivo, areaDe, guardarEnColeccion, AREA_LAB, PERFILES_LAB, BACTERIOLOGO, TECNICO_LAB, ESTADOS_CRED_LAB, COMPETENCIAS_TECNICO, VERIF_REQUERIDAS, KEY_SUCURSALES, sucursalesDe, type Sucursal, type PerfilLab, type ClaveVerif, type Agendas, type Personal, type SessionUser } from "@/lib/auth-local";
+import { clavePersona, nivelPersona, type Permisos } from "@/lib/permisos";
 import { AREAS, Avatar, Campo, ESPECIALIDADES_MED, Kpi, Modal, Seccion, Vacio, descargarExcel, dinero, fechaCorta, imprimirHtml, inp, nombreCorto, norm, type LogFn, type Mov } from "./comun";
 
 /* ---------- Datos ---------- */
@@ -63,6 +63,12 @@ export type Empleado = {
   nacimiento?: string;
   contactoEmergencia?: string;
   estado: "Activo" | "Retirado";
+  /** Suspensión vigente (la registra el servidor): bloquea las funciones clínicas y cierra sus sesiones. */
+  suspendido?: { desde: string; motivo: string; por: string };
+  /** Turno laboral habitual (Mañana, Tarde, Noche, Rotativo…). */
+  turno?: string;
+  /** Perfil profesional del laboratorio clínico: obligatorio en el departamento de laboratorio. */
+  perfilLab?: PerfilLab;
   fechaRetiro?: string;
   motivoRetiro?: string;
   notas?: string;
@@ -383,9 +389,11 @@ function PersonalRRHH({ empleados, setEmpleados, user, log, soloLectura, param }
     .filter((e) => e.estado === ver && norm(`${e.nombre} ${e.documento} ${e.cargo} ${e.area}`).includes(norm(q)))
     .sort((a, b) => a.area.localeCompare(b.area) || a.nombre.localeCompare(b.nombre));
 
-  const guardar = (e: Empleado) => {
+  const guardar = async (e: Empleado) => {
     const existe = empleados.some((x) => x.id === e.id);
-    setEmpleados((l) => (existe ? l.map((x) => (x.id === e.id ? e : x)) : [...l, e]));
+    // Se guarda en el servidor y se espera la respuesta: él firma las verificaciones y decide la autorización
+    const r = await guardarEnColeccion(KEY_EMPLEADOS, [e]);
+    if (!r.ok) return void toast.error(r.error);
     log(existe ? "Legajo de personal actualizado" : "Empleado registrado", `${e.nombre} · ${e.cargo} · ${e.tipoContrato}`);
     toast.success(existe ? "Legajo actualizado." : `${e.nombre} quedó registrado en Recursos Humanos.`);
     setEditando(null);
@@ -449,6 +457,8 @@ function PersonalRRHH({ empleados, setEmpleados, user, log, soloLectura, param }
                     <span className="rounded-full bg-secondary px-2 py-0.5 text-[11px] font-semibold text-muted-foreground">{e.area}</span>
                     <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${esContratista(e.tipoContrato) ? "bg-amber-50 text-amber-800 ring-1 ring-amber-200 dark:bg-amber-500/10 dark:text-amber-200" : "bg-[rgba(var(--acc),.08)] text-[rgb(var(--acc))]"}`}>{e.tipoContrato}{esAprendiz(e.tipoContrato) ? ` · etapa ${(e.etapaAprendiz ?? "Lectiva").toLowerCase()}` : ""}</span>
                     {acc && !acc.archivado ? <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 ring-1 ring-emerald-200 dark:bg-emerald-500/10 dark:text-emerald-300"><ShieldCheck className="size-3" /> Acceso al panel · {areaDe(acc)}</span> : e.estado === "Activo" && <span className="text-[11px] text-muted-foreground">Sin acceso al panel</span>}
+                    {e.perfilLab && <BadgeLab e={e} />}
+                    {e.suspendido && <span className="inline-flex items-center gap-1 rounded-full bg-red-50 px-2 py-0.5 text-[11px] font-semibold text-red-700 ring-1 ring-red-200">Suspendido</span>}
                     {e.estado === "Activo" && vence <= 30 && <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800 ring-1 ring-amber-200 dark:bg-amber-500/10 dark:text-amber-200"><AlertTriangle className="size-3" /> {vence < 0 ? "Contrato vencido" : `Vence en ${vence} días`}</span>}
                   </div>
                   <p className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
@@ -475,7 +485,7 @@ function PersonalRRHH({ empleados, setEmpleados, user, log, soloLectura, param }
         </ul>
       )}
       <p className="mt-4 rounded-xl bg-secondary/40 px-3.5 py-2.5 text-[11px] text-muted-foreground dark:bg-white/[.03]">El celular y el correo de cada legajo se usan en <b>Permisos y accesos</b> para entregarle el acceso al panel. Para darle acceso, regístrelo allí con la misma cédula.</p>
-      {editando && <FormEmpleado inicial={editando === "nuevo" ? null : editando} empleados={empleados} user={user} soloLectura={soloLectura} param={param} onGuardar={guardar} onCerrar={() => setEditando(null)} />}
+      {editando && <FormEmpleado inicial={editando === "nuevo" ? null : editando} empleados={empleados} user={user} soloLectura={soloLectura} param={param} onGuardar={(x) => void guardar(x)} onCerrar={() => setEditando(null)} />}
       {borrarDe && (() => {
         const acc = accesoDe(borrarDe);
         const ags = agendaDe(borrarDe.nombre);
@@ -522,6 +532,7 @@ function FormEmpleado({ inicial, empleados, user, soloLectura, param, onGuardar,
     if (f.salarioIntegral && f.salario < Math.round(param.smmlv * 13)) return void toast.error(`El salario integral no puede ser menor a 13 SMMLV (${dinero(Math.round(param.smmlv * 13))}).`);
     if ((f.tipoContrato === "Término fijo" || aprendiz) && !f.fechaFinContrato) return void toast.error("Indique la fecha de finalización del contrato.");
     if (f.fechaFinContrato && f.fechaFinContrato < f.fechaIngreso) return void toast.error("La fecha de fin no puede ser anterior al ingreso.");
+    if (f.area === AREA_LAB && f.estado === "Activo" && !f.perfilLab?.perfil) return void toast.error("Elija el perfil profesional de laboratorio: técnico/auxiliar o bacteriólogo.");
     const repetido = empleados.find((x) => x.id !== f.id && soloDig(x.documento) === soloDig(f.documento));
     if (repetido) return void toast.error(`Ese documento ya es de ${repetido.nombre}.`);
     onGuardar(JSON.parse(JSON.stringify({ ...f, nombre: nombrePropio(f.nombre).trim(), documento: soloDig(f.documento), celular: soloDig(f.celular) || undefined, email: f.email?.trim() || undefined, actualizado: new Date().toISOString() })) as Empleado);
@@ -571,7 +582,7 @@ function FormEmpleado({ inicial, empleados, user, soloLectura, param, onGuardar,
               </Campo>
             )}
             <Campo label={contratista ? "Honorarios mensuales *" : aprendiz ? "Apoyo de sostenimiento *" : "Salario mensual *"}>
-              <input type="number" min={0} step={1000} disabled={soloLectura} value={f.salario || ""} onChange={(e) => set("salario", Number(e.target.value))} className={inp} />
+              <input type="number" min={0} step="any" disabled={soloLectura} value={f.salario || ""} onChange={(e) => set("salario", Number(e.target.value))} className={inp} />
             </Campo>
             {!contratista && !aprendiz && (
               <div className="flex flex-col justify-end gap-1.5 pb-1 text-sm">
@@ -615,6 +626,16 @@ function FormEmpleado({ inicial, empleados, user, soloLectura, param, onGuardar,
             </div>
           </fieldset>
         )}
+        <fieldset className="space-y-3">
+          <legend className="mb-2 text-xs font-bold uppercase tracking-[0.12em] text-muted-foreground">Turno y estado</legend>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <Campo label="Turno habitual"><input disabled={soloLectura} list="turnos-rrhh" value={f.turno ?? ""} onChange={(e) => set("turno", e.target.value || undefined)} placeholder="Mañana, Tarde, Noche, Rotativo" className={inp} /><datalist id="turnos-rrhh">{["Mañana", "Tarde", "Noche", "Rotativo", "Especial"].map((t) => <option key={t} value={t} />)}</datalist></Campo>
+            {inicial && f.estado === "Activo" && (f.suspendido
+              ? <div className="sm:col-span-2 rounded-xl bg-red-50 px-3 py-2 text-xs text-red-800 ring-1 ring-red-200">Suspendido desde {fechaCorta(f.suspendido.desde)} por {f.suspendido.por}: {f.suspendido.motivo}. {!soloLectura && <button type="button" className="font-semibold underline" onClick={() => setF((x) => { const { suspendido: _s, ...r } = x; return r as Empleado; })}>Levantar suspensión</button>}</div>
+              : !soloLectura && <div className="flex items-end sm:col-span-2"><Button type="button" variant="outline" className="rounded-xl text-red-700" onClick={() => { const m = window.prompt("Motivo de la suspensión (bloquea su acceso a funciones clínicas y cierra sus sesiones):")?.trim(); if (m) setF((x) => ({ ...x, suspendido: { desde: "", motivo: m, por: "" } })); }}>Registrar suspensión</Button></div>)}
+          </div>
+        </fieldset>
+        {(f.area === AREA_LAB || f.perfilLab) && <PerfilLabForm f={f} setF={setF} soloLectura={soloLectura} user={user} />}
         <Campo label="Notas"><textarea disabled={soloLectura} rows={2} value={f.notas ?? ""} onChange={(e) => set("notas", e.target.value)} className={inp + " h-auto py-2.5"} /></Campo>
         <div className="flex justify-end gap-2">
           <Button type="button" variant="ghost" className="rounded-xl" onClick={onCerrar}>{soloLectura ? "Cerrar" : "Cancelar"}</Button>
@@ -1197,5 +1218,102 @@ function Parametros({ param, guardar, user, soloLectura }: { param: ParamNomina;
         {!soloLectura && <div className="flex justify-end"><Button type="submit" className="rounded-xl"><Check className="size-4" /> Guardar parámetros</Button></div>}
       </form>
     </Seccion>
+  );
+}
+
+/* ---------- Perfil profesional de laboratorio ---------- */
+/** ¿Cumple, según el legajo, todo lo que pide el servidor para validar? (la decisión final la toma el servidor en cada operación). */
+export const habilitadoLab = (e: Empleado) => {
+  const pl = e.perfilLab;
+  return !!pl && e.estado === "Activo" && !e.suspendido && pl.perfil === BACTERIOLOGO && pl.estado === "Credenciales verificadas" && VERIF_REQUERIDAS[BACTERIOLOGO].every((k) => pl.verificaciones?.[k]?.fecha) && !!pl.autorizacion?.fecha && !pl.restriccion?.trim() && (!pl.autorizacion.vigenteHasta || pl.autorizacion.vigenteHasta >= isoHoy());
+};
+function BadgeLab({ e }: { e: Empleado }) {
+  const pl = e.perfilLab!;
+  const bac = pl.perfil === BACTERIOLOGO;
+  const ok = bac ? habilitadoLab(e) : pl.estado === "Credenciales verificadas";
+  return <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ${ok ? "bg-emerald-50 text-emerald-700 ring-emerald-200" : "bg-amber-50 text-amber-800 ring-amber-200"}`}>{bac ? "🔬 Bacteriólogo" : "🧪 Técnico/auxiliar"} · {bac ? (ok ? "Autorizado para validar" : pl.autorizacion ? pl.estado : `${pl.estado} · sin autorización`) : pl.estado}</span>;
+}
+const NOMBRE_VERIF: Record<ClaveVerif, string> = { titulo: "Título o certificado", tarjeta: "Registro / tarjeta profesional", rethus: "Inscripción en ReTHUS" };
+function PerfilLabForm({ f, setF, soloLectura, user }: { f: Empleado; setF: (fn: (x: Empleado) => Empleado) => void; soloLectura: boolean; user: SessionUser }) {
+  const [permisos] = useDato<Permisos>("gb_permisos", {});
+  const [sucGuardadas] = useDato<Sucursal[]>(KEY_SUCURSALES, []);
+  const sucursales = sucursalesDe(sucGuardadas);
+  const [borrador, setBorrador] = useState<Partial<Record<ClaveVerif, { fuente: string; evidencia: string }>>>({});
+  const [hasta, setHasta] = useState("");
+  const aprueba = user.rol === "medico" || nivelPersona(permisos, user.id, user.area ?? "", "Permisos") === "editar";
+  const pl: PerfilLab | undefined = f.perfilLab;
+  const setPl = (cambio: Partial<PerfilLab>) => setF((x) => ({ ...x, perfilLab: { estado: "Documentación pendiente", ...(x.perfilLab ?? {}), ...cambio } as PerfilLab }));
+  const t = (k: keyof PerfilLab, label: string, ph = "", tipo = "text") => <Campo label={label}><input type={tipo} disabled={soloLectura} value={String(pl?.[k] ?? "")} onChange={(e) => setPl({ [k]: e.target.value || undefined } as Partial<PerfilLab>)} placeholder={ph} className={inp} /></Campo>;
+  const bac = pl?.perfil === BACTERIOLOGO;
+  const requeridas = pl ? VERIF_REQUERIDAS[pl.perfil] : [];
+  return (
+    <fieldset className="space-y-3 rounded-2xl p-4 ring-1 ring-[rgba(var(--acc),.35)]">
+      <legend className="px-1 text-xs font-bold uppercase tracking-[0.12em] text-[rgb(var(--acc))]">Perfil profesional de laboratorio *</legend>
+      <div className="grid gap-2 sm:grid-cols-2">
+        {PERFILES_LAB.map((p) => (
+          <label key={p} className={`flex cursor-pointer items-start gap-2 rounded-xl p-3 text-sm ring-1 ${pl?.perfil === p ? "bg-[rgba(var(--acc),.08)] ring-[rgb(var(--acc))]" : "ring-border/70"}`}>
+            <input type="radio" name="perfil-lab" disabled={soloLectura} checked={pl?.perfil === p} onChange={() => setPl({ perfil: p })} className="mt-0.5" />
+            <span><b>{p === BACTERIOLOGO ? "🔬 " : "🧪 "}{p}</b><span className="block text-[11px] text-muted-foreground">{p === BACTERIOLOGO ? "Revisa, valida, firma y libera, una vez verificadas sus credenciales y con autorización institucional." : "Registra muestras y resultados preliminares; nunca valida ni libera."}</span></span>
+          </label>
+        ))}
+      </div>
+      {pl && (
+        <>
+          <div className="grid gap-3 sm:grid-cols-3">
+            {t("titulo", bac ? "Título profesional universitario" : "Denominación del título o certificado")}
+            {t("institucion", bac ? "Universidad" : "Institución educativa")}
+            {t("fechaTitulo", bac ? "Fecha de graduación" : "Fecha de certificación", "", "date")}
+            {t("tarjeta", bac ? "Registro o tarjeta profesional" : "Registro profesional (si corresponde)")}
+            {t("rethus", "ReTHUS (número o constancia)")}
+            {bac ? t("convalidacion", "Convalidación de título extranjero", "Si aplica") : t("supervisor", "Profesional supervisor")}
+            {bac && t("servicioSocial", "Servicio social obligatorio", "Cumplido / exento / no aplica")}
+            {t("servicio", "Servicio asignado", "Laboratorio clínico")}
+            <Campo label="Sedes asignadas"><select multiple disabled={soloLectura} value={pl.sedes ?? []} onChange={(e) => setPl({ sedes: [...e.target.selectedOptions].map((o) => o.value) })} className={`${inp} h-auto py-1`} size={Math.min(3, sucursales.length)}>{sucursales.map((x) => <option key={x.id} value={x.id}>{x.nombre}</option>)}</select></Campo>
+          </div>
+          {!bac && (
+            <div><p className="mb-1 text-xs text-muted-foreground">Competencias autorizadas (dentro de su formación)</p><div className="flex flex-wrap gap-x-4 gap-y-1">{COMPETENCIAS_TECNICO.map((c) => <label key={c} className="inline-flex items-center gap-1.5 text-xs"><input type="checkbox" disabled={soloLectura} checked={(pl.competencias ?? []).includes(c)} onChange={(e) => setPl({ competencias: e.target.checked ? [...(pl.competencias ?? []), c] : (pl.competencias ?? []).filter((x) => x !== c) })} /> {c}</label>)}</div></div>
+          )}
+          <div className="space-y-2 rounded-xl bg-secondary/40 p-3">
+            <p className="text-xs font-semibold">Verificación documental <span className="font-normal text-muted-foreground">· manual: no hay consulta automática a ReTHUS. Quién y cuándo lo registra el sistema; nadie verifica lo propio.</span></p>
+            {requeridas.map((k) => {
+              const v = pl.verificaciones?.[k];
+              const b = borrador[k] ?? { fuente: "", evidencia: "" };
+              return (
+                <div key={k} className="grid items-center gap-2 text-xs sm:grid-cols-[11rem_1fr]">
+                  <b>{NOMBRE_VERIF[k]}</b>
+                  {v ? (
+                    <span className="flex flex-wrap items-center gap-2"><span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 font-semibold text-emerald-700 ring-1 ring-emerald-200"><BadgeCheck className="size-3" /> {v.fecha ? `Verificado por ${v.por} · ${fechaCorta(v.fecha.slice(0, 10))}` : "Se verifica al guardar"}</span><span className="text-muted-foreground">{v.fuente} · {v.evidencia}</span>{!soloLectura && <button type="button" className="text-red-700 underline" onClick={() => { const nv = { ...(pl.verificaciones ?? {}) }; delete nv[k]; setPl({ verificaciones: nv }); }}>Quitar</button>}</span>
+                  ) : soloLectura ? <span className="text-muted-foreground">Pendiente</span> : (
+                    <span className="grid gap-1.5 sm:grid-cols-[1fr_1fr_auto]">
+                      <input value={b.fuente} onChange={(e) => setBorrador({ ...borrador, [k]: { ...b, fuente: e.target.value } })} placeholder="Fuente consultada" className={`${inp} h-9`} aria-label={`Fuente de ${NOMBRE_VERIF[k]}`} />
+                      <input value={b.evidencia} onChange={(e) => setBorrador({ ...borrador, [k]: { ...b, evidencia: e.target.value } })} placeholder="Evidencia (documento, constancia)" className={`${inp} h-9`} aria-label={`Evidencia de ${NOMBRE_VERIF[k]}`} />
+                      <Button type="button" size="sm" variant="outline" className="h-9 rounded-lg" onClick={() => { if (!b.fuente.trim() || !b.evidencia.trim()) return void toast.error("Indique la fuente y la evidencia."); setPl({ verificaciones: { ...(pl.verificaciones ?? {}), [k]: { fuente: b.fuente.trim(), evidencia: b.evidencia.trim() } } }); }}>Marcar verificado</Button>
+                    </span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Campo label="Estado de las credenciales"><select disabled={soloLectura} value={pl.estado} onChange={(e) => setPl({ estado: e.target.value as PerfilLab["estado"] })} className={inp}>{ESTADOS_CRED_LAB.map((x) => <option key={x}>{x}</option>)}</select></Campo>
+            {t("restriccion", "Restricción profesional vigente", "Vacío si no tiene")}
+          </div>
+          {bac && (
+            <div className="rounded-xl p-3 ring-1 ring-border/70">
+              <p className="flex items-center gap-1.5 text-sm font-semibold"><ShieldCheck className="size-4" /> Autorización institucional para validar</p>
+              {pl.autorizacion?.fecha ? (
+                <p className="mt-1 text-xs">Otorgada por <b>{pl.autorizacion.por}</b> el {fechaCorta(pl.autorizacion.fecha.slice(0, 10))}{pl.autorizacion.vigenteHasta ? `, vigente hasta ${fechaCorta(pl.autorizacion.vigenteHasta)}` : ""}.{" "}{aprueba && !soloLectura && <button type="button" className="font-semibold text-red-700 underline" onClick={() => { const m = window.prompt("Motivo de la revocación:")?.trim(); if (m) setF((x) => { const p0 = { ...(x.perfilLab as PerfilLab) }; delete p0.autorizacion; return { ...x, perfilLab: { ...p0, revocacion: { motivo: m } } }; }); }}>Revocar</button>}</p>
+              ) : pl.autorizacion ? <p className="mt-1 text-xs text-sky-700">Se registra al guardar el legajo.</p> : (
+                <div className="mt-1 space-y-2 text-xs">
+                  <p className="text-muted-foreground">{pl.revocacion?.fecha ? `Revocada por ${pl.revocacion.por}: ${pl.revocacion.motivo}. ` : ""}La otorga Dirección o un médico administrador (no Recursos Humanos), cuando las credenciales están verificadas. Nadie se autoriza a sí mismo. Además se necesita el permiso «Validación de laboratorio» en Permisos.</p>
+                  {aprueba && !soloLectura && <div className="flex flex-wrap items-end gap-2"><Campo label="Vigente hasta (opcional)"><input type="date" value={hasta} onChange={(e) => setHasta(e.target.value)} className={`${inp} h-9`} /></Campo><Button type="button" size="sm" className="h-9 rounded-lg" disabled={pl.estado !== "Credenciales verificadas"} onClick={() => setPl({ autorizacion: hasta ? { vigenteHasta: hasta } : {} })}><ShieldCheck className="size-4" /> Otorgar autorización</Button></div>}
+                </div>
+              )}
+            </div>
+          )}
+          {(pl.historial ?? []).length > 0 && <details className="text-xs"><summary className="cursor-pointer font-semibold">Historial del perfil ({pl.historial!.length})</summary><ol className="mt-1 max-h-40 space-y-0.5 overflow-y-auto border-l-2 border-border pl-3">{[...pl.historial!].reverse().map((h, i) => <li key={i}>{new Date(h.fecha).toLocaleString("es-CO", { dateStyle: "short", timeStyle: "short" })} · {h.por} · {h.accion}</li>)}</ol></details>}
+        </>
+      )}
+    </fieldset>
   );
 }

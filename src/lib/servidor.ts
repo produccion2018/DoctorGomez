@@ -565,6 +565,13 @@ export const guardarPersonalServidor = createServerFn({ method: "POST" })
       // Invitación nueva: vale 7 días
       await sql`UPDATE usuarios SET invitacion_expira = now() + interval '7 days' WHERE id = ${p.id} AND invitacion IS NOT NULL AND invitacion_expira IS NULL`;
       if (!activo) await sql`DELETE FROM sesiones WHERE usuario_id = ${p.id}`;
+      // Cuenta nueva de alguien que ya tiene autorización de laboratorio en su legajo: se le asigna el permiso de validación
+      if (activo && p.documento) {
+        const leg = await legajoDe(p.documento);
+        const au = (leg?.["perfilLab"] as { autorizacion?: { fecha?: string } } | undefined)?.autorizacion;
+        const perm = (await permisosGuardados())[`persona:${p.id}`]?.["Validación de laboratorio"];
+        if (au?.fecha && perm === undefined) await permisoValidacionDe(p.documento, "editar", u.nombre);
+      }
       // Archivado = sin ningún acceso: se anula la contraseña y el 2FA (al reactivarlo crea una nueva con su link)
       if (archivado) await sql`UPDATE usuarios SET hash = NULL, totp = NULL, totp_ok = false, respaldo = NULL WHERE id = ${p.id} AND (hash IS NOT NULL OR totp IS NOT NULL)`;
     }
@@ -1196,6 +1203,14 @@ export const aplicarCambios = createServerFn({ method: "POST" })
           if (nuevas.length) await (await acceso()).auditar(q.nombre, "Aclaración en evolución firmada", `${String(previo["paciente"] ?? "")} · ${String(previo["doctor"] ?? "")}`);
         }
       }
+      if (data.coleccion === "gb_empleados") {
+        const r = await reglasLegajos(c, q, filas);
+        if (!r.ok) return r;
+      }
+      if (data.coleccion === "gb_lab_entregas") {
+        const r = await reglasEntregas(c, q, filas, data.borrar);
+        if (!r.ok) return r;
+      }
       // Laboratorio: circuito con estados, validación profesional e historial que lleva el servidor
       if (data.coleccion === "gb_laboratorio") {
         const r = await reglasLaboratorio(c, q, filas, data.borrar, !permiteArea);
@@ -1439,9 +1454,229 @@ const LAB_CERRADOS = ["Validada", "Publicada", "Resultado"];
 const LAB_DE_VALIDADOR = ["Validada", "Publicada", "Resultado", "Corrección solicitada"];
 const conResultadosLab = (f: Record<string, unknown>) => Object.keys((f["resultados"] as object) ?? {}).length + Object.keys((f["resultadosTexto"] as object) ?? {}).length > 0;
 const mismoJson = (a: unknown, b: unknown) => JSON.stringify(a ?? {}) === JSON.stringify(b ?? {});
-async function esValidadorLab(q: NonNullable<Quien> & { tipo: "staff" }) {
-  // Validación clínica: solo quien tiene el permiso asignado (bacteriólogo o profesional habilitado). Ser administrador no alcanza.
-  return nivelPersona(await permisosGuardados(), q.id, q.medico ? "" : q.area, "Validación de laboratorio") === "editar";
+/** Mensaje institucional cuando alguien sin habilitación intenta validar, firmar o liberar. */
+export const ACCESO_RESTRINGIDO_LAB = "ACCESO RESTRINGIDO. La validación, firma y liberación de resultados de laboratorio están reservadas exclusivamente al bacteriólogo profesional autorizado por HEGO Especialidades Médicas.";
+const digitos = (x: unknown) => String(x ?? "").replace(/\D/g, "");
+type InfoValidadorLab = { ok: boolean; faltan: string[]; perfil?: string | undefined; nombre?: string | undefined; registro?: string | undefined; rethus?: string | undefined; estado?: string | undefined; sedes?: string[] | undefined; autorizacion?: { por?: string | undefined; fecha?: string | undefined; vigenteHasta?: string | undefined } | undefined };
+/** Documento y estado de la cuenta de quien tiene la sesión. */
+async function cuentaDe(id: string) {
+  const sql = await (await modulo()).db();
+  const f = (await sql`SELECT documento, activo, archivado FROM usuarios WHERE id = ${id}`) as { documento: string | null; activo: boolean; archivado: string | null }[];
+  return f[0] ?? null;
+}
+/** Legajo de Recursos Humanos de una cuenta (misma cédula). */
+async function legajoDe(documento: unknown) {
+  const d = digitos(documento);
+  if (d.length < 5) return null;
+  return (await (await colecciones()).leer("gb_empleados")).find((e) => digitos(e["documento"]) === d) ?? null;
+}
+/**
+ * canValidateLaboratoryResult: comprobación central (se repite en cada operación, así una sesión vieja no sirve).
+ * Exige a la vez: cuenta activa, empleado activo y sin suspensión, perfil de bacteriólogo, título, registro profesional y ReTHUS
+ * verificados, autorización institucional vigente, sin restricciones y el permiso específico «Validación de laboratorio».
+ * Ser administrador, médico, Dirección o Recursos Humanos no alcanza.
+ */
+async function evaluarValidadorLab(q: NonNullable<Quien>, sedeId?: string): Promise<InfoValidadorLab> {
+  const faltan: string[] = [];
+  if (q.tipo !== "staff") return { ok: false, faltan: ["Sesión del personal"] };
+  const L = await import("./auth-local");
+  const cuenta = await cuentaDe(q.id);
+  if (!cuenta || !cuenta.activo || cuenta.archivado) faltan.push("Cuenta activa");
+  const emp = cuenta ? await legajoDe(cuenta.documento) : null;
+  if (!emp) faltan.push("Legajo en Recursos Humanos con la misma cédula");
+  else {
+    if (emp["estado"] !== "Activo") faltan.push("Empleado activo");
+    if (emp["suspendido"]) faltan.push("Sin suspensión vigente");
+  }
+  const pl = (emp?.["perfilLab"] ?? null) as import("./auth-local").PerfilLab | null;
+  if (!pl || pl.perfil !== L.BACTERIOLOGO) faltan.push("Perfil de bacteriólogo profesional universitario");
+  for (const [k, t] of [["titulo", "Título universitario verificado"], ["tarjeta", "Registro o tarjeta profesional verificado"], ["rethus", "ReTHUS verificado"]] as const) if (!pl?.verificaciones?.[k]?.fecha || !pl.verificaciones[k]!.por) faltan.push(t);
+  if (pl?.estado !== "Credenciales verificadas") faltan.push("Estado «Credenciales verificadas»");
+  const au = pl?.autorizacion;
+  if (!au?.fecha || !au.porId) faltan.push("Autorización institucional");
+  else if (au.vigenteHasta && au.vigenteHasta < new Date().toISOString().slice(0, 10)) faltan.push("Autorización institucional vigente");
+  if (pl?.restriccion?.trim()) faltan.push("Sin restricciones profesionales");
+  // Permiso específico: lo asigna la autorización institucional; si alguien lo puso en «No» en Permisos, manda el «No»
+  const perms = await permisosGuardados();
+  const propioPermiso = perms[`persona:${q.id}`]?.["Validación de laboratorio"];
+  const conPermiso = propioPermiso ? propioPermiso === "editar" : nivelPersona(perms, q.id, q.medico ? "" : q.area, "Validación de laboratorio") === "editar" || (!!au?.fecha && !!au.porId);
+  if (!conPermiso) faltan.push("Permiso «Validación de laboratorio»");
+  if (sedeId && pl?.sedes?.length && !pl.sedes.includes(sedeId)) faltan.push("Asignación a la sede de la orden");
+  return { ok: faltan.length === 0, faltan, perfil: pl?.perfil, nombre: q.nombre, registro: pl?.tarjeta, rethus: pl?.rethus, estado: pl?.estado, sedes: pl?.sedes, autorizacion: au ? { por: au.por, fecha: au.fecha, vigenteHasta: au.vigenteHasta } : undefined };
+}
+async function esValidadorLab(q: NonNullable<Quien> & { tipo: "staff" }, sedeId?: string) {
+  return (await evaluarValidadorLab(q, sedeId)).ok;
+}
+/** Qué puede hacer en el laboratorio quien tiene la sesión (lo decide el servidor; la pantalla solo lo muestra). */
+export const miPerfilLab = createServerFn({ method: "GET" }).handler(async (): Promise<InfoValidadorLab & { tecnico: boolean }> => {
+  const q = await quienSoy();
+  if (!q || q.tipo !== "staff") return { ok: false, faltan: ["Sesión"], tecnico: false };
+  const info = await evaluarValidadorLab(q);
+  const cuenta = await cuentaDe(q.id);
+  const emp = cuenta ? await legajoDe(cuenta.documento) : null;
+  const pl = emp?.["perfilLab"] as { perfil?: string } | undefined;
+  return { ...info, perfil: info.perfil ?? pl?.perfil, tecnico: pl?.perfil === (await import("./auth-local")).TECNICO_LAB };
+});
+/** Registro en auditoría de un intento de entrar a Validación sin habilitación (la pantalla igual lo bloquea). */
+export const intentoValidacionLab = createServerFn({ method: "POST" }).handler(async () => {
+  const q = await quienSoy();
+  if (!q || q.tipo !== "staff") return { ok: false };
+  const info = await evaluarValidadorLab(q);
+  if (!info.ok) await (await acceso()).auditar(q.nombre, "Seguridad: intento de acceso a Validación de laboratorio sin habilitación", info.faltan.join(" · ").slice(0, 400));
+  return { ok: info.ok };
+});
+
+/** Autorización otorgada o revocada: el permiso «Validación de laboratorio» de esa persona sigue a la autorización (la sigue exigiendo el servidor igual). */
+async function permisoValidacionDe(documento: unknown, nivel: "editar" | "ninguno", por: string) {
+  const d = digitos(documento);
+  if (d.length < 5) return;
+  const sql = await (await modulo()).db();
+  const us = (await sql`SELECT id FROM usuarios WHERE regexp_replace(coalesce(documento, ''), '[^0-9]', '', 'g') = ${d}`) as { id: string }[];
+  if (!us.length) return;
+  const p = await permisosGuardados();
+  for (const u of us) {
+    const k = `persona:${u.id}`;
+    p[k] = { ...(p[k] ?? {}), "Validación de laboratorio": nivel, ...(nivel === "editar" ? { Laboratorio: "editar" as const } : {}) };
+  }
+  await sql`INSERT INTO datos (clave, valor, por) VALUES ('gb_permisos', ${JSON.stringify(p)}::jsonb, ${por}) ON CONFLICT (clave) DO UPDATE SET valor = EXCLUDED.valor, actualizado = now(), por = EXCLUDED.por`;
+  await (await acceso()).auditar(por, nivel === "editar" ? "Permisos: validación de laboratorio asignada con la autorización" : "Permisos: validación de laboratorio retirada", us.map((u) => u.id).join(", "));
+}
+
+/** Turnos configurados del laboratorio (Catálogo → Configuración) para marcar cada actividad. */
+async function turnoAhora(c: Awaited<ReturnType<typeof colecciones>>, iso: string) {
+  const L = await import("./auth-local");
+  const cfg = (await c.uno("gb_lab_catalogo", L.ID_CONFIG_LAB)) as { turnos?: import("./auth-local").TurnoLab[] } | null;
+  return L.turnoEn(iso, cfg?.turnos?.length ? cfg.turnos : L.TURNOS_LAB_BASE);
+}
+
+/**
+ * Legajos de RR. HH.: el perfil profesional de laboratorio, las verificaciones y la autorización institucional
+ * las firma el servidor (quién y cuándo). Nadie verifica ni autoriza su propio legajo; la autorización clínica
+ * la da un responsable con el permiso «Permisos» o un médico administrador, nunca Recursos Humanos solo.
+ */
+async function reglasLegajos(c: Awaited<ReturnType<typeof colecciones>>, q: NonNullable<Quien> & { tipo: "staff" }, filas: { id: string; [k: string]: unknown }[]): Promise<{ ok: true } | { ok: false; error: string }> {
+  const L = await import("./auth-local");
+  const a = await acceso();
+  const ahora = new Date().toISOString();
+  const miDoc = digitos((await cuentaDe(q.id))?.documento);
+  const aprueba = q.medico || nivelPersona(await permisosGuardados(), q.id, q.area, "Permisos") === "editar";
+  for (const f of filas) {
+    const previo = await c.uno("gb_empleados", f.id);
+    const propio = miDoc.length >= 5 && (digitos(f["documento"]) === miDoc || digitos(previo?.["documento"]) === miDoc);
+    const pa = (previo?.["perfilLab"] ?? null) as import("./auth-local").PerfilLab | null;
+    let pl = (f["perfilLab"] ?? null) as import("./auth-local").PerfilLab | null;
+    const hist = [...(pa?.historial ?? [])].slice(-80);
+    const anota = (accion: string) => hist.push({ fecha: ahora, por: q.nombre, accion });
+    // Suspensión: la registra el servidor; al suspender o retirar se cierran las sesiones abiertas de esa persona
+    const susp = f["suspendido"] as { motivo?: string } | undefined;
+    if (susp && !previo?.["suspendido"]) {
+      if (!String(susp.motivo ?? "").trim()) return { ok: false, error: "Indique el motivo de la suspensión." };
+      f["suspendido"] = { desde: ahora, motivo: String(susp.motivo).slice(0, 300), por: q.nombre };
+    } else if (susp && previo?.["suspendido"]) f["suspendido"] = previo["suspendido"];
+    else if (!susp && previo?.["suspendido"]) await a.auditar(q.nombre, "RR. HH.: suspensión levantada", String(f["nombre"] ?? ""));
+    const corta = (f["estado"] === "Retirado" && previo?.["estado"] !== "Retirado") || (f["suspendido"] && !previo?.["suspendido"]);
+    if (corta) {
+      const sql = await (await modulo()).db();
+      const d = digitos(f["documento"]);
+      if (d.length >= 5) await sql`DELETE FROM sesiones WHERE usuario_id IN (SELECT id FROM usuarios WHERE regexp_replace(coalesce(documento, ''), '[^0-9]', '', 'g') = ${d} AND rol <> 'medico')`;
+      await a.auditar(q.nombre, "RR. HH.: sesiones cerradas por retiro o suspensión", String(f["nombre"] ?? ""));
+    }
+    if (f["area"] === L.AREA_LAB && f["estado"] === "Activo" && !pl?.perfil) return { ok: false, error: `${String(f["nombre"] ?? "La persona")}: elija el perfil profesional de laboratorio (técnico/auxiliar o bacteriólogo).` };
+    if (!pl) {
+      if (pa) { f["perfilLab"] = { ...pa, historial: pa.historial }; } // el perfil no se borra: se conserva la trazabilidad
+      continue;
+    }
+    if (!L.PERFILES_LAB.includes(pl.perfil)) return { ok: false, error: "Perfil profesional de laboratorio inválido." };
+    if (!L.ESTADOS_CRED_LAB.includes(pl.estado)) pl.estado = "Documentación pendiente";
+    pl = JSON.parse(JSON.stringify(pl)) as import("./auth-local").PerfilLab;
+    // Verificaciones documentales (manuales): quién y cuándo los pone el servidor; si cambia el dato verificado, se pierde la verificación
+    const DATO: Record<string, (x: import("./auth-local").PerfilLab | null) => string> = { titulo: (x) => [x?.titulo, x?.institucion, x?.fechaTitulo].join("|"), tarjeta: (x) => x?.tarjeta ?? "", rethus: (x) => x?.rethus ?? "" };
+    const verifs: Partial<Record<import("./auth-local").ClaveVerif, import("./auth-local").VerificacionCred>> = {};
+    for (const k of ["titulo", "tarjeta", "rethus"] as const) {
+      const nueva = pl.verificaciones?.[k];
+      const ant = pa?.verificaciones?.[k];
+      const datoIgual = DATO[k]!(pl) === DATO[k]!(pa);
+      if (nueva && ant && datoIgual && nueva.fuente === ant.fuente && nueva.evidencia === ant.evidencia) { verifs[k] = ant; continue; }
+      if (!nueva) { if (ant) anota(`Verificación de ${k} retirada`); continue; }
+      if (ant && !datoIgual && nueva.fecha === ant.fecha) { anota(`El dato de ${k} cambió: la verificación anterior dejó de valer`); continue; }
+      if (!String(nueva.fuente ?? "").trim() || !String(nueva.evidencia ?? "").trim()) return { ok: false, error: "Para verificar una credencial indique la fuente consultada y la evidencia." };
+      if (!DATO[k]!(pl).replace(/\|/g, "").trim()) return { ok: false, error: "No se puede verificar un dato vacío." };
+      if (propio) { await a.auditar(q.nombre, "Seguridad: intento de verificar sus propias credenciales (bloqueado)", k); return { ok: false, error: "Nadie verifica sus propias credenciales." }; }
+      verifs[k] = { fuente: String(nueva.fuente).slice(0, 200), evidencia: String(nueva.evidencia).slice(0, 400), fecha: ahora, por: q.nombre, porId: q.id };
+      anota(`Verificó ${k === "titulo" ? "el título" : k === "tarjeta" ? "el registro profesional" : "ReTHUS"} · fuente: ${verifs[k]!.fuente}`);
+      await a.auditar(q.nombre, "RR. HH.: credencial profesional verificada", `${String(f["nombre"] ?? "")} · ${k} · ${verifs[k]!.fuente}`);
+    }
+    pl.verificaciones = verifs;
+    const requeridas = L.VERIF_REQUERIDAS[pl.perfil];
+    if (pl.estado === "Credenciales verificadas" && requeridas.some((k) => !verifs[k])) return { ok: false, error: `Para marcar «Credenciales verificadas» falta verificar: ${requeridas.filter((k) => !verifs[k]).map((k) => (k === "titulo" ? "título" : k === "tarjeta" ? "registro profesional" : "ReTHUS")).join(", ")}.` };
+    if (pa && pa.estado !== pl.estado) anota(`Estado de credenciales: ${pa.estado} → ${pl.estado}`);
+    // Autorización institucional para validar
+    const auN = pl.autorizacion, auA = pa?.autorizacion;
+    const mismaAu = !!auN && !!auA && auN.fecha === auA.fecha && auN.vigenteHasta === auA.vigenteHasta;
+    if (auN && !mismaAu) {
+      if (!aprueba) { await a.auditar(q.nombre, "Seguridad: intento de autorizar validación de laboratorio sin facultad (bloqueado)", String(f["nombre"] ?? "")); return { ok: false, error: "La autorización institucional la da Dirección o un médico administrador, no Recursos Humanos." }; }
+      if (propio) { await a.auditar(q.nombre, "Seguridad: intento de autoaprobación (bloqueado)", String(f["nombre"] ?? "")); return { ok: false, error: "Nadie se autoriza a sí mismo." }; }
+      if (pl.perfil !== L.BACTERIOLOGO) return { ok: false, error: "Solo el bacteriólogo profesional recibe autorización de validación." };
+      if (pl.estado !== "Credenciales verificadas") return { ok: false, error: "Primero deben quedar las credenciales verificadas." };
+      const hasta = auN.vigenteHasta && /^\d{4}-\d{2}-\d{2}$/.test(auN.vigenteHasta) ? auN.vigenteHasta : undefined;
+      pl.autorizacion = JSON.parse(JSON.stringify({ fecha: ahora, por: q.nombre, porId: q.id, vigenteHasta: hasta, nota: String(auN.nota ?? "").slice(0, 300) || undefined }));
+      delete pl.revocacion;
+      anota(`Autorización institucional otorgada${hasta ? ` hasta ${hasta}` : ""}`);
+      await permisoValidacionDe(f["documento"], "editar", q.nombre);
+      await a.auditar(q.nombre, "Laboratorio: autorización institucional de validación otorgada", String(f["nombre"] ?? ""));
+    } else if (auA && mismaAu) pl.autorizacion = auA;
+    else if (auA && !auN) {
+      const motivo = String(pl.revocacion?.motivo ?? "").trim();
+      if (!motivo) return { ok: false, error: "Indique el motivo de la revocación." };
+      delete pl.autorizacion;
+      pl.revocacion = { fecha: ahora, por: q.nombre, motivo: motivo.slice(0, 300) };
+      anota(`Autorización revocada: ${motivo}`);
+      await permisoValidacionDe(f["documento"], "ninguno", q.nombre);
+      await a.auditar(q.nombre, "Laboratorio: autorización de validación revocada", `${String(f["nombre"] ?? "")} · ${motivo}`);
+    }
+    // Si deja de cumplir (otro perfil, credenciales no verificadas), la autorización cae sola
+    if (pl.autorizacion && (pl.perfil !== L.BACTERIOLOGO || pl.estado !== "Credenciales verificadas")) {
+      delete pl.autorizacion;
+      pl.revocacion = { fecha: ahora, por: q.nombre, motivo: "Cambio de perfil o de estado de credenciales" };
+      anota("Autorización retirada automáticamente (cambió el perfil o las credenciales)");
+      await permisoValidacionDe(f["documento"], "ninguno", q.nombre);
+    }
+    if (pa && pa.perfil !== pl.perfil) anota(`Perfil: ${pa.perfil} → ${pl.perfil}`);
+    if (!pa) anota(`Perfil registrado: ${pl.perfil}`);
+    if (pa?.restriccion !== pl.restriccion) anota(pl.restriccion ? `Restricción registrada: ${pl.restriccion}` : "Restricción levantada");
+    pl.historial = hist;
+    f["perfilLab"] = pl;
+  }
+  return { ok: true };
+}
+
+/** Entregas de turno: quedan a nombre de quien la cierra; solo el bacteriólogo habilitado confirma la recepción. No se borran. */
+async function reglasEntregas(c: Awaited<ReturnType<typeof colecciones>>, q: NonNullable<Quien> & { tipo: "staff" }, filas: { id: string; [k: string]: unknown }[], borrar: string[]): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (borrar.length) return { ok: false, error: "Las entregas de turno no se eliminan." };
+  const a = await acceso();
+  const ahora = new Date().toISOString();
+  for (const f of filas) {
+    const previo = await c.uno("gb_lab_entregas", f.id);
+    if (!previo) {
+      const num = (x: unknown) => Object.fromEntries(Object.entries((x as Record<string, unknown>) ?? {}).slice(0, 30).map(([k, v]) => [String(k).slice(0, 60), Math.max(0, Math.round(Number(v) || 0))]));
+      const limpio = { id: f.id, turno: await turnoAhora(c, ahora), desde: String(f["desde"] ?? ahora).slice(0, 30), fecha: ahora, por: q.nombre, porId: q.id, resumen: num(f["resumen"]), pendientes: ((f["pendientes"] as unknown[]) ?? []).slice(0, 200), incidencias: String(f["incidencias"] ?? "").slice(0, 2000) || undefined, fallosEquipos: String(f["fallosEquipos"] ?? "").slice(0, 2000) || undefined, observaciones: String(f["observaciones"] ?? "").slice(0, 2000) || undefined };
+      for (const k of Object.keys(f)) delete f[k];
+      Object.assign(f, JSON.parse(JSON.stringify(limpio)));
+      await a.auditar(q.nombre, "Laboratorio: entrega de turno registrada", `${limpio.turno}`);
+      continue;
+    }
+    const rec = f["recibida"] as { nota?: string } | undefined;
+    const nuevoRecibo = rec && !previo["recibida"];
+    for (const k of Object.keys(f)) delete f[k];
+    Object.assign(f, previo);
+    if (nuevoRecibo) {
+      if (previo["porId"] === q.id) return { ok: false, error: "La recepción del turno la confirma otra persona." };
+      if (!(await esValidadorLab(q))) { await a.auditar(q.nombre, "Seguridad: confirmación de entrega de turno sin habilitación (bloqueada)", ""); return { ok: false, error: "La recepción de la entrega la confirma el bacteriólogo habilitado." }; }
+      f["recibida"] = JSON.parse(JSON.stringify({ fecha: ahora, por: q.nombre, porId: q.id, nota: String(rec!.nota ?? "").slice(0, 500) || undefined }));
+      await a.auditar(q.nombre, "Laboratorio: recepción de entrega de turno confirmada", String(previo["turno"] ?? ""));
+    }
+  }
+  return { ok: true };
 }
 /** Lo que se sella al validar: el contenido clínico de la orden (no el estado ni el historial, que siguen cambiando). */
 function contenidoLab(f: Record<string, unknown>) {
@@ -1454,8 +1689,8 @@ type AlertaSrv = { id: string; examen: string; estado: string; detectada: string
 const corto = (x: unknown, n = 300) => String(x ?? "").trim().slice(0, n);
 async function reglasLaboratorio(c: Awaited<ReturnType<typeof colecciones>>, q: NonNullable<Quien> & { tipo: "staff" }, filas: { id: string; [k: string]: unknown }[], borrar: string[], soloAlta = false): Promise<{ ok: true } | { ok: false; error: string }> {
   const a = await acceso();
-  const validador = await esValidadorLab(q);
   const ahora = new Date().toISOString();
+  const turno = await turnoAhora(c, ahora);
   const esMedico = q.medico || AREAS_MEDICAS.includes(q.area);
   if (soloAlta) {
     // Recepción: solo genera órdenes nuevas, sin resultados (no modifica ni borra nada del laboratorio)
@@ -1477,6 +1712,9 @@ async function reglasLaboratorio(c: Awaited<ReturnType<typeof colecciones>>, q: 
   }
   for (const f of filas) {
     const previo = await c.uno("gb_laboratorio", f.id);
+    // Habilitación del bacteriólogo: se comprueba en cada orden (incluida su sede), no se confía en la pantalla
+    const infoVal = await evaluarValidadorLab(q, String(previo?.["sucursalId"] ?? f["sucursalId"] ?? "") || undefined);
+    const validador = infoVal.ok;
     const estado = String(f["estado"] ?? previo?.["estado"] ?? "Orden recibida");
     if (!LAB_ESTADOS_VALIDOS.includes(estado)) return { ok: false, error: `Estado de laboratorio inválido: ${estado}.` };
     const antes = previo ? String(previo["estado"]) : "";
@@ -1535,7 +1773,7 @@ async function reglasLaboratorio(c: Awaited<ReturnType<typeof colecciones>>, q: 
       if (!ant || ant.estado !== m.estado) {
         m.por = q.nombre;
         m.fecha = ahora;
-        (f["historial"] as unknown[]).push(JSON.parse(JSON.stringify({ estado: `Muestra ${m.codigo} (${m.tipo ?? "muestra"}): ${m.estado}`, por: q.nombre, fecha: ahora, nota: m.estado === "Rechazada" ? [m.causaRechazo, m.motivoRechazo].filter(Boolean).join(" · ") : undefined })));
+        (f["historial"] as unknown[]).push(JSON.parse(JSON.stringify({ estado: `Muestra ${m.codigo} (${m.tipo ?? "muestra"}): ${m.estado}`, por: q.nombre, porId: q.id, fecha: ahora, turno, nota: m.estado === "Rechazada" ? [m.causaRechazo, m.motivoRechazo].filter(Boolean).join(" · ") : undefined })));
         if (previo) await a.auditar(q.nombre, `Laboratorio: muestra ${String(m.estado).toLowerCase()}`, `${String(f["paciente"] ?? "")} · ${m.codigo}`);
       } else { if (ant.por) m.por = ant.por; if (ant.fecha) m.fecha = ant.fecha; }
     }
@@ -1575,10 +1813,41 @@ async function reglasLaboratorio(c: Awaited<ReturnType<typeof colecciones>>, q: 
       alertas.push(al);
     }
     f["alertas"] = alertas;
-    if (LAB_DE_VALIDADOR.includes(estado) && cambiaEstado && !validador) {
-      await a.auditar(q.nombre, "Laboratorio: validación o publicación bloqueada (sin permiso de validador)", `${String(f["paciente"] ?? "")} · ${estado}`);
-      return { ok: false, error: "Solo un profesional validador puede validar, publicar o pedir correcciones de resultados." };
+    // Resultados: quién los registró, cuándo y en qué turno lo pone el servidor; si el dato cambia, pierde la validación previa
+    const detPrev = ((previo?.["detalles"] as Record<string, Record<string, unknown>> | undefined) ?? {});
+    const det = ((f["detalles"] && typeof f["detalles"] === "object" ? f["detalles"] : {}) as Record<string, Record<string, unknown>>);
+    const txN = (f["resultadosTexto"] as Record<string, unknown> | undefined) ?? {}, txP = (previo?.["resultadosTexto"] as Record<string, unknown> | undefined) ?? {};
+    const rN = (f["resultados"] as Record<string, unknown> | undefined) ?? {}, rP = (previo?.["resultados"] as Record<string, unknown> | undefined) ?? {};
+    const META = ["por", "porId", "fecha", "turno", "validado"];
+    const firmaDet = (r: Record<string, unknown>, tx: Record<string, unknown>, d: Record<string, unknown> | undefined, k: string) => JSON.stringify([r[k], tx[k], tx[k.replace(/^tx:/, "")], d ? tx[String(d["nombre"] ?? "")] : undefined, d ? Object.fromEntries(Object.entries(d).filter(([x]) => !META.includes(x)).sort()) : null]);
+    for (const [k, d] of Object.entries(det)) {
+      if (!d || typeof d !== "object") { delete det[k]; continue; }
+      const p0 = detPrev[k];
+      const cambio = !p0 || firmaDet(rN, txN, d, k) !== firmaDet(rP, txP, p0, k);
+      for (const x of META) delete d[x];
+      if (cambio) Object.assign(d, { por: q.nombre, porId: q.id, fecha: ahora, turno });
+      else for (const x of META) if (p0[x] !== undefined) d[x] = p0[x];
     }
+    if (previo || Object.keys(det).length) f["detalles"] = det;
+    // Validación por determinación: solo el bacteriólogo habilitado, una por una (no hay «validar todo»)
+    const pedidasVal = (Array.isArray(f["validarDet"]) ? (f["validarDet"] as unknown[]) : []).map(String).filter((k) => det[k]).slice(0, 200);
+    delete f["validarDet"];
+    if (pedidasVal.length) {
+      if (!validador) {
+        await a.auditar(q.nombre, "Seguridad: intento de validar determinaciones sin habilitación (bloqueado)", `${String(f["paciente"] ?? "")} · ${pedidasVal.length}`);
+        return { ok: false, error: ACCESO_RESTRINGIDO_LAB };
+      }
+      for (const k of pedidasVal) {
+        if (det[k]!["validado"]) continue;
+        det[k]!["validado"] = { por: q.nombre, porId: q.id, fecha: ahora, turno };
+        await a.auditar(q.nombre, "Laboratorio: determinación validada", `${String(f["paciente"] ?? "")} · ${String(det[k]!["nombre"] ?? k)}`);
+      }
+    }
+    if (LAB_DE_VALIDADOR.includes(estado) && cambiaEstado && !validador) {
+      await a.auditar(q.nombre, "Seguridad: validación, liberación o devolución bloqueada (sin habilitación de bacteriólogo)", `${String(f["paciente"] ?? "")} · ${estado}`);
+      return { ok: false, error: ACCESO_RESTRINGIDO_LAB };
+    }
+    if (["Validada", "Publicada"].includes(estado) && cambiaEstado && Object.values(det).some((d) => !d["validado"])) return { ok: false, error: "Antes de autorizar el informe, valide cada determinación (una por una)." };
     if (["Validada", "Publicada"].includes(estado) && !conResultadosLab(f)) return { ok: false, error: "No se puede validar una orden sin resultados." };
     if (["Muestra rechazada", "Corrección solicitada", "Anulada"].includes(estado) && cambiaEstado && !motivo) return { ok: false, error: `Indique el motivo (${estado.toLowerCase()}).` };
     // Resultado ya validado: solo el validador lo corrige, con motivo, guardando la versión anterior y volviendo a validación
@@ -1586,7 +1855,7 @@ async function reglasLaboratorio(c: Awaited<ReturnType<typeof colecciones>>, q: 
       if (cambiaResultados) {
         if (!validador) {
           await a.auditar(q.nombre, "Laboratorio: intento de cambiar un resultado validado (bloqueado)", String(previo["paciente"] ?? ""));
-          return { ok: false, error: "Ese resultado ya está validado: solo el profesional validador puede corregirlo." };
+          return { ok: false, error: ACCESO_RESTRINGIDO_LAB };
         }
         if (!motivo) return { ok: false, error: "Para corregir un resultado validado indique el motivo." };
         (f["versiones"] as unknown[]).push(JSON.parse(JSON.stringify({ resultados: previo["resultados"] ?? {}, resultadosTexto: previo["resultadosTexto"], validacion: previo["validacion"], fecha: ahora, por: q.nombre, motivo })));
@@ -1605,7 +1874,7 @@ async function reglasLaboratorio(c: Awaited<ReturnType<typeof colecciones>>, q: 
     if (final !== antes) {
       if (final === "Validada" || final === "Publicada") {
         if (!f["validacion"]) {
-          f["validacion"] = { por: q.nombre, usuarioId: q.id, fecha: ahora };
+          f["validacion"] = JSON.parse(JSON.stringify({ por: q.nombre, usuarioId: q.id, fecha: ahora, turno, registro: infoVal.registro, perfil: infoVal.perfil }));
           // Autorización del validador: sello verificable sobre el contenido clínico (no es firma digital certificada)
           const sello = await sellarRegistro(contenidoLab(f), q);
           if (!sello) {
@@ -1614,7 +1883,7 @@ async function reglasLaboratorio(c: Awaited<ReturnType<typeof colecciones>>, q: 
           }
           f["sello"] = sello;
         }
-        if (final === "Publicada") f["publicada"] = { por: q.nombre, fecha: ahora };
+        if (final === "Publicada") f["publicada"] = { por: q.nombre, usuarioId: q.id, fecha: ahora, turno };
       }
       if (!["Validada", "Publicada"].includes(final)) delete f["sello"];
       // Valores críticos: aviso inmediato al médico que pidió la orden (Comunicación interna)
@@ -1630,7 +1899,7 @@ async function reglasLaboratorio(c: Awaited<ReturnType<typeof colecciones>>, q: 
         await c.guardar("gb_mensajes", { id: `lab-critico-${f.id}-${Date.now()}`, canal: `dm:${[q.id, avisar].sort().join("|")}`, deId: q.id, de: q.nombre, area: "Laboratorio", importante: true, fecha: ahora, texto: `⚠️ VALOR CRÍTICO · ${String(f["paciente"] ?? "")} (orden ${String(f["numero"] ?? f["codigo"])}): ${criticos.join(", ")}. Resultado pendiente de validación.` });
         await a.auditar(q.nombre, "Laboratorio: aviso de valor crítico al médico", `${String(f["paciente"] ?? "")} · ${criticos.join(", ")}`);
       }
-      (f["historial"] as unknown[]).push(JSON.parse(JSON.stringify({ estado: final, por: q.nombre, fecha: ahora, nota: motivo || undefined })));
+      (f["historial"] as unknown[]).push(JSON.parse(JSON.stringify({ estado: final, por: q.nombre, porId: q.id, fecha: ahora, turno, nota: motivo || undefined })));
       if (previo) await a.auditar(q.nombre, `Laboratorio: ${antes} → ${final}`, `${String(f["paciente"] ?? "")} · ${String(f["codigo"])}`);
       else await a.auditar(q.nombre, "Laboratorio: orden creada", `${String(f["paciente"] ?? "")} · ${String(f["codigo"])}`);
     } else if (cambiaResultados && !LAB_CERRADOS.includes(antes)) {
