@@ -23,7 +23,7 @@ export type Mov = { id: string; fecha: string; concepto: string; tipo: "Ingreso"
   tercero?: string; soporte?: string; por?: string;
   /** Sede del movimiento (sin sede = la principal). */
   sucursalId?: string };
-export type Tab = "resumen" | "recepcion" | "turnos" | "triage" | "padron" | "historia" | "recetas" | "laboratorio" | "horarios" | "pacientes" | "finanzas" | "facturacion" | "analitica" | "automatizaciones" | "permisos" | "asistente" | "auditoria" | "sitio" | "comunicacion" | "ministerio" | "estudios" | "rrhh" | "inventario";
+export type Tab = "resumen" | "recepcion" | "turnos" | "triage" | "padron" | "historia" | "recetas" | "laboratorio" | "horarios" | "pacientes" | "finanzas" | "facturacion" | "analitica" | "automatizaciones" | "permisos" | "asistente" | "auditoria" | "sitio" | "comunicacion" | "ministerio" | "estudios" | "rrhh" | "inventario" | "equipos";
 export type LogFn = (accion: string, detalle?: string) => void;
 export type Tono = "azul" | "ambar" | "verde" | "violeta" | "rojo";
 

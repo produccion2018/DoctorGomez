@@ -1207,11 +1207,18 @@ export const aplicarCambios = createServerFn({ method: "POST" })
           if (nuevas.length) await (await acceso()).auditar(q.nombre, "Aclaración en evolución firmada", `${String(previo["paciente"] ?? "")} · ${String(previo["doctor"] ?? "")}`);
         }
       }
+      // Equipos biomédicos: nada se borra; cada cambio queda con quién, cuándo, motivo y fuente
+      if (data.coleccion.startsWith("gb_eqb_")) {
+        const r = await reglasEquipos(c, q, data.coleccion, filas, data.borrar);
+        if (!r.ok) return r;
+      }
       if (data.coleccion === "gb_empleados") {
         const r = await reglasLegajos(c, q, filas);
         if (!r.ok) return r;
       }
       if (data.coleccion === "gb_estudios_dx") {
+        const fe = await fijarFichaEquipo(c, filas);
+        if (fe) return { ok: false, error: fe };
         const r = await reglasEstudiosDx(c, q, filas, data.borrar);
         if (!r.ok) return r;
       }
@@ -1704,6 +1711,142 @@ async function reglasSeguimiento(c: Awaited<ReturnType<typeof colecciones>>, q: 
  * Estudios diagnósticos: nada se borra (se anula con motivo); firma solo un profesional clínico (médico) y la firma la pone
  * el servidor; un informe firmado no cambia en silencio: se agrega una adenda o se abre una nueva versión que conserva la anterior.
  */
+/* ---------- Equipos biomédicos ---------- */
+async function puedeAdministrarEquipos(q: NonNullable<Quien> & { tipo: "staff" }) {
+  return q.medico || permiteModulo(await permisosGuardados(), q.area, "Equipos biomédicos", "editar", q.id);
+}
+
+async function reglasEquipos(c: Awaited<ReturnType<typeof colecciones>>, q: NonNullable<Quien> & { tipo: "staff" }, coleccion: string, filas: { id: string; [k: string]: unknown }[], borrar: string[]): Promise<{ ok: true } | { ok: false; error: string }> {
+  const E = await import("./equipos");
+  const a = await acceso();
+  const ahora = new Date().toISOString();
+  const hoyCol = new Date(Date.now() - 5 * 3_600_000).toISOString().slice(0, 10); // Colombia, UTC-5
+  if (borrar.length) {
+    await a.auditar(q.nombre, "Equipos biomédicos: intento de borrar (bloqueado)", `${coleccion.replace("gb_eqb_", "")} · ${borrar.length} registro(s)`);
+    return { ok: false, error: "En equipos biomédicos nada se elimina: se desactiva, se da de baja o se rechaza, y queda en el historial." };
+  }
+  const admin = await puedeAdministrarEquipos(q);
+  const txt = (v: unknown, n: number) => String(v ?? "").trim().slice(0, n);
+
+  if (coleccion === "gb_eqb_modelos" || coleccion === "gb_eqb_equipos") {
+    if (!admin) return { ok: false, error: "Solo quien administra «Equipos biomédicos» modifica el catálogo y el inventario de equipos." };
+    for (const f of filas) {
+      const guardado = await c.uno(coleccion as "gb_eqb_modelos", f.id);
+      const previo = guardado ?? (coleccion === "gb_eqb_modelos" ? ((E.CATALOGO_REFERENCIA.find((m) => m.id === f.id) as unknown as Record<string, unknown> | undefined) ?? null) : null);
+      const motivo = txt(f["motivoCambio"], 300);
+      const fuente = txt(f["fuenteCambio"], 300);
+      for (const k of E.CAMPOS_SERVIDOR) delete f[k];
+      if (coleccion === "gb_eqb_modelos") {
+        f["origen"] = previo?.["origen"] === "referencia" ? "referencia" : "base";
+        const error = E.errorModelo(f as Partial<import("./equipos").ModeloEquipo>, hoyCol);
+        if (error) return { ok: false, error };
+      } else {
+        const error = E.errorEquipo(f as Partial<import("./equipos").EquipoFisico>);
+        if (error) return { ok: false, error };
+        const modeloId = String(f["modeloId"]);
+        if (!(await c.uno("gb_eqb_modelos", modeloId)) && !E.CATALOGO_REFERENCIA.some((m) => m.id === modeloId)) return { ok: false, error: "El modelo elegido no está en el catálogo." };
+        const serie = E.compacto(f["serie"]);
+        const repetido = (await c.leer("gb_eqb_equipos")).find((x) => x.id !== f.id && String(x["modeloId"]) === modeloId && E.compacto(x["serie"]) === serie);
+        if (repetido) return { ok: false, error: "Ya hay un equipo de ese modelo con ese número de serie." };
+      }
+      const cambios = E.diferencias(previo, f);
+      const hist = ((guardado?.["historial"] as unknown[] | undefined) ?? []).slice(-49);
+      if (!cambios.length) {
+        if (guardado) { f["historial"] = hist; if (guardado["modificado"]) f["modificado"] = guardado["modificado"]; if (guardado["verificadoPor"]) f["verificadoPor"] = guardado["verificadoPor"]; }
+        continue;
+      }
+      if (previo && !motivo) return { ok: false, error: "Indique el motivo del cambio (queda en el historial)." };
+      // Verificación sanitaria: la firma quien la hace, con la hora del servidor
+      const tocaVerif = cambios.some((x) => ["estadoInvima", "registro", "fechaVerificacion", "fechaVencimiento"].includes(x.campo));
+      if (coleccion === "gb_eqb_modelos") {
+        if (tocaVerif && f["estadoInvima"] === "Vigente y verificado") f["verificadoPor"] = q.nombre;
+        else if (guardado?.["verificadoPor"] && !tocaVerif) f["verificadoPor"] = guardado["verificadoPor"];
+      }
+      hist.push(JSON.parse(JSON.stringify({ fecha: ahora, por: q.nombre, motivo: motivo || "Alta", ...(fuente ? { fuente } : {}), cambios: cambios.map((x) => ({ campo: x.campo, antes: x.antes ?? null, despues: x.despues ?? null })) })));
+      f["historial"] = hist;
+      f["modificado"] = { por: q.nombre, fecha: ahora };
+      const nombre = coleccion === "gb_eqb_modelos" ? `${txt(f["marca"], 60)} ${txt(f["modelo"], 80)}` : `serie ${txt(f["serie"], 60)}`;
+      await a.auditar(q.nombre, coleccion === "gb_eqb_modelos" ? (previo ? "Equipos biomédicos: modelo modificado" : "Equipos biomédicos: modelo agregado") : (previo ? "Equipos biomédicos: equipo modificado" : "Equipos biomédicos: equipo agregado"),
+        `${nombre} · ${cambios.map((x) => `${x.campo}: ${JSON.stringify(x.antes ?? "")} → ${JSON.stringify(x.despues ?? "")}`).join("; ").slice(0, 600)}${motivo ? ` · Motivo: ${motivo}` : ""}${fuente ? ` · Fuente: ${fuente}` : ""}`);
+    }
+    return { ok: true };
+  }
+
+  if (coleccion === "gb_eqb_solicitudes") {
+    for (const f of filas) {
+      const previo = await c.uno(coleccion as "gb_eqb_modelos", f.id);
+      if (!previo) {
+        // Pedido nuevo: siempre entra pendiente, a nombre de quien lo hace (nunca se aprueba solo)
+        if (!txt(f["marca"], 80) || !txt(f["modelo"], 120)) return { ok: false, error: "Indique la marca y el modelo del equipo." };
+        for (const k of Object.keys(f)) if (!["id", "categoria", "marca", "modelo", "fabricante", "registro", "fichaTecnica", "documentacion", "observaciones"].includes(k)) delete f[k];
+        for (const k of ["marca", "modelo", "fabricante", "registro", "fichaTecnica", "documentacion", "observaciones"]) if (k in f) f[k] = txt(f[k], k === "observaciones" || k === "documentacion" ? 2000 : 300);
+        f["estado"] = "Pendiente de revisión";
+        f["por"] = q.nombre;
+        f["fecha"] = ahora;
+        await a.auditar(q.nombre, "Equipos biomédicos: pedido de incorporación", `${String(f["marca"])} ${String(f["modelo"])}`);
+        continue;
+      }
+      if (!admin) return { ok: false, error: "Los pedidos de incorporación los resuelve quien administra «Equipos biomédicos»." };
+      if (previo["estado"] !== "Pendiente de revisión") return { ok: false, error: "Ese pedido ya fue resuelto." };
+      const estado = f["estado"];
+      if (estado !== "Incorporado" && estado !== "Rechazado") return { ok: false, error: "Estado inválido para el pedido." };
+      const motivo = txt((f["resolucion"] as { motivo?: unknown } | undefined)?.motivo, 300);
+      if (!motivo) return { ok: false, error: "Indique el motivo de la resolución." };
+      const modeloId = txt((f["resolucion"] as { modeloId?: unknown } | undefined)?.modeloId, 100);
+      for (const k of Object.keys(f)) delete f[k];
+      Object.assign(f, previo, { estado, resolucion: { por: q.nombre, fecha: ahora, motivo, ...(modeloId ? { modeloId } : {}) } });
+      await a.auditar(q.nombre, `Equipos biomédicos: pedido ${estado === "Incorporado" ? "incorporado" : "rechazado"}`, `${String(previo["marca"])} ${String(previo["modelo"])} · ${motivo}`);
+    }
+    return { ok: true };
+  }
+
+  if (coleccion === "gb_eqb_importaciones") {
+    if (!admin) return { ok: false, error: "Solo quien administra «Equipos biomédicos» registra importaciones y revisiones." };
+    for (const f of filas) {
+      if (await c.uno(coleccion as "gb_eqb_modelos", f.id)) return { ok: false, error: "Las importaciones registradas no se modifican." };
+      f["por"] = q.nombre;
+      f["fecha"] = ahora;
+      await a.auditar(q.nombre, `Equipos biomédicos: ${String(f["tipo"] ?? "registro")}`, `${txt(f["archivo"], 120)} ${txt(f["nota"], 200)}`.trim());
+    }
+    return { ok: true };
+  }
+  return { ok: true };
+}
+
+/**
+ * MAPA: el servidor vuelve a armar la ficha del equipo con lo que dice el catálogo en ese momento,
+ * así nadie puede mandar un estado sanitario o una aprobación que el catálogo no tiene.
+ * Solo en estudios aún sin firmar; lo firmado queda como estaba el día del estudio.
+ */
+async function fijarFichaEquipo(c: Awaited<ReturnType<typeof colecciones>>, filas: { id: string; [k: string]: unknown }[]): Promise<string | null> {
+  const E = await import("./equipos");
+  const hoyCol = new Date(Date.now() - 5 * 3_600_000).toISOString().slice(0, 10);
+  for (const f of filas) {
+    const datos = f["datos"] as { equipoFicha?: Record<string, unknown>; equipo?: unknown } | undefined;
+    const ficha = datos?.equipoFicha;
+    if (f["tipo"] !== "MAPA" || !ficha || typeof ficha !== "object") continue;
+    const previo = await c.uno("gb_estudios_dx", f.id);
+    const prevFicha = (previo?.["datos"] as { equipoFicha?: unknown } | undefined)?.equipoFicha;
+    if (previo && JSON.stringify(prevFicha ?? null) === JSON.stringify(ficha)) continue; // sin cambios en el equipo
+    if (previo && (previo["estado"] === "Informado" || previo["firmado"])) continue; // lo firmado lo protege reglasEstudiosDx
+    if (ficha["noVerificado"] || !ficha["modeloId"]) {
+      datos!.equipoFicha = E.fichaNoVerificada(String(ficha["marca"] ?? ""), String(ficha["fecha"] ?? new Date().toISOString()));
+      datos!.equipo = E.textoEquipo(datos!.equipoFicha as import("./equipos").FichaEquipoEstudio);
+      continue;
+    }
+    const guardado = await c.uno("gb_eqb_modelos", String(ficha["modeloId"]));
+    const modelo = (guardado ?? E.CATALOGO_REFERENCIA.find((m) => m.id === ficha["modeloId"]) ?? null) as import("./equipos").ModeloEquipo | null;
+    if (!modelo) { delete datos!.equipoFicha; continue; }
+    if (modelo.aprobacion === "Fuera de servicio" || modelo.aprobacion === "No aprobado") return `El modelo ${modelo.marca} ${modelo.modelo} figura «${modelo.aprobacion}» en el catálogo: no se puede usar en un estudio nuevo.`;
+    const equipo = ficha["equipoId"] ? ((await c.uno("gb_eqb_equipos", String(ficha["equipoId"]))) as unknown as import("./equipos").EquipoFisico | null) : null;
+    if (equipo && !E.equipoSeleccionable(equipo)) return `El equipo serie ${equipo.serie} figura «${equipo.estado}»: no se puede usar en un estudio nuevo.`;
+    const nueva = E.fichaParaEstudio(modelo, equipo && equipo.modeloId === modelo.id ? equipo : null, hoyCol, new Date().toISOString());
+    datos!.equipoFicha = nueva as unknown as Record<string, unknown>;
+    datos!.equipo = E.textoEquipo(nueva);
+  }
+  return null;
+}
+
 async function reglasEstudiosDx(c: Awaited<ReturnType<typeof colecciones>>, q: NonNullable<Quien> & { tipo: "staff" }, filas: { id: string; [k: string]: unknown }[], borrar: string[]): Promise<{ ok: true } | { ok: false; error: string }> {
   const a = await acceso();
   if (borrar.length) return { ok: false, error: "Los estudios no se eliminan: se anulan con un motivo y quedan en la auditoría." };

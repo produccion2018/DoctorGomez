@@ -17,6 +17,8 @@ export const MODULOS = [
   "Finanzas",
   "Facturación",
   "Inventario",
+  /** Catálogo de equipos biomédicos, inventario de equipos, registros sanitarios, mantenimientos y alertas. */
+  "Equipos biomédicos",
   "Recursos Humanos",
   "Reportes",
   "Asistente IA",
@@ -110,6 +112,12 @@ export const MODULO_COLECCION: Record<string, { ver: string[]; editar: string[] 
   /** Objetivos terapéuticos por paciente y perfiles de seguimiento: los configura el médico tratante. */
   gb_lab_seguimiento: { ver: ["Evolución de laboratorio"], editar: ["Evolución de laboratorio"] },
   gb_lab_entregas: { ver: ["Laboratorio", "Validación de laboratorio"], editar: ["Laboratorio", "Validación de laboratorio"] },
+  /** Equipos biomédicos: los consultan y eligen los profesionales; los administra quien tiene «Equipos biomédicos». */
+  gb_eqb_modelos: { ver: ["Equipos biomédicos", "Estudios", "Historias clínicas", "Inventario"], editar: ["Equipos biomédicos"] },
+  gb_eqb_equipos: { ver: ["Equipos biomédicos", "Estudios", "Historias clínicas", "Inventario"], editar: ["Equipos biomédicos"] },
+  /** Pedidos de incorporación: los crean los profesionales; los resuelve solo «Equipos biomédicos» (lo controla el servidor). */
+  gb_eqb_solicitudes: { ver: ["Equipos biomédicos", "Estudios", "Historias clínicas"], editar: ["Equipos biomédicos", "Estudios", "Historias clínicas"] },
+  gb_eqb_importaciones: { ver: ["Equipos biomédicos"], editar: ["Equipos biomédicos"] },
   gb_documentos: { ver: ["Historias clínicas", "Estudios", "Laboratorio", "Portal del paciente"], editar: ["Historias clínicas", "Estudios", "Laboratorio"] },
 };
 

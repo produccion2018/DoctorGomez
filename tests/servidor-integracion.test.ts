@@ -1434,3 +1434,98 @@ describe("Centro de estudios diagnósticos: firma, versiones, publicación y tra
     expect(Number(aud[0]!["n"])).toBeGreaterThanOrEqual(4);
   });
 });
+
+describe("Equipos biomédicos y monitores de MAPA (datos ficticios)", () => {
+  const PID = "pmapa1";
+  const MOD = "ref-schiller-br-102-plus";
+  const guardar = (coleccion: string, f: Record<string, unknown>, borrar: string[] = []) => S.aplicarCambios({ data: { coleccion: coleccion as never, upserts: f.id ? [JSON.stringify(f)] : [], borrar } });
+  const modelo = async (id: string) => (await C.uno("gb_eqb_modelos" as never, id)) as Record<string, any> | null;
+  const est = async (id: string) => (await C.uno("gb_estudios_dx", id)) as Record<string, any>;
+  const E = () => import("../src/lib/equipos");
+  beforeAll(async () => {
+    await C.guardar("gb_padron", { id: PID, nombre: "Marta Mapa Ficticia", dni: "94000077" });
+    await crearUsuario("tecm", "Teo Técnico Mapa", "personal", "Estudios y laboratorio");
+  });
+
+  it("quien solo hace estudios consulta el catálogo pero no puede aprobar ni marcar vigente un modelo", async () => {
+    const ref = (await E()).CATALOGO_REFERENCIA.find((m) => m.id === MOD)!;
+    await entrarComo("tecm");
+    expect((await S.leerColeccion({ data: { coleccion: "gb_eqb_modelos" as never } })).ok).toBe(true);
+    const r = await guardar("gb_eqb_modelos", { ...ref, aprobacion: "Aprobado para uso institucional", motivoCambio: "Intento" });
+    expect(r.ok).toBe(false);
+    expect(await modelo(MOD)).toBeNull();
+  });
+
+  it("sin conexión con INVIMA no se puede marcar vigente sin registro, fuente y fecha; tampoco aprobar sin vigencia", async () => {
+    const ref = (await E()).CATALOGO_REFERENCIA.find((m) => m.id === MOD)!;
+    await entrarComo("alonso");
+    expect((await guardar("gb_eqb_modelos", { ...ref, estadoInvima: "Vigente y verificado", motivoCambio: "Prueba" })).ok).toBe(false);
+    expect((await guardar("gb_eqb_modelos", { ...ref, aprobacion: "Aprobado para uso institucional", motivoCambio: "Prueba" })).ok).toBe(false);
+  });
+
+  it("cada cambio exige motivo y queda en el historial y la auditoría, firmado por el servidor; nada se borra", async () => {
+    const ref = (await E()).CATALOGO_REFERENCIA.find((m) => m.id === MOD)!;
+    await entrarComo("alonso");
+    const cambio = { ...ref, responsable: "Dr. Responsable Ficticio", historial: [{ fecha: "x", por: "Falso", motivo: "forjado", cambios: [] }], verificadoPor: "Falso" };
+    expect((await guardar("gb_eqb_modelos", cambio)).ok).toBe(false); // sin motivo
+    expect((await guardar("gb_eqb_modelos", { ...cambio, motivoCambio: "Asignación de responsable (prueba)", fuenteCambio: "Acta ficticia" })).ok).toBe(true);
+    const m = (await modelo(MOD))!;
+    expect(m.historial.length).toBe(1);
+    expect(m.historial[0].motivo).toBe("Asignación de responsable (prueba)");
+    expect(m.historial[0].cambios.some((c: { campo: string }) => c.campo === "responsable")).toBe(true);
+    expect(m.verificadoPor).toBeUndefined();
+    expect(m.estadoInvima).toBe("No verificado");
+    expect((await guardar("gb_eqb_modelos", {}, [MOD])).ok).toBe(false);
+    const aud = await sqlCrudo(`SELECT count(*)::int n FROM registros WHERE coleccion = 'gb_audit' AND valor->>'accion' LIKE 'Equipos biomédicos:%'`);
+    expect(Number(aud[0]!["n"])).toBeGreaterThanOrEqual(2);
+  });
+
+  it("un pedido de incorporación entra siempre pendiente y solo lo resuelve quien administra equipos", async () => {
+    await entrarComo("tecm");
+    expect((await guardar("gb_eqb_solicitudes", { id: "sol-1", marca: "Marca Ficticia", modelo: "ABPM-Prueba", estado: "Incorporado", por: "Otro" })).ok).toBe(true);
+    const s = (await C.uno("gb_eqb_solicitudes" as never, "sol-1")) as Record<string, any>;
+    expect(s.estado).toBe("Pendiente de revisión");
+    expect(s.por).toBe("Teo Técnico Mapa");
+    expect((await guardar("gb_eqb_solicitudes", { ...s, estado: "Incorporado", resolucion: { motivo: "yo" } })).ok).toBe(false);
+    await entrarComo("alonso");
+    expect((await guardar("gb_eqb_solicitudes", { ...s, estado: "Rechazado", resolucion: { motivo: "Sin validación clínica (prueba)" } })).ok).toBe(true);
+    expect(((await C.uno("gb_eqb_solicitudes" as never, "sol-1")) as Record<string, any>).resolucion.por).toBe("Dr. Carlos Alonso Gómez Bolaño");
+  });
+
+  it("el equipo físico queda ligado al estudio; el servidor rearma la ficha (no se puede falsear el estado sanitario)", async () => {
+    await entrarComo("alonso");
+    expect((await guardar("gb_eqb_equipos", { id: "eq-m1", modeloId: MOD, serie: "SERIE-FICTICIA-77", inventario: "INV-77", estado: "Operativo", brazalete: "Adulto", proximoMantenimiento: "2030-01-01", proximoMetrologico: "2030-01-01" })).ok).toBe(true);
+    expect((await guardar("gb_eqb_equipos", { id: "eq-m2", modeloId: MOD, serie: "serie ficticia 77", estado: "Operativo" })).ok).toBe(false); // serie repetida
+    await entrarComo("tecm");
+    const falsa = { modeloId: MOD, marca: "Schiller", modelo: "BR-102 plus", estadoInvima: "Vigente y verificado", registro: "INVENTADO-1", validacion: "Validación clínica específica para MAPA confirmada", aprobacion: "Aprobado para uso institucional", equipoId: "eq-m1", fecha: "2026-12-15T10:00:00.000Z" };
+    const base = { pacienteId: PID, paciente: "Marta Mapa Ficticia", dni: "94000077", tipo: "MAPA", fecha: "2026-12-15", estado: "Pendiente de informe", campos: {}, cargadoPor: "x", creado: "x", auditoria: [], version: 1 };
+    expect((await guardar("gb_estudios_dx", { ...base, id: "mapa-1", datos: { lecturas: [], equipo: "x", equipoFicha: falsa } })).ok).toBe(true);
+    const e = await est("mapa-1");
+    expect(e.datos.equipoFicha.estadoInvima).toBe("No verificado");
+    expect(e.datos.equipoFicha.registro).toBeUndefined();
+    expect(e.datos.equipoFicha.aprobacion).toBe("Pendiente de revisión");
+    expect(e.datos.equipoFicha.serie).toBe("SERIE-FICTICIA-77");
+    expect(e.datos.equipo).toContain("SERIE-FICTICIA-77");
+  });
+
+  it("un equipo fuera de servicio no se puede usar en un estudio nuevo, y cambiar el catálogo no toca los estudios ya cargados", async () => {
+    await entrarComo("alonso");
+    const eq = (await C.uno("gb_eqb_equipos" as never, "eq-m1")) as Record<string, any>;
+    expect((await guardar("gb_eqb_equipos", { ...eq, estado: "Fuera de servicio", motivoCambio: "Falla de bomba (prueba)" })).ok).toBe(true);
+    const antes = (await est("mapa-1")).datos.equipoFicha;
+    await entrarComo("tecm");
+    const base = { pacienteId: PID, paciente: "Marta Mapa Ficticia", dni: "94000077", tipo: "MAPA", fecha: "2026-12-15", estado: "Pendiente de informe", campos: {}, cargadoPor: "x", creado: "x", auditoria: [], version: 1 };
+    const r = await guardar("gb_estudios_dx", { ...base, id: "mapa-2", datos: { equipoFicha: { modeloId: MOD, marca: "Schiller", modelo: "BR-102 plus", estadoInvima: "No verificado", validacion: "No verificado", aprobacion: "Pendiente de revisión", equipoId: "eq-m1", fecha: "x" } } });
+    expect(r.ok).toBe(false);
+    expect((await est("mapa-1")).datos.equipoFicha).toEqual(antes);
+  });
+
+  it("los estudios MAPA viejos con el equipo como texto libre se guardan sin cambios", async () => {
+    await entrarComo("tecm");
+    const base = { pacienteId: PID, paciente: "Marta Mapa Ficticia", dni: "94000077", tipo: "MAPA", fecha: "2026-11-01", estado: "Pendiente de informe", campos: {}, cargadoPor: "x", creado: "x", auditoria: [], version: 1 };
+    expect((await guardar("gb_estudios_dx", { ...base, id: "mapa-viejo", datos: { equipo: "Monitor viejo cualquiera" } })).ok).toBe(true);
+    const e = await est("mapa-viejo");
+    expect(e.datos.equipo).toBe("Monitor viejo cualquiera");
+    expect(e.datos.equipoFicha).toBeUndefined();
+  });
+});

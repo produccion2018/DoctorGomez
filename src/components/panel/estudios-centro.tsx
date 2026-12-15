@@ -13,6 +13,7 @@ import { verDocumentoServidor } from "@/lib/servidor";
 import { KEY_MDPA, type MonitoreoMdpa } from "@/lib/mdpa";
 import { KEY_ESTUDIOS_DX, KEY_ESTUDIOS_PLANTILLAS, TIPOS_ESTUDIO_DX, PLANTILLAS, PRIORIDADES_ESTUDIO, estadoEstudio, codigoInforme, textoInforme, numCampo, esMapa, camposMapa, camposPresurometria, FORMULA_DESCENSO, type EstudioDx, type TipoEstudioDx, type EstadoEstudio, type CampoInforme, type PlantillaPersonal } from "@/lib/estudios";
 import { metricas, clasificarTendencia } from "@/lib/tendencias";
+import { htmlEquipoMetodologia } from "@/lib/equipos";
 import { Campo, LogFn, Modal, PacienteHC, Seccion, Turno, Vacio, datosMedico, edadDe, estadoPanel, fechaHora, fechaLarga, hoy, imprimirHtml, inp, listaAlergias, nombreCorto, norm, usePacientesClinica } from "./comun";
 import { CargarMapa, VistaMapa, MonitoreoMdpaPanel } from "./estudios";
 import logoClinica from "@/assets/logo.png";
@@ -562,6 +563,7 @@ export async function imprimirInforme(e: EstudioDx, f?: PacienteClinica | undefi
 <table><tr><th>Paciente</th><td>${esc(e.paciente)}</td></tr><tr><th>Documento · historia clínica</th><td>${esc(f?.tipoDoc ?? "CC")} ${esc(e.dni ?? f?.dni ?? "")} · ${esc(nHC(e.dni ?? f?.dni))}</td></tr><tr><th>Fecha de realización</th><td>${esc(fechaLarga(e.fecha))}</td></tr><tr><th>Solicitado por</th><td>${esc(e.solicitadoPor ?? "—")}</td></tr><tr><th>Indicación clínica</th><td>${esc(vals["indicacion"] ?? e.motivo ?? "—")}</td></tr><tr><th>Identificador del informe</th><td>${esc(codigoInforme(e))} · versión ${e.version ?? 1}</td></tr></table>
 ${grupos.map((g) => { const filas = pl.campos.filter((c) => (c.grupo ?? "Informe") === g && c.id !== "conclusion" && c.id !== "indicacion").map(fila).join(""); return filas ? `<h3>${esc(g)}</h3><table>${filas}</table>` : ""; }).join("")}
 ${(e.extra ?? []).length ? `<h3>Mediciones adicionales</h3><table>${(e.extra ?? []).map((x) => `<tr><th>${esc(x.nombre)}</th><td>${esc(x.valor)} ${esc(x.unidad ?? "")}</td></tr>`).join("")}</table>` : ""}
+${esMapa(e) ? htmlEquipoMetodologia(e.datos.equipoFicha, e.datos.equipo, e.datos.brazo) : ""}
 ${e.tipo === "MAPA" ? `<p class="m">${esc(FORMULA_DESCENSO)}.</p>` : ""}
 <div class="concl"><b>Conclusión diagnóstica:</b><br>${esc(vals["conclusion"] ?? e.informe ?? "")}</div>
 ${(e.adendas ?? []).map((x) => `<div class="adenda"><b>Adenda</b> (${esc(x.por)}, ${esc(fechaHora(x.fecha))}): ${esc(x.texto)}</div>`).join("")}

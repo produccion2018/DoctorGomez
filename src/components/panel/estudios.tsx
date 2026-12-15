@@ -10,6 +10,8 @@ import { Button } from "@/components/ui/button";
 import { borrarDeColeccion, hora12, useDato, nuevoId, subirDocumento, abrirDocumento, nombrePropio, KEY_FIRMAS, KEY_EVOLUCIONES, KEY_PADRON, type PacienteClinica, type Evolucion, type SessionUser } from "@/lib/auth-local";
 import { Campo, Kpi, LogFn, Modal, PacienteHC, Seccion, Turno, Vacio, datosMedico, estadoPanel, irASeccion, fechaCorta, fechaHora, fechaLarga, hoy, imprimirHtml, inp, nombreCorto, norm, puede, usePacientesClinica } from "./comun";
 import { CentroEstudios, imprimirInforme } from "./estudios-centro";
+import { SelectorEquipoMapa } from "./equipos";
+import { textoEquipo, type FichaEquipoEstudio } from "@/lib/equipos";
 
 
 /* ---------- Historia clínica · pestaña «Estudios» (MAPA y los estudios que se integren después) ---------- */
@@ -261,7 +263,7 @@ export function CargarMapa({ p, user, onCerrar, onGuardar }: { p: PacienteHC; us
   const [fecha, setFecha] = useState(hoy());
   const [dormir, setDormir] = useState("22:00");
   const [despertar, setDespertar] = useState("06:00");
-  const [equipo, setEquipo] = useState("");
+  const [equipo, setEquipo] = useState<FichaEquipoEstudio | null>(null);
   const [brazo, setBrazo] = useState<"" | "Derecho" | "Izquierdo">("");
   const [solicitadoPor, setSolicitadoPor] = useState(user.nombre);
   const [motivo, setMotivo] = useState("");
@@ -272,7 +274,7 @@ export function CargarMapa({ p, user, onCerrar, onGuardar }: { p: PacienteHC; us
   const [leyendo, setLeyendo] = useState(false);
   const [guardando, setGuardando] = useState(false);
   const lecturas: LecturaMapa[] = useMemo(() => (fuente ? lecturasDeTabla(fuente.filas, fecha) : pegado.trim() ? lecturasDeTexto(pegado, fecha) : []), [fuente, pegado, fecha]);
-  const datos: DatosMapa = { dormir, despertar, lecturas, ...(equipo.trim() ? { equipo: equipo.trim() } : {}), ...(brazo ? { brazo } : {}) };
+  const datos: DatosMapa = { dormir, despertar, lecturas, ...(equipo ? { equipo: textoEquipo(equipo), equipoFicha: equipo } : {}), ...(brazo ? { brazo } : {}) };
   const a = lecturas.length ? analizarMapa(datos) : null;
 
   const leerArchivo = async (f: File | undefined) => {
@@ -326,8 +328,8 @@ export function CargarMapa({ p, user, onCerrar, onGuardar }: { p: PacienteHC; us
           <Campo label="Brazo">
             <select value={brazo} onChange={(ev) => setBrazo(ev.target.value as typeof brazo)} className={inp}><option value="">—</option><option>Derecho</option><option>Izquierdo</option></select>
           </Campo>
-          <Campo label="Equipo" className="sm:col-span-2"><input value={equipo} onChange={(ev) => setEquipo(ev.target.value)} placeholder="Marca y modelo del monitor" className={inp} /></Campo>
-          <Campo label="Solicitado por" className="sm:col-span-2"><input value={solicitadoPor} onChange={(ev) => setSolicitadoPor(ev.target.value)} className={inp} /></Campo>
+          <div className="sm:col-span-4"><SelectorEquipoMapa valor={equipo} onCambio={setEquipo} user={user} /></div>
+          <Campo label="Solicitado por" className="sm:col-span-4"><input value={solicitadoPor} onChange={(ev) => setSolicitadoPor(ev.target.value)} className={inp} /></Campo>
           <Campo label="Motivo del estudio" className="sm:col-span-4"><input value={motivo} onChange={(ev) => setMotivo(ev.target.value)} placeholder="Ej.: control de hipertensión, sospecha de bata blanca" className={inp} /></Campo>
         </div>
 

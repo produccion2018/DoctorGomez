@@ -4,7 +4,7 @@ import { Electro, InstalarApp } from "@/components/site/PublicLayout";
 import fondoRinonesPanel from "@/assets/fondo-rinones.jpg";
 import fondoCorazonPanel from "@/assets/fondo-corazon.jpg";
 import type { LucideIcon } from "lucide-react";
-import { Landmark, Globe, Activity, PenLine, Zap, X, Menu, Bot, CalendarDays, Check, ChevronDown, ClipboardList, Clock, Droplets, ExternalLink, FileText, FlaskConical, HeartPulse, KeyRound, LayoutDashboard, LogIn, LogOut, Plus, Receipt, Search, ShieldCheck, Syringe, TrendingUp, Users, CheckCircle2, MessagesSquare, Wallet, MapPin, UserCog, ConciergeBell, Boxes } from "lucide-react";
+import { Landmark, Globe, Activity, PenLine, Zap, X, Menu, Bot, CalendarDays, Check, ChevronDown, ClipboardList, Clock, Droplets, ExternalLink, FileText, FlaskConical, HeartPulse, KeyRound, LayoutDashboard, LogIn, LogOut, Plus, Receipt, Search, ShieldCheck, Syringe, TrendingUp, Users, CheckCircle2, MessagesSquare, Wallet, MapPin, UserCog, ConciergeBell, Boxes, Stethoscope } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { ThemeToggle } from "@/components/theme-provider";
@@ -17,6 +17,7 @@ import { activarEscrituraAsistida, Avatar, CANALES, COLOR_NOTA, Campo, Estado, F
 import { ComunicacionTab } from "@/components/panel/comunicacion";
 import { RRHHTab } from "@/components/panel/rrhh";
 import { InventarioTab } from "@/components/panel/inventario";
+import { EquiposTab } from "@/components/panel/equipos";
 import { TriageTab } from "@/components/panel/enfermeria";
 import { EstudiosTab } from "@/components/panel/estudios";
 import { FacturacionTab, FinanzasTab } from "@/components/panel/finanzas";
@@ -60,6 +61,7 @@ const MODULO_TAB: Partial<Record<string, Tab>> = {
   Facturación: "facturacion",
   "Recursos Humanos": "rrhh",
   Inventario: "inventario",
+  "Equipos biomédicos": "equipos",
   Reportes: "analitica",
   "Asistente IA": "asistente",
   Automatizaciones: "automatizaciones",
@@ -157,6 +159,7 @@ const GRUPOS_NAV: { grupo: string; items: ItemNav[] }[] = [
         ],
       },
       { id: "inventario", label: "Inventario y farmacia", icon: Boxes, tono: "text-teal-300" },
+      { id: "equipos", label: "Equipos biomédicos", icon: Stethoscope, tono: "text-sky-300" },
     ],
   },
   {
@@ -202,6 +205,7 @@ const TITULOS: Record<Tab, [string, string]> = {
   sitio: ["Sitio web", "Datos de contacto, horario de la clínica y música de espera que se ven en la web."],
   rrhh: ["Recursos Humanos y Nómina", "Legajos del personal, contratos y liquidación mensual de la nómina."],
   inventario: ["Inventario y farmacia", "Medicamentos e insumos por sede, lotes, vencimientos, consumos y traslados."],
+  equipos: ["Equipos biomédicos", "Catálogo de modelos, registros sanitarios INVIMA, validación clínica, inventario, mantenimientos y alertas."],
 };
 
 /* ---------- Panel principal ---------- */
@@ -822,6 +826,7 @@ function Panel() {
         {tabVisible === "comunicacion" && <ComunicacionTab user={user} log={log} />}
         {tabVisible === "rrhh" && <RRHHTab user={user} log={log} soloLectura={soloLectura("rrhh")} />}
         {tabVisible === "inventario" && <InventarioTab user={user} log={log} soloLectura={soloLectura("inventario")} turnos={turnos} />}
+        {tabVisible === "equipos" && <EquiposTab user={user} log={log} soloLectura={soloLectura("equipos")} />}
         {tabVisible === "ministerio" && <MinisterioTab user={user} log={log} turnos={turnos} abrirPaciente={(id) => abrirPaciente("padron", id)} />}
         {seguridad && <MiSeguridad user={user} onCerrar={() => setSeguridad(false)} />}
         {(user.rol === "medico" || user.area === "Dirección general") && <AsistenteVoz user={user} log={log} />}
@@ -856,6 +861,7 @@ const FONDOS: Record<Tab, { a: string; b: string; c: string }> = {
   ministerio: { a: "245,158,11", b: "234,88,12", c: "59,130,246" },
   rrhh: { a: "245,158,11", b: "13,148,136", c: "56,132,246" },
   inventario: { a: "20,184,166", b: "56,132,246", c: "139,92,246" },
+  equipos: { a: "14,165,233", b: "30,58,138", c: "20,184,166" },
 };
 
 function FondoModulo({ tab }: { tab: Tab }) {

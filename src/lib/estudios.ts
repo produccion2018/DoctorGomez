@@ -5,6 +5,8 @@
  * Para sumar otro estudio (ECG, Holter, ecocardiograma…): agregar su tipo en TIPOS_ESTUDIO_DX,
  * su forma de datos en DatosEstudio y su vista en la historia clínica.
  */
+import { htmlEquipoMetodologia, type FichaEquipoEstudio } from "./equipos";
+
 export const KEY_ESTUDIOS_DX = "gb_estudios_dx";
 
 /** Modalidades diagnósticas. Cada una tiene su espacio, su plantilla de informe y sus estadísticas. */
@@ -223,7 +225,10 @@ export type DatosMapa = {
   /** Horario de sueño informado por el paciente (define el período nocturno). */
   dormir: string; // HH:mm
   despertar: string; // HH:mm
+  /** Marca y modelo (texto). Los estudios viejos solo tienen esto. */
   equipo?: string;
+  /** Equipo tal como estaba en el catálogo el día del estudio (no cambia si después se actualiza el catálogo). */
+  equipoFicha?: FichaEquipoEstudio;
   brazo?: "Derecho" | "Izquierdo";
   lecturas: LecturaMapa[];
 };
@@ -559,6 +564,7 @@ export function htmlInformeMapa(e: EstudioDx & { datos: DatosMapa }, opciones: {
 .box{border:1px solid #e2e8f0;border-radius:12px;padding:10px}.cols{columns:3;column-gap:16px}.cols table{break-inside:avoid}.x{color:#94a3b8;text-decoration:line-through}.firme{margin-top:44px;display:flex;justify-content:flex-end}.firme div{border-top:1px solid #334155;padding-top:6px;min-width:240px;text-align:center}img{height:60px}</style></head><body>
 <h1>HEGO · Centro de especialidades médicas</h1><p class="m"><b>Monitoreo Ambulatorio de la Presión Arterial (MAPA) de 24 horas</b> · criterios ${C.guias}</p>
 <table>${fila("Paciente", `${esc(e.paciente)}${e.dni ? ` · C.C. ${e.dni}` : ""}`)}${fila("Fecha del estudio", fd(e.fecha))}${a.inicio && a.fin ? fila("Período", `${fdh(a.inicio)} a ${fdh(a.fin)}`) : ""}${fila("Horario de sueño", `${m.dormir} a ${m.despertar}`)}${e.solicitadoPor ? fila("Solicitado por", esc(e.solicitadoPor)) : ""}${m.equipo ? fila("Equipo", esc(m.equipo)) : ""}${e.motivo ? fila("Motivo", esc(e.motivo)) : ""}</table>
+${htmlEquipoMetodologia(m.equipoFicha, m.equipo, m.brazo)}
 <h2>Resultados</h2><table>${fila("Promedio 24 h", pr(a.h24))}${fila("Promedio diurno (vigilia)", pr(a.dia))}${fila("Promedio nocturno (sueño)", pr(a.noche))}${fila("Descenso nocturno", a.caidaS !== null ? `Sistólica ${a.caidaS} % · diastólica ${a.caidaD} % · ${a.patron?.nombre ?? ""}` : "No se puede calcular")}${fila("Carga hipertensiva", `Diurna ${a.cargas.dia} % · nocturna ${a.cargas.noche} %`)}${a.max ? fila("Sistólica máxima", `${a.max.s}/${a.max.d} · ${fdh(a.max.t)}`) : ""}${a.min ? fila("Sistólica mínima", `${a.min.s}/${a.min.d} · ${fdh(a.min.t)}`) : ""}${fila("Variabilidad (DE sistólica)", `Diurna ${a.variabilidad.dia} · nocturna ${a.variabilidad.noche}`)}${fila("Lecturas", `${a.validas.length} válidas de ${a.ordenadas.length} (${a.calidad.pctValidas} %) · ${a.diur.length} diurnas · ${a.noct.length} nocturnas`)}</table>
 <p><b>Resultado según los umbrales: ${a.resultado.titulo}.</b>${a.calidad.ok ? "" : ` <span class="m">Calidad del registro por debajo de lo recomendado: ${a.calidad.texto.join(", ")}.</span>`}</p>
 <p class="m">Umbrales de hipertensión por MAPA: 24 h ≥ ${C.h24.s}/${C.h24.d} · diurno ≥ ${C.dia.s}/${C.dia.d} · nocturno ≥ ${C.noche.s}/${C.noche.d} mmHg.</p>

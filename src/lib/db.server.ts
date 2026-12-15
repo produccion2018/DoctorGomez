@@ -131,6 +131,14 @@ export async function db(): Promise<Sql> {
         creado timestamptz NOT NULL DEFAULT now()
       )`;
       await sql`CREATE INDEX IF NOT EXISTS video_senales_sala ON video_senales (sala, id)`;
+      // Equipos biomédicos: índices de búsqueda por registro sanitario y por número de serie.
+      // Son aditivos (no tocan datos). Para revertir: DROP INDEX IF EXISTS eqb_modelos_registro, eqb_equipos_serie;
+      try {
+        await sql`CREATE INDEX IF NOT EXISTS eqb_modelos_registro ON registros ((lower(valor->>'registro'))) WHERE coleccion = 'gb_eqb_modelos'`;
+        await sql`CREATE INDEX IF NOT EXISTS eqb_equipos_serie ON registros ((lower(valor->>'serie'))) WHERE coleccion = 'gb_eqb_equipos'`;
+      } catch (e) {
+        console.error("No se pudieron crear los índices de equipos biomédicos:", (e as Error).message);
+      }
       // Corta una transacción con un mensaje propio (lo usa el inventario para no dejar existencias negativas)
       // Se crea solo si falta: dos arranques simultáneos que la crean a la vez chocan en el catálogo (23505) y eso no es un error
       try {
