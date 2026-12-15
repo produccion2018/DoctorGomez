@@ -1124,7 +1124,7 @@ function htmlFactura(f: Factura, c: ConfigFactura = {}) {
 .hoja{position:relative;max-width:800px;margin:auto;background:#fff;border-radius:22px;overflow:hidden;box-shadow:0 30px 80px -35px rgba(15,23,42,.55)}
 .top{position:relative;background:linear-gradient(130deg,#172E6E 0%,#1E3A8A 45%,#3B5BC0 100%);color:#fff;padding:26px 32px;display:flex;justify-content:space-between;align-items:center;gap:18px}
 .top:after{content:"";position:absolute;left:0;right:0;bottom:0;height:4px;background:linear-gradient(90deg,#e11d48,#7c3aed,#3B5BC0)}
-.marca{display:flex;gap:14px;align-items:center}.marca img{width:58px;height:58px;border-radius:16px;background:#fff;padding:4px}
+.marca{display:flex;gap:14px;align-items:center}.marca img{width:68px;height:68px;border-radius:50%;background:#fff}
 .marca h1{margin:0;font-size:20px;letter-spacing:.5px}.marca p{margin:3px 0 0;font-size:10.5px;letter-spacing:2px;text-transform:uppercase;opacity:.75}
 .doc{text-align:right}.doc .t{font-size:11px;letter-spacing:2.5px;text-transform:uppercase;opacity:.75}.doc .n{font-size:24px;font-weight:800;margin-top:2px}.doc .f{font-size:12px;opacity:.8;margin-top:2px}
 .datos{padding:12px 32px;background:#f8fafc;border-bottom:1px solid #e2e8f0;font-size:11.5px;color:#475569}

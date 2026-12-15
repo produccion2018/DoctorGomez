@@ -339,7 +339,7 @@ function Panel() {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[radial-gradient(at_20%_10%,rgba(56,189,248,.18),transparent_50%),linear-gradient(180deg,#0b1430,#0a1024)] p-4">
         <div className="w-full max-w-lg rounded-3xl bg-card p-6 shadow-2xl sm:p-8">
-          <img src={logoClinica} alt="HEGO" className="size-12 rounded-2xl" />
+          <img src={logoClinica} alt="HEGO" className="size-20 rounded-full bg-white object-contain shadow-md" />
           <h1 className="mt-4 text-2xl font-semibold">Active la verificación en dos pasos</h1>
           <p className="mt-1 text-sm text-muted-foreground">Por seguridad, los médicos y Dirección general tienen que usar una app de códigos para entrar al panel. Se hace una sola vez.</p>
           <div className="mt-6">
@@ -423,9 +423,9 @@ function Panel() {
         <div className="flex items-center justify-between gap-3 px-4 py-4">
           <Link to="/" className="flex items-center gap-2.5">
             <span className="relative shrink-0">
-              <span aria-hidden className="absolute -inset-1 rounded-2xl bg-gradient-to-br from-sky-400 to-rose-500 opacity-50 blur-md" />
-              <span className="relative flex size-9 items-center justify-center overflow-hidden rounded-xl bg-white ring-1 ring-white/25">
-                <img src={logoClinica} alt="" className="size-full object-cover" />
+              <span aria-hidden className="absolute -inset-1 rounded-full bg-gradient-to-br from-sky-400 to-cyan-300 opacity-50 blur-md" />
+              <span className="relative flex size-14 items-center justify-center overflow-hidden rounded-full bg-white ring-2 ring-white/40">
+                <img src={logoClinica} alt="HEGO" className="size-full object-contain" />
               </span>
             </span>
             <span className="leading-tight">

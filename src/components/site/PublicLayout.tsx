@@ -59,11 +59,11 @@ export function useReveal(dep?: unknown) {
   }, [dep]);
 }
 
-export function Brand({ light = false }: { light?: boolean }) {
+export function Brand({ light = false, grande = false }: { light?: boolean; grande?: boolean }) {
   return (
-    <Link to="/" className="group flex items-center gap-2.5">
-      <span className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-white shadow-[0_8px_20px_-8px_rgba(20,50,120,.7)] ring-1 ring-black/5 transition-transform duration-500 group-hover:rotate-6">
-        <img src={logoClinica} alt="" className="size-full object-cover" />
+    <Link to="/" className="group flex items-center gap-3">
+      <span className={`flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-white shadow-[0_10px_28px_-8px_rgba(20,50,120,.75)] ring-2 ring-white transition-transform duration-500 group-hover:scale-105 ${grande ? "size-24" : "size-14"}`}>
+        <img src={logoClinica} alt="HEGO, Centro Médico de Especialidades" className="size-full object-contain" />
       </span>
       <span className="whitespace-nowrap leading-tight">
         <span className={`block text-sm font-bold tracking-tight ${light ? "text-deep-foreground" : "text-foreground"}`}>HEGO</span>
@@ -737,7 +737,7 @@ export function PublicLayout({ children }: { children: ReactNode }) {
 
         <div className="relative mx-auto grid max-w-7xl gap-10 px-4 py-14 sm:grid-cols-2 lg:grid-cols-4 lg:px-8">
           <div className="space-y-4">
-            <Brand light />
+            <Brand light grande />
             <p className="text-sm leading-relaxed text-deep-foreground/70">{CLINICA.claim}</p>
             {(() => {
               const r = sitio.redes ?? {};
@@ -1410,7 +1410,7 @@ export function InstalarApp({ nombre = "la app", oscuro = false, className = "" 
         <div className="fixed inset-0 z-[100] flex items-end justify-center bg-black/50 p-4 backdrop-blur-sm sm:items-center" onClick={() => setGuia(false)}>
           <div className="w-full max-w-sm rounded-3xl bg-card p-6 text-foreground shadow-2xl animate-in fade-in slide-in-from-bottom-4 duration-300" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center gap-3">
-              <img src={logoClinica} alt="" className="size-12 rounded-2xl" />
+              <img src={logoClinica} alt="" className="size-16 rounded-full bg-white object-contain shadow-md" />
               <div>
                 <p className="font-semibold">Instalar {nombre}</p>
                 <p className="text-xs text-muted-foreground">Queda como un ícono en su pantalla de inicio</p>

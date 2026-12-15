@@ -874,7 +874,7 @@ ${r.indicaciones?.trim() ? `<p class="esp gen"><b>Indicaciones generales:</b> ${
 .marca{position:absolute;inset:0;background:url('${logo}') center 55%/260px no-repeat;opacity:.04;pointer-events:none;filter:grayscale(1)}
 .top{position:relative;background:linear-gradient(130deg,#172E6E 0%,#1E3A8A 50%,#3B5BC0 100%);color:#fff;padding:22px 30px;display:flex;justify-content:space-between;align-items:center;gap:16px;overflow:hidden}
 .top:after{content:"";position:absolute;right:-60px;top:-80px;width:240px;height:240px;border-radius:50%;background:radial-gradient(circle,rgba(255,255,255,.16),transparent 70%)}
-.marcas{display:flex;align-items:center;gap:14px}.marcas img{width:52px;height:52px;border-radius:14px;background:#fff;padding:5px}
+.marcas{display:flex;align-items:center;gap:14px}.marcas img{width:68px;height:68px;border-radius:50%;background:#fff}
 .top h1{margin:0;font-family:Georgia,serif;font-size:24px;letter-spacing:.06em}.top .sub{margin:2px 0 0;font-size:10px;letter-spacing:.22em;text-transform:uppercase;opacity:.8}
 .doc-tit{position:relative;z-index:1;text-align:right}.doc-tit span{display:block;font-size:10px;letter-spacing:.22em;text-transform:uppercase;opacity:.75}.doc-tit b{font-family:ui-monospace,Menlo,monospace;font-size:15px;letter-spacing:.08em}
 .franja{height:4px;background:linear-gradient(90deg,#1E3A8A,#3B5BC0,#93A9E8)}

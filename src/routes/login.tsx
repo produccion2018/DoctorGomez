@@ -142,7 +142,7 @@ function AceptarInvitacion({ codigo }: { codigo: string }) {
         <div className="iv-orb pointer-events-none absolute -bottom-32 right-0 size-96 rounded-full bg-rose-500/20 blur-3xl" style={{ animationDelay: "-5s" }} />
         <div className="relative flex h-full flex-col justify-between p-12 text-white">
           <Link to="/" className="flex w-fit items-center gap-3">
-            <span className="flex size-11 items-center justify-center overflow-hidden rounded-xl bg-white ring-1 ring-white/25"><img src={logoClinica} alt="" className="size-full object-cover" /></span>
+            <span className="flex size-20 items-center justify-center overflow-hidden rounded-full bg-white shadow-xl ring-2 ring-white/40"><img src={logoClinica} alt="HEGO" className="size-full object-contain" /></span>
             <span className="leading-tight">
               <span className="block font-display text-lg font-semibold">HEGO</span>
               <span className="block text-[11px] uppercase tracking-[0.2em] text-white/60">Especialidades médicas</span>
@@ -179,7 +179,7 @@ function AceptarInvitacion({ codigo }: { codigo: string }) {
         <div className="pointer-events-none absolute -bottom-40 -left-24 size-96 rounded-full bg-fuchsia-400/10 blur-3xl" />
 
         <div className="relative flex items-center gap-3 lg:hidden">
-          <span className="flex size-10 items-center justify-center overflow-hidden rounded-xl bg-white ring-1 ring-black/5"><img src={logoClinica} alt="" className="size-full object-cover" /></span>
+          <span className="flex size-14 items-center justify-center overflow-hidden rounded-full bg-white shadow-md ring-1 ring-black/5"><img src={logoClinica} alt="HEGO" className="size-full object-contain" /></span>
           <span className="leading-tight">
             <span className="block font-semibold">HEGO</span>
             <span className="block text-[10px] uppercase tracking-[0.18em] text-muted-foreground">Especialidades médicas</span>
@@ -385,8 +385,8 @@ function LoginNormal() {
         <div className="lg-orb-b pointer-events-none absolute -bottom-24 -left-16 size-72 rounded-full bg-white/10 blur-3xl" />
 
         <div className="relative flex items-center gap-3">
-          <span className="flex size-11 items-center justify-center overflow-hidden rounded-xl bg-white ring-1 ring-white/25">
-            <img src={logoClinica} alt="" className="size-full object-cover" />
+          <span className="flex size-16 items-center justify-center overflow-hidden rounded-full bg-white shadow-lg ring-2 ring-white/40">
+            <img src={logoClinica} alt="HEGO" className="size-full object-contain" />
           </span>
           <div className="leading-tight">
             <p className="font-semibold">HEGO</p>
@@ -745,7 +745,7 @@ function RestablecerClave({ token }: { token: string }) {
   return (
     <div className="flex min-h-screen items-center justify-center bg-secondary/40 p-4">
       <form onSubmit={enviar} className="w-full max-w-md space-y-4 rounded-3xl bg-card p-8 shadow-2xl">
-        <img src={logoClinica} alt="HEGO" className="size-14 rounded-2xl" />
+        <img src={logoClinica} alt="HEGO" className="size-20 rounded-full bg-white object-contain shadow-md" />
         <h1 className="text-2xl font-semibold">Contraseña nueva</h1>
         <p className="text-sm text-muted-foreground">Elija una contraseña de al menos 8 caracteres. Si tiene verificación en dos pasos, al ingresar le va a pedir el código de la app como siempre.</p>
         <div className="relative"><Lock className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" /><input type="password" required autoComplete="new-password" placeholder="Contraseña nueva" value={p1} onChange={(e) => setP1(e.target.value)} className={inputClass} /></div>

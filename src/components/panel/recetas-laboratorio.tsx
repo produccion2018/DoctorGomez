@@ -385,7 +385,7 @@ export function RecetasTab({ user, log, turnos, inicial }: { user: SessionUser; 
           <Seccion icon={FileText} titulo="Vista previa" sub="Así sale la receta" delay={0.02}>
             <div className="pn-keep relative overflow-hidden rounded-2xl bg-white text-slate-900 shadow-[0_20px_50px_-30px_rgba(15,23,42,.6)] ring-1 ring-slate-200">
               <div className="flex items-center justify-between bg-gradient-to-r from-[#172E6E] via-[#1E3A8A] to-[#3B5BC0] px-4 py-3 text-white">
-                <div className="flex items-center gap-2"><img src={logoClinica} alt="" className="size-7 rounded-lg bg-white p-0.5" /><div><p className="font-display text-sm font-semibold leading-none">HEGO</p><p className="text-[11px] uppercase tracking-[0.2em] opacity-70">Especialidades médicas</p></div></div>
+                <div className="flex items-center gap-2"><img src={logoClinica} alt="" className="size-10 rounded-full bg-white object-contain" /><div><p className="font-display text-sm font-semibold leading-none">HEGO</p><p className="text-[11px] uppercase tracking-[0.2em] opacity-70">Especialidades médicas</p></div></div>
                 <span className="font-display text-2xl italic">Rp/</span>
               </div>
               <div className="h-1 bg-gradient-to-r from-rose-500 via-violet-500 to-sky-500" />
@@ -696,7 +696,7 @@ export async function htmlInformeLab(p: PedidoLab, cat: ExamenLab[], pac?: { dni
   const ult = (p.versiones ?? [])[(p.versiones ?? []).length - 1];
   return `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Informe de laboratorio ${esc(numeroLab(p))}</title>
 <style>@page{size:letter;margin:16mm 14mm 18mm;@bottom-right{content:"Página " counter(page) " de " counter(pages);font:10px system-ui;color:#64748b}@bottom-left{content:"${esc(p.codigo ?? "")} · versión ${version}";font:10px system-ui;color:#64748b}}
-body{font-family:system-ui,sans-serif;color:#0f172a;margin:0}header{display:flex;gap:14px;align-items:center;border-bottom:2px solid #0f3d7a;padding-bottom:10px}header img{height:52px}h1{margin:0;font-size:18px}.m{color:#64748b;font-size:11px}
+body{font-family:system-ui,sans-serif;color:#0f172a;margin:0}header{display:flex;gap:14px;align-items:center;border-bottom:2px solid #0f3d7a;padding-bottom:10px}header img{height:68px;width:68px;border-radius:50%}h1{margin:0;font-size:18px}.m{color:#64748b;font-size:11px}
 .tipo{margin:10px 0 0;display:inline-block;font-size:11px;font-weight:800;letter-spacing:.08em;padding:3px 9px;border-radius:6px;background:${!val ? "#fef3c7;color:#92400e" : version > 1 ? "#ffedd5;color:#9a3412" : "#dcfce7;color:#166534"}}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:3px 18px;margin:12px 0;font-size:12.5px}table{width:100%;border-collapse:collapse;font-size:12.5px;margin-top:6px}th{text-align:left;background:#f1f5f9;padding:6px 8px;font-size:10.5px;text-transform:uppercase;letter-spacing:.06em;color:#475569}td{border-bottom:1px solid #e2e8f0;padding:7px 8px;vertical-align:top}
 .fuera{color:#b91c1c;font-weight:700}.tag{display:inline-block;background:#fee2e2;color:#b91c1c;font-size:9.5px;font-weight:800;padding:1px 5px;border-radius:4px}.pie{margin-top:20px;display:flex;gap:16px;align-items:flex-end;border-top:1px solid #cbd5e1;padding-top:10px;font-size:11.5px}.pie img{width:92px;height:92px}.rect{margin-top:10px;padding:8px 10px;border-radius:8px;background:#fff7ed;font-size:11.5px;color:#9a3412}</style></head><body>

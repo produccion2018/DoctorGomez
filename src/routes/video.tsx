@@ -408,7 +408,7 @@ function SalaVideo() {
       {/* Barra superior */}
       <header className={`absolute inset-x-0 top-0 z-30 flex items-start justify-between gap-3 p-3 transition-all duration-500 sm:p-5 ${conVideo && !controlesVisibles ? "-translate-y-3 opacity-0" : "opacity-100"}`}>
         <div className="flex items-center gap-3 rounded-2xl bg-black/30 py-1.5 pl-1.5 pr-4 ring-1 ring-white/10 backdrop-blur-xl">
-          <span className="flex size-9 items-center justify-center overflow-hidden rounded-xl bg-white"><img src={logoClinica} alt="" className="size-full object-cover" /></span>
+          <span className="flex size-12 items-center justify-center overflow-hidden rounded-full bg-white"><img src={logoClinica} alt="HEGO" className="size-full object-contain" /></span>
           <span className="leading-tight"><span className="block text-sm font-semibold tracking-tight">Teleconsulta <span className="text-sky-300">HEGO</span></span><span className="flex items-center gap-1 text-[11px] text-white/60"><Lock className="size-3" /> Cifrada de punta a punta</span></span>
         </div>
         {enLlamada && (

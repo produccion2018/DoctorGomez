@@ -334,7 +334,7 @@ function MarcoIngreso({ children }: { children: ReactNode }) {
       <div className="relative mx-auto grid min-h-screen max-w-7xl lg:grid-cols-[1.05fr_1fr]">
         <div className="hidden flex-col justify-between p-12 lg:flex">
           <Link to="/" className="flex w-fit items-center gap-3">
-            <span className="flex size-11 items-center justify-center overflow-hidden rounded-2xl bg-white shadow-[0_10px_30px_-10px_rgba(56,189,248,.6)] ring-1 ring-white/30"><img src={logoClinica} alt="" className="size-full object-cover" /></span>
+            <span className="flex size-20 items-center justify-center overflow-hidden rounded-full bg-white shadow-[0_10px_30px_-10px_rgba(56,189,248,.6)] ring-2 ring-white/40"><img src={logoClinica} alt="HEGO" className="size-full object-contain" /></span>
             <span className="leading-tight"><span className="block text-[15px] font-semibold tracking-tight">HEGO</span><span className="block text-[10.5px] font-semibold uppercase tracking-[0.24em] text-sky-200/80">Centro de especialidades médicas</span></span>
           </Link>
           <div className="max-w-lg space-y-7">
@@ -369,7 +369,7 @@ function MarcoIngreso({ children }: { children: ReactNode }) {
             <ThemeToggle />
           </div>
           <div className="mx-auto mt-6 flex items-center gap-3 lg:hidden">
-            <span className="flex size-12 items-center justify-center overflow-hidden rounded-2xl bg-white shadow-lg ring-1 ring-white/30"><img src={logoClinica} alt="" className="size-full object-cover" /></span>
+            <span className="flex size-16 items-center justify-center overflow-hidden rounded-full bg-white shadow-lg ring-2 ring-white/40"><img src={logoClinica} alt="HEGO" className="size-full object-contain" /></span>
             <span className="leading-tight"><span className="block text-base font-semibold">HEGO</span><span className="block text-[10.5px] font-semibold uppercase tracking-[0.24em] text-sky-200/80">Portal del paciente</span></span>
           </div>
           <div className="mx-auto flex w-full max-w-[440px] flex-1 flex-col justify-center py-8 animate-in fade-in slide-in-from-bottom-4 duration-700">
@@ -719,7 +719,7 @@ function Interior({ paciente, onSalir, vista = false }: { paciente: PacientePort
     <>
       <div className="flex items-center justify-between gap-2 px-5 pb-5 pt-6">
         <Link to="/" className="flex items-center gap-3">
-          <span className="flex size-11 items-center justify-center overflow-hidden rounded-2xl bg-white shadow-[0_8px_20px_-8px_rgba(15,35,80,.45)] ring-1 ring-slate-200/80"><img src={logoClinica} alt="" className="size-full object-cover" /></span>
+          <span className="flex size-14 items-center justify-center overflow-hidden rounded-full bg-white shadow-[0_8px_20px_-8px_rgba(15,35,80,.45)] ring-1 ring-slate-200/80"><img src={logoClinica} alt="HEGO" className="size-full object-contain" /></span>
           <span className="leading-tight"><span className="block font-display text-[15px] font-semibold tracking-tight text-slate-900 dark:text-white">HEGO</span><span className="block text-[10.5px] font-semibold uppercase tracking-[0.22em] text-sky-700/80 dark:text-sky-300/80">Portal del paciente</span></span>
         </Link>
         <button onClick={() => setMenu(false)} aria-label="Cerrar menú" className="rounded-lg p-2 text-muted-foreground hover:bg-secondary lg:hidden"><X className="size-5" /></button>
