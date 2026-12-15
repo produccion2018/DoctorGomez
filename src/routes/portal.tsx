@@ -41,8 +41,9 @@ import {
   Upload,
   Loader2,
   Lock,
+  IdCard,
+  UserPlus,
   Mail,
-  MailCheck,
   Paperclip,
   ImageIcon,
   ChevronRight,
@@ -96,7 +97,7 @@ import {
   horariosDelDia,
   hora12,
   ingresarPaciente,
-  pedirLinkClavePaciente,
+  registrarPaciente,
   verLinkClavePaciente,
   crearClaveConLink,
   isoDe,
@@ -319,7 +320,7 @@ function Portal() {
 }
 
 /* ---------- Ingreso: correo + contraseña propia (sin códigos) ---------- */
-type ModoIngreso = "ingresar" | "pedir" | "enviado";
+type ModoIngreso = "ingresar" | "registro" | "recuperar";
 
 /** Fondo y marco premium compartido por el ingreso y la creación de contraseña. */
 function MarcoIngreso({ children }: { children: ReactNode }) {
@@ -414,12 +415,32 @@ function ClaveVisible({ value, onChange, placeholder, autoComplete, autoFocus }:
 
 const botonIngreso = "h-[52px] w-full rounded-2xl bg-gradient-to-r from-[#0b2a6b] via-[#1E3A8A] to-[#2563eb] text-[15px] font-semibold text-white shadow-[0_18px_40px_-18px_rgba(30,58,138,.95)] transition hover:brightness-110 disabled:opacity-60";
 
+/** Barra de seguridad de la contraseña nueva. */
+function FuerzaClave({ clave }: { clave: string }) {
+  const reglas = [
+    { ok: clave.length >= 8, txt: "Al menos 8 caracteres" },
+    { ok: /\d/.test(clave), txt: "Un número" },
+    { ok: /[A-ZÁÉÍÓÚÑ]/.test(clave), txt: "Una mayúscula" },
+  ];
+  const fuerza = reglas.filter((r) => r.ok).length;
+  return (
+    <div>
+      <div className="flex gap-1.5">{[0, 1, 2].map((i) => <span key={i} className={`h-1.5 flex-1 rounded-full transition-colors ${i < fuerza ? (fuerza === 3 ? "bg-emerald-500" : fuerza === 2 ? "bg-sky-500" : "bg-slate-400") : "bg-slate-200 dark:bg-white/10"}`} />)}</div>
+      <ul className="mt-2 flex flex-wrap gap-x-4 gap-y-1">{reglas.map((r) => <li key={r.txt} className={`flex items-center gap-1 text-xs ${r.ok ? "text-emerald-600 dark:text-emerald-300" : "text-slate-400"}`}><Check className="size-3" /> {r.txt}</li>)}</ul>
+    </div>
+  );
+}
+
+const errorIngreso = (e: string) => <p role="alert" className="rounded-2xl bg-rose-50 px-4 py-3 text-sm text-rose-700 ring-1 ring-rose-200 dark:bg-rose-500/10 dark:text-rose-200 dark:ring-rose-400/20">{e}</p>;
+
 function Login({ onOk }: { onOk: (id: string) => void }) {
   const [modo, setModo] = useState<ModoIngreso>("ingresar");
   const [email, setEmail] = useState("");
   const [clave, setClave] = useState("");
+  const [reg, setReg] = useState({ dni: "", nacimiento: "", telefono: "", email: "", clave: "", repetir: "" });
   const [error, setError] = useState("");
   const [cargando, setCargando] = useState(false);
+  const hoy = new Date().toISOString().slice(0, 10);
 
   const ingresar = async (e: FormEvent) => {
     e.preventDefault();
@@ -435,28 +456,39 @@ function Login({ onOk }: { onOk: (id: string) => void }) {
     onOk(r.paciente.id);
   };
 
-  const pedir = async (e: FormEvent) => {
+  const registrar = async (e: FormEvent) => {
     e.preventDefault();
     setError("");
+    if (reg.clave.length < 8) return setError("La contraseña debe tener al menos 8 caracteres.");
+    if (reg.clave !== reg.repetir) return setError("Las dos contraseñas no coinciden.");
     setCargando(true);
-    const r = await pedirLinkClavePaciente(email);
+    const r = await registrarPaciente({ dni: reg.dni, nacimiento: reg.nacimiento, telefono: reg.telefono, email: reg.email, clave: reg.clave, recuperar: modo === "recuperar" });
     setCargando(false);
-    if (!r.ok) {
-      setError(r.error);
-      return;
-    }
-    setModo("enviado");
+    if (!r.ok) return setError(r.error);
+    toast.success(modo === "recuperar" ? `¡Listo, ${r.paciente.nombre.split(" ")[0]}! Ya tiene su contraseña nueva.` : `¡Bienvenido, ${r.paciente.nombre.split(" ")[0]}! Desde ahora entra con su correo y su contraseña.`);
+    onOk(r.paciente.id);
   };
 
   const cambiar = (m: ModoIngreso) => {
     setError("");
     setClave("");
+    setReg((x) => ({ ...x, clave: "", repetir: "" }));
     setModo(m);
   };
 
+  const opcion = (I: LucideIcon, titulo: string, texto: string, m: ModoIngreso) => (
+    <button type="button" onClick={() => cambiar(m)} className="group flex w-full items-center gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 text-left transition hover:border-[#1E3A8A]/40 hover:bg-[#EEF2FB] dark:border-white/10 dark:bg-white/[.03] dark:hover:bg-white/[.06]">
+      <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-[#EEF2FB] text-[#1E3A8A] dark:bg-sky-400/10 dark:text-sky-300"><I className="size-[18px]" /></span>
+      <span className="min-w-0 flex-1"><span className="block text-sm font-semibold">{titulo}</span><span className="block text-xs text-slate-500 dark:text-white/55">{texto}</span></span>
+      <ChevronRight className="size-4 text-slate-400 transition group-hover:translate-x-0.5" />
+    </button>
+  );
+
+  const recuperar = modo === "recuperar";
+
   return (
     <MarcoIngreso>
-      {modo === "ingresar" && (
+      {modo === "ingresar" ? (
         <>
           <span className="flex size-12 items-center justify-center rounded-2xl bg-gradient-to-br from-[#0b2a6b] to-[#2563eb] text-white shadow-[0_14px_30px_-12px_rgba(30,58,138,.9)]"><Lock className="size-5" /></span>
           <h2 className="mt-5 text-[1.75rem] font-semibold leading-tight tracking-tight">Bienvenido a su portal</h2>
@@ -468,45 +500,51 @@ function Login({ onOk }: { onOk: (id: string) => void }) {
             <CampoIngreso icon={KeyRound} label="Contraseña">
               <ClaveVisible value={clave} onChange={setClave} placeholder="Su contraseña" autoComplete="current-password" />
             </CampoIngreso>
-            {error && <p role="alert" className="rounded-2xl bg-rose-50 px-4 py-3 text-sm text-rose-700 ring-1 ring-rose-200 dark:bg-rose-500/10 dark:text-rose-200 dark:ring-rose-400/20">{error}</p>}
+            <div className="-mt-1 text-right"><button type="button" onClick={() => cambiar("recuperar")} className="text-[13px] font-semibold text-[#1E3A8A] hover:underline dark:text-sky-300">¿Olvidó su contraseña?</button></div>
+            {error && errorIngreso(error)}
             <button type="submit" disabled={cargando} className={botonIngreso}>
               <span className="inline-flex items-center justify-center gap-2">{cargando ? <><Loader2 className="size-4 animate-spin" /> Verificando…</> : <>Ingresar <ArrowRight className="size-4" /></>}</span>
             </button>
           </form>
-          <div className="my-6 flex items-center gap-3 text-[11px] font-semibold uppercase tracking-[0.2em] text-slate-400"><span className="h-px flex-1 bg-slate-200 dark:bg-white/10" /> ¿Primera vez o la olvidó? <span className="h-px flex-1 bg-slate-200 dark:bg-white/10" /></div>
-          <button type="button" onClick={() => cambiar("pedir")} className="group flex w-full items-center gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 text-left transition hover:border-[#1E3A8A]/40 hover:bg-[#EEF2FB] dark:border-white/10 dark:bg-white/[.03] dark:hover:bg-white/[.06]">
-            <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-[#EEF2FB] text-[#1E3A8A] dark:bg-sky-400/10 dark:text-sky-300"><Sparkles className="size-[18px]" /></span>
-            <span className="min-w-0 flex-1"><span className="block text-sm font-semibold">Crear o recuperar mi contraseña</span><span className="block text-xs text-slate-500 dark:text-white/55">Le enviamos un link a su correo. Sin códigos.</span></span>
-            <ChevronRight className="size-4 text-slate-400 transition group-hover:translate-x-0.5" />
-          </button>
+          <div className="my-6 flex items-center gap-3 text-[11px] font-semibold uppercase tracking-[0.2em] text-slate-400"><span className="h-px flex-1 bg-slate-200 dark:bg-white/10" /> ¿Primera vez? <span className="h-px flex-1 bg-slate-200 dark:bg-white/10" /></div>
+          {opcion(UserPlus, "Crear mi cuenta", "Si ya es paciente de HEGO, la crea usted mismo en un minuto.", "registro")}
         </>
-      )}
-
-      {modo === "pedir" && (
+      ) : (
         <>
           <button type="button" onClick={() => cambiar("ingresar")} className="-ml-2 inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-sm text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 dark:text-white/60 dark:hover:bg-white/10 dark:hover:text-white"><ArrowLeft className="size-4" /> Volver</button>
-          <h2 className="mt-4 text-[1.6rem] font-semibold leading-tight tracking-tight">Cree su contraseña</h2>
-          <p className="mt-1.5 text-sm text-slate-500 dark:text-white/60">Escriba el correo que dejó en la clínica. Le llega un link para crear su contraseña; si ya tenía una, la cambia.</p>
-          <form onSubmit={pedir} className="mt-7 space-y-4">
-            <CampoIngreso icon={Mail} label="Correo electrónico">
-              <input autoFocus required type="email" inputMode="email" autoComplete="email" autoCapitalize="none" spellCheck={false} value={email} onChange={(e) => setEmail(e.target.value)} placeholder="usted@correo.com" className={inpIngreso} />
+          <h2 className="mt-4 text-[1.6rem] font-semibold leading-tight tracking-tight">{recuperar ? "Recupere su contraseña" : "Cree su cuenta"}</h2>
+          <p className="mt-1.5 text-sm text-slate-500 dark:text-white/60">{recuperar ? "Confirme sus datos y elija una contraseña nueva." : "Es para pacientes de HEGO. Confirme sus datos tal como los tiene la clínica."}</p>
+          <form onSubmit={registrar} className="mt-6 space-y-4">
+            <CampoIngreso icon={IdCard} label="Cédula">
+              <input autoFocus required inputMode="numeric" autoComplete="off" value={reg.dni} onChange={(e) => setReg({ ...reg, dni: e.target.value.replace(/[^\d.]/g, "") })} placeholder="Sin puntos" className={inpIngreso} />
             </CampoIngreso>
-            {error && <p role="alert" className="rounded-2xl bg-rose-50 px-4 py-3 text-sm text-rose-700 ring-1 ring-rose-200 dark:bg-rose-500/10 dark:text-rose-200 dark:ring-rose-400/20">{error}</p>}
+            <div className="grid gap-4 sm:grid-cols-2">
+              <CampoIngreso icon={CalendarDays} label="Fecha de nacimiento">
+                <input required type="date" max={hoy} min="1900-01-01" autoComplete="bday" value={reg.nacimiento} onChange={(e) => setReg({ ...reg, nacimiento: e.target.value })} className={inpIngreso + " pr-3"} />
+              </CampoIngreso>
+              <CampoIngreso icon={Phone} label="Celular">
+                <input required type="tel" inputMode="tel" autoComplete="tel" value={reg.telefono} onChange={(e) => setReg({ ...reg, telefono: e.target.value })} placeholder="300 123 4567" className={inpIngreso} />
+              </CampoIngreso>
+            </div>
+            <CampoIngreso icon={Mail} label={recuperar ? "Correo (opcional, si lo quiere cambiar)" : "Correo electrónico (será su usuario)"}>
+              <input required={!recuperar} type="email" inputMode="email" autoComplete="email" autoCapitalize="none" spellCheck={false} value={reg.email} onChange={(e) => setReg({ ...reg, email: e.target.value })} placeholder="usted@correo.com" className={inpIngreso} />
+            </CampoIngreso>
+            <input type="email" value={reg.email} autoComplete="username" readOnly hidden />
+            <CampoIngreso icon={Lock} label={recuperar ? "Contraseña nueva" : "Contraseña"}>
+              <ClaveVisible value={reg.clave} onChange={(v) => setReg({ ...reg, clave: v })} placeholder="Mínimo 8 caracteres" autoComplete="new-password" />
+            </CampoIngreso>
+            <FuerzaClave clave={reg.clave} />
+            <CampoIngreso icon={Lock} label="Repita la contraseña">
+              <ClaveVisible value={reg.repetir} onChange={(v) => setReg({ ...reg, repetir: v })} placeholder="Escríbala otra vez" autoComplete="new-password" />
+            </CampoIngreso>
+            {error && errorIngreso(error)}
             <button type="submit" disabled={cargando} className={botonIngreso}>
-              <span className="inline-flex items-center justify-center gap-2">{cargando ? <><Loader2 className="size-4 animate-spin" /> Enviando…</> : <>Enviarme el link <ArrowRight className="size-4" /></>}</span>
+              <span className="inline-flex items-center justify-center gap-2">{cargando ? <><Loader2 className="size-4 animate-spin" /> Verificando sus datos…</> : <>{recuperar ? "Guardar y entrar" : "Crear mi cuenta"} <ArrowRight className="size-4" /></>}</span>
             </button>
           </form>
+          <p className="mt-5 flex items-start gap-2 rounded-2xl bg-slate-50 px-4 py-3 text-xs leading-relaxed text-slate-500 dark:bg-white/5 dark:text-white/55"><ShieldCheck className="mt-0.5 size-3.5 shrink-0 text-emerald-600 dark:text-emerald-300" /> <span>Comparamos su fecha de nacimiento y su celular con los de su ficha en HEGO, para que nadie más pueda entrar con su cédula. ¿Cambió de celular? <a href={waLink("Hola, quiero crear mi cuenta en el Portal del paciente y mis datos no coinciden.")} target="_blank" rel="noreferrer" className="font-semibold text-emerald-600 hover:underline dark:text-emerald-400">Escríbanos por WhatsApp</a>.</span></p>
+          {!recuperar && <p className="mt-4 text-center text-sm text-slate-500 dark:text-white/55">¿Ya tiene cuenta? <button type="button" onClick={() => cambiar("ingresar")} className="font-semibold text-[#1E3A8A] hover:underline dark:text-sky-300">Ingresar</button></p>}
         </>
-      )}
-
-      {modo === "enviado" && (
-        <div className="text-center">
-          <span className="mx-auto flex size-16 items-center justify-center rounded-full bg-emerald-50 text-emerald-600 ring-8 ring-emerald-50/50 dark:bg-emerald-400/10 dark:text-emerald-300 dark:ring-emerald-400/5"><MailCheck className="size-7" /></span>
-          <h2 className="mt-5 text-[1.6rem] font-semibold leading-tight tracking-tight">Revise su correo</h2>
-          <p className="mt-2 text-sm leading-relaxed text-slate-500 dark:text-white/60">Si <b className="text-slate-800 dark:text-white">{email.trim().toLowerCase()}</b> está registrado en HEGO, le llegó un correo con el botón <b className="text-slate-800 dark:text-white">«Crear mi contraseña»</b>. Vale por 1 hora.</p>
-          <p className="mt-3 rounded-2xl bg-slate-50 px-4 py-3 text-xs leading-relaxed text-slate-500 dark:bg-white/5 dark:text-white/55">Mire también en «Spam» o «Correo no deseado». Si no le llega, puede que la clínica tenga otro correo suyo: <a href={waLink("Hola, quiero entrar al Portal del paciente y no me llega el correo para crear mi contraseña.")} target="_blank" rel="noreferrer" className="font-semibold text-emerald-600 hover:underline dark:text-emerald-400">escríbanos por WhatsApp</a>.</p>
-          <button type="button" onClick={() => cambiar("ingresar")} className={botonIngreso + " mt-6"}>Ya tengo mi contraseña</button>
-        </div>
       )}
     </MarcoIngreso>
   );
@@ -551,7 +589,7 @@ function CrearClave({ token, onOk, onCancelar }: { token: string; onOk: (id: str
           <span className="mx-auto flex size-16 items-center justify-center rounded-full bg-amber-50 text-amber-600 dark:bg-amber-400/10 dark:text-amber-300"><Clock className="size-7" /></span>
           <h2 className="mt-5 text-[1.5rem] font-semibold tracking-tight">Este link ya no sirve</h2>
           <p className="mt-2 text-sm text-slate-500 dark:text-white/60">{malo}</p>
-          <button type="button" onClick={onCancelar} className={botonIngreso + " mt-6"}>Pedir un link nuevo</button>
+          <button type="button" onClick={onCancelar} className={botonIngreso + " mt-6"}>Ir al ingreso</button>
         </div>
       ) : !info ? (
         <div className="flex flex-col items-center py-10 text-slate-500 dark:text-white/60"><Loader2 className="size-6 animate-spin" /><p className="mt-3 text-sm">Verificando el link…</p></div>
@@ -2740,7 +2778,7 @@ function Ficha({ ctx }: { ctx: Ctx }) {
       </form>
       <Tarjeta className="max-w-xl">
         <Subtitulo icon={KeyRound}>{ctx.paciente.clave ? "Cambiar contraseña" : "Crear contraseña"}</Subtitulo>
-        <p className="-mt-2 mb-4 text-sm text-muted-foreground">Usted entra con su correo{ctx.paciente.email ? ` (${ctx.paciente.email})` : ""} y esta contraseña. Si algún día la olvida, en el ingreso toque «Crear o recuperar mi contraseña».</p>
+        <p className="-mt-2 mb-4 text-sm text-muted-foreground">Usted entra con su correo{ctx.paciente.email ? ` (${ctx.paciente.email})` : ""} y esta contraseña. Si algún día la olvida, en el ingreso toque «¿Olvidó su contraseña?».</p>
         <form onSubmit={clave} className="grid gap-3 sm:grid-cols-[1fr_1fr_auto]">
           <input type="password" required placeholder="Nueva contraseña" value={c.nueva} onChange={(e) => setC({ ...c, nueva: e.target.value })} className={inp} />
           <input type="password" required placeholder="Repetir" value={c.repetir} onChange={(e) => setC({ ...c, repetir: e.target.value })} className={inp} />

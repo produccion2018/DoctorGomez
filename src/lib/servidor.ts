@@ -2437,7 +2437,7 @@ export const reservarTurnoPublico = createServerFn({ method: "POST" })
 
 /* ---------- Portal del paciente: correo + contraseña propia (sin códigos) ---------- */
 const correoOk = (s: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s);
-const ERROR_INGRESO_PORTAL = "El correo o la contraseña no son correctos. Si es la primera vez que entra o no recuerda su contraseña, toque «Crear o recuperar mi contraseña».";
+const ERROR_INGRESO_PORTAL = "El correo o la contraseña no son correctos. Si es la primera vez que entra, toque «Crear mi cuenta». Si no la recuerda, toque «¿Olvidó su contraseña?».";
 
 /** Cuentas del portal de un correo (o de una cédula, para quienes ya entraban así). La cuenta es la ficha que cargó la clínica. */
 async function cuentasPortal(usuario: string) {
@@ -2458,6 +2458,103 @@ async function nuevoLinkClave(pacienteId: string, horas: number, origen?: string
   await sql`INSERT INTO claves_pac (token, paciente_id, expira) VALUES (${a.sha(token)}, ${pacienteId}, now() + make_interval(hours => ${horas}))`;
   return `${a.baseApp(origen)}/portal?clave=${token}`;
 }
+
+/* ---------- Registro propio del paciente (sin invitación de la clínica) ---------- */
+const ERROR_REGISTRO_PORTAL =
+  "No pudimos confirmar sus datos con los que tiene la clínica. Revise la cédula, la fecha de nacimiento y el celular. Si son correctos y no coinciden, escríbanos por WhatsApp y le actualizamos la ficha.";
+
+/** Fecha de nacimiento a AAAA-MM-DD, venga como 1980-05-12, 12/05/1980 o 12-05-1980. */
+function fechaNac(v: unknown): string {
+  const t = String(v ?? "").trim();
+  let m = t.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (m) return `${m[1]}-${m[2]!.padStart(2, "0")}-${m[3]!.padStart(2, "0")}`;
+  m = t.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/);
+  if (m) return `${m[3]}-${m[2]!.padStart(2, "0")}-${m[1]!.padStart(2, "0")}`;
+  return "";
+}
+const ultimos7 = (v: unknown) => String(v ?? "").replace(/\D/g, "").slice(-7);
+const ocultarCorreo = (e: string) => e.replace(/^(.)(.*)(@.*)$/, (_m, a: string, b: string, d: string) => `${a}${"•".repeat(Math.min(6, Math.max(2, b.length)))}${d}`);
+
+/**
+ * El paciente crea su cuenta (o recupera su contraseña) solo, desde el portal.
+ * Solo puede quien ya es paciente de HEGO: la cédula tiene que estar en el registro de pacientes o en el portal,
+ * y la fecha de nacimiento y el celular que escribe tienen que coincidir con los que cargó la clínica
+ * (cada dato que la clínica tenga cargado se exige). Así nadie crea una cuenta con la cédula de otro.
+ * El nombre nunca lo escribe el paciente: sale de la ficha de la clínica.
+ */
+export const registrarPacienteServidor = createServerFn({ method: "POST" })
+  .validator((d: { dni: string; nacimiento: string; telefono: string; email?: string; clave: string; recuperar?: boolean }) => d)
+  .handler(async ({ data }): Promise<Resultado<{ json: string }>> => {
+    if (await limitePorIP("portal-registro", 20, 60)) return { ok: false, error: "Se hicieron demasiados intentos desde esta conexión. Intente de nuevo en un rato." };
+    const dni = String(data.dni ?? "").replace(/\D/g, "").slice(0, 15);
+    if (dni.length < 5) return { ok: false, error: "Escriba su número de cédula, sin puntos." };
+    const nac = fechaNac(data.nacimiento);
+    if (!nac) return { ok: false, error: "Elija su fecha de nacimiento." };
+    const tel = ultimos7(data.telefono);
+    if (tel.length < 7) return { ok: false, error: "Escriba su número de celular." };
+    const recuperar = !!data.recuperar;
+    const email = String(data.email ?? "").trim().toLowerCase().slice(0, 160);
+    if ((!recuperar || email) && !correoOk(email)) return { ok: false, error: "Escriba un correo válido: será su usuario para entrar." };
+    const nueva = String(data.clave ?? "");
+    if (nueva.length < 8) return { ok: false, error: "La contraseña debe tener al menos 8 caracteres." };
+    if (nueva.length > 200) return { ok: false, error: "La contraseña es demasiado larga." };
+
+    const a = await acceso();
+    const freno = await a.bloqueado(`preg:${dni}`);
+    if (freno) return { ok: false, error: freno };
+    const c = await colecciones();
+    const [padron, portal] = await Promise.all([c.leer("gb_padron"), c.leer("gb_pacientes")]);
+    const ficha = padron.find((x) => String(x["dni"] ?? "").replace(/\D/g, "") === dni && x["eliminado"] !== true);
+    const cuenta = portal.find((x) => String(x["dni"] ?? "").replace(/\D/g, "") === dni);
+    const fichaPortal = (cuenta?.["ficha"] ?? {}) as Record<string, unknown>;
+    // Datos que tiene la clínica para comprobar que es la persona
+    const nacClinica = fechaNac(ficha?.["nacimiento"]) || fechaNac(fichaPortal["nacimiento"]);
+    const telClinica = [ultimos7(ficha?.["telefono"]), ultimos7(cuenta?.["telefono"])].filter((x) => x.length === 7);
+    const comprobados = (nacClinica ? 1 : 0) + (telClinica.length ? 1 : 0);
+    const coincide = (ficha || cuenta) && comprobados > 0 && (!nacClinica || nacClinica === nac) && (!telClinica.length || telClinica.includes(tel));
+    if (!coincide) {
+      await a.registrarFallo(`preg:${dni}`);
+      return { ok: false, error: (await a.bloqueado(`preg:${dni}`)) ?? ERROR_REGISTRO_PORTAL };
+    }
+    await a.limpiarFallos(`preg:${dni}`);
+    if (cuenta?.["estado"] === "Revocado") return { ok: false, error: "Su acceso al portal está deshabilitado. Comuníquese con la clínica." };
+    if (!recuperar && cuenta?.["clave"]) {
+      const e = String(cuenta["email"] ?? "");
+      return { ok: false, error: `Usted ya tiene una cuenta${e ? ` con el correo ${ocultarCorreo(e)}` : ""}. Entre con su contraseña o toque «¿Olvidó su contraseña?».` };
+    }
+    const { hashClave, tokenAleatorio, db } = await modulo();
+    const ahora = new Date().toISOString();
+    // La cuenta nueva usa el mismo id que la ficha de la clínica: así el portal muestra lo que la clínica le cargó a esa ficha
+    const idLibre = ficha && !portal.some((x) => x.id === ficha.id);
+    const base: Record<string, unknown> = cuenta ?? {
+      id: idLibre ? ficha.id : `pac-${tokenAleatorio().slice(0, 16)}`,
+      nombre: String(ficha?.["nombre"] ?? "").trim(),
+      dni,
+      invitadoPor: "Registro propio del paciente",
+      fecha: ahora,
+      ficha: { nacimiento: nac, ...(ficha?.["obraSocial"] ? { obraSocial: ficha["obraSocial"] } : {}), ...(ficha?.["afiliado"] ? { afiliado: ficha["afiliado"] } : {}) },
+    };
+    const act: Record<string, unknown> & { id: string; nombre: string } = {
+      ...base,
+      id: String(base["id"]),
+      nombre: String(base["nombre"] ?? "").trim(),
+      telefono: String(base["telefono"] ?? "") || String(ficha?.["telefono"] ?? ""),
+      email: email || String(base["email"] ?? ""),
+      clave: hashClave(nueva),
+      estado: "Activo",
+      ultimoIngreso: ahora,
+    };
+    if (!act.nombre) return { ok: false, error: ERROR_REGISTRO_PORTAL };
+    await c.guardar("gb_pacientes", act);
+    // La contraseña nueva cierra las sesiones abiertas y anula los links de correo pendientes
+    const sql = await db();
+    await sql`DELETE FROM claves_pac WHERE paciente_id = ${String(act.id)}`;
+    await sql`DELETE FROM sesiones_pac WHERE paciente_id = ${String(act.id)}`;
+    await a.limpiarFallos(`pac:${String(act.id)}`);
+    await c.abrirSesionPaciente(String(act.id), tokenAleatorio());
+    await a.auditar(String(act.nombre), recuperar ? "Recuperó su contraseña del portal" : cuenta ? "Creó su contraseña del portal" : "Se registró solo en el portal", `Paciente C.C. ${dni} · validado con fecha de nacimiento y celular de la ficha`);
+    return { ok: true, json: JSON.stringify(sinClave(act)) };
+  });
 
 /** Ingreso al portal del paciente: correo (o cédula) y la contraseña que creó el propio paciente. */
 export const ingresarPacienteServidor = createServerFn({ method: "POST" })

@@ -251,6 +251,69 @@ describe("autorización y separación de datos", () => {
     expect(!noExiste.ok && !mala.ok && noExiste.error === mala.error).toBe(true);
   });
 
+  describe("portal: el paciente se registra solo", () => {
+    const datos = { dni: "82000001", nacimiento: "1980-05-12", telefono: "+57 300 111 2233", email: "rita@ficticio.test", clave: "Clave-Rita-123" };
+
+    it("solo si ya es paciente y sus datos coinciden con la ficha; después entra con correo y contraseña y ve solo lo suyo", async () => {
+      await C.guardar("gb_padron", { id: "pad-r1", nombre: "Rita Registro Ficticia", dni: "82.000.001", nacimiento: "12/05/1980", telefono: "300 111 2233", antecedentes: [] });
+      await C.guardar("gb_padron", { id: "pad-r9", nombre: "Otro Ficticio", dni: "82000009", nacimiento: "1990-01-01", telefono: "3009999999", antecedentes: [] });
+      await C.guardar("gb_recetas", { id: "rx-r1", pacienteId: "pad-r1", paciente: "Rita Registro Ficticia", codigo: "RRRR-1111" });
+      await C.guardar("gb_recetas", { id: "rx-r9", pacienteId: "pad-r9", paciente: "Otro Ficticio", codigo: "RRRR-9999" });
+      const antes = await C.uno("gb_padron", "pad-r1");
+      const mala = await S.registrarPacienteServidor({ data: { ...datos, nacimiento: "1980-05-13" } });
+      const otroCel = await S.registrarPacienteServidor({ data: { ...datos, telefono: "3001112234" } });
+      const noExiste = await S.registrarPacienteServidor({ data: { ...datos, dni: "82000077" } });
+      expect(mala.ok || otroCel.ok || noExiste.ok).toBe(false);
+      expect(!mala.ok && !noExiste.ok && mala.error === noExiste.error).toBe(true);
+      expect((await C.leer("gb_pacientes")).some((x) => String(x["dni"]) === "82000077")).toBe(false);
+      const r = await S.registrarPacienteServidor({ data: { ...datos, nombre: "Nombre Inventado" } as typeof datos });
+      expect(r.ok).toBe(true);
+      const cuenta = (await C.leer("gb_pacientes")).find((x) => x["dni"] === "82000001")!;
+      expect(cuenta).toMatchObject({ nombre: "Rita Registro Ficticia", email: "rita@ficticio.test", estado: "Activo" });
+      expect(D.verificarClave("Clave-Rita-123", String(cuenta["clave"]))).toBe(true);
+      expect(r.ok && JSON.parse(r.json).clave).toBe(true);
+      // La ficha clínica no se toca
+      expect(await C.uno("gb_padron", "pad-r1")).toEqual(antes);
+      const rx = await S.leerColeccion({ data: { coleccion: "gb_recetas" } });
+      expect(rx.ok && JSON.parse(rx.json).map((x: { id: string }) => x.id)).toEqual(["rx-r1"]);
+      h.jar.clear();
+      expect((await S.ingresarPacienteServidor({ data: { usuario: "rita@ficticio.test", clave: "Clave-Rita-123" } })).ok).toBe(true);
+      // Ya tiene cuenta: registrarse otra vez no pisa la contraseña
+      h.jar.clear();
+      const otra = await S.registrarPacienteServidor({ data: { ...datos, email: "intruso@ficticio.test", clave: "Clave-Intrusa-123" } });
+      expect(otra.ok).toBe(false);
+      expect(!otra.ok && otra.error).toContain("ya tiene una cuenta");
+      expect(!otra.ok && otra.error).not.toContain("rita@ficticio.test");
+    });
+
+    it("recupera la contraseña solo, sin correo: la vieja deja de servir y se cierran las otras sesiones", async () => {
+      await C.guardar("gb_padron", { id: "pad-r2", nombre: "Remo Recupera Ficticio", dni: "82000002", nacimiento: "1975-03-04", telefono: "3102223344", antecedentes: [] });
+      await C.guardar("gb_pacientes", { id: "pr2", nombre: "Remo Recupera Ficticio", dni: "82000002", email: "remo@ficticio.test", telefono: "3102223344", estado: "Activo", clave: D.hashClave("Clave-Vieja-123") });
+      expect((await S.ingresarPacienteServidor({ data: { usuario: "remo@ficticio.test", clave: "Clave-Vieja-123" } })).ok).toBe(true);
+      const otraCompu = new Map(h.jar);
+      h.jar.clear();
+      const r = await S.registrarPacienteServidor({ data: { dni: "82000002", nacimiento: "1975-03-04", telefono: "310 222 3344", clave: "Clave-Nueva-789", recuperar: true } });
+      expect(r.ok).toBe(true);
+      expect((await C.uno("gb_pacientes", "pr2"))?.["email"]).toBe("remo@ficticio.test");
+      h.jar.clear();
+      for (const [k, v] of otraCompu) h.jar.set(k, v);
+      expect((await S.leerColeccion({ data: { coleccion: "gb_recetas" } })).ok).toBe(false);
+      h.jar.clear();
+      expect((await S.ingresarPacienteServidor({ data: { usuario: "remo@ficticio.test", clave: "Clave-Vieja-123" } })).ok).toBe(false);
+      expect((await S.ingresarPacienteServidor({ data: { usuario: "remo@ficticio.test", clave: "Clave-Nueva-789" } })).ok).toBe(true);
+    });
+
+    it("sin fecha de nacimiento ni celular en la ficha no se puede registrar, y se bloquea tras varios intentos", async () => {
+      await C.guardar("gb_padron", { id: "pad-r3", nombre: "Sin Datos Ficticio", dni: "82000003", antecedentes: [] });
+      expect((await S.registrarPacienteServidor({ data: { ...datos, dni: "82000003" } })).ok).toBe(false);
+      await C.guardar("gb_padron", { id: "pad-r4", nombre: "Bloqueo Ficticio", dni: "82000004", nacimiento: "2000-01-01", telefono: "3205556677", antecedentes: [] });
+      for (let i = 0; i < 5; i++) await S.registrarPacienteServidor({ data: { ...datos, dni: "82000004", nacimiento: `2000-01-${String(i + 2).padStart(2, "0")}`, telefono: "3205556677" } });
+      const r = await S.registrarPacienteServidor({ data: { ...datos, dni: "82000004", nacimiento: "2000-01-01", telefono: "3205556677" } });
+      expect(r.ok).toBe(false);
+      expect(!r.ok && r.error).toContain("Demasiados intentos");
+    });
+  });
+
   describe("portal: el paciente crea su contraseña con un link del correo", () => {
     const entorno = { RESEND_API_KEY: process.env["RESEND_API_KEY"] };
     let enviados: { to: string[]; html: string }[] = [];

@@ -41,6 +41,7 @@ import {
   reservarTurnoPublico,
   ingresarPacienteServidor,
   pedirClavePacienteServidor,
+  registrarPacienteServidor,
   verLinkClavePacienteServidor,
   crearClavePacienteServidor,
   linkClavePacienteServidor,
@@ -1200,6 +1201,17 @@ export async function ingresarPaciente(usuario: string, clave: string): Promise<
   localStorage.setItem(KEY_SESION_PACIENTE, p.id);
   auditar(p.nombre, p.estado === "Invitado" ? "Primer ingreso al portal" : "Ingreso al portal", `Paciente C.C. ${p.dni}`);
   return { ok: true, paciente: actualizado };
+}
+
+export type DatosRegistroPortal = { dni: string; nacimiento: string; telefono: string; email?: string; clave: string; recuperar?: boolean };
+/** El paciente crea su cuenta o recupera su contraseña solo: se valida con la cédula, la fecha de nacimiento y el celular de su ficha. */
+export async function registrarPaciente(d: DatosRegistroPortal): Promise<{ ok: true; paciente: PacientePortal } | { ok: false; error: string }> {
+  if (!(await iniciarBackend())) return { ok: false, error: "Esta opción funciona en la página publicada. Escríbanos por WhatsApp y lo ayudamos." };
+  const r = await registrarPacienteServidor({ data: d }).catch(() => ({ ok: false as const, error: "No hay conexión. Revise internet e intente de nuevo." }));
+  if (!r.ok) return r;
+  const p = JSON.parse(r.json) as PacientePortal;
+  entrarPortalLocal(p);
+  return { ok: true, paciente: p };
 }
 
 /** «Crear o recuperar mi contraseña»: pide el link al correo. La respuesta es siempre la misma (no revela quién es paciente). */
