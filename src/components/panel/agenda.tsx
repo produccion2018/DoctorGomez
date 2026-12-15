@@ -8,7 +8,7 @@ import { confirmar as preguntar } from "@/components/confirmar";
 import { Button } from "@/components/ui/button";
 import { ADMINS, ADMIN_IDS, profesionalesAgenda, especialidadesDe, claveNombre, type RangoDia, sesionActual, guardarYConfirmar, hora12, bloquesDe, horasDeBloque, servicioEn, type BloqueAgenda, useDato, leerDato, agendaDe, horariosDelDia, rangoDia, atiendeEl, proximosDias, resumenAgenda, NOMBRES_DIA, KEY_AGENDA, ahoraClinica, yaPaso, GRACIA_CITA_MIN, KEY_PAPELERA, type ItemPapelera, nombrePropio, limpiarDoc, KEY_ENFERMERIA, type Personal, areaDe, isoDe, type AgendaDoctor, type Agendas, type SessionUser } from "@/lib/auth-local";
 import { DOCTORS, ESPECIALIDADES } from "@/data/clinic";
-import { KEY_ESTUDIOS_DX, type EstudioDx } from "@/lib/estudios";
+import { KEY_ESTUDIOS_DX, vigente, type EstudioDx } from "@/lib/estudios";
 import { Avatar, Campo, ESTADOS, ESTADO_CLASE, ESTADO_DOT, Estadito, Estado, FocoTurnos, Interruptor, LogFn, Modal, NOMBRES_ESPECIALIDADES, Seccion, SedeCtx, Turno, Vacio, abrirIA, cruceCita, esAreaMedica, esProcedimiento, fechaCorta, fechaHora, fechaISO, fotoDe, hoy, iniciales, inp, maniana, nombreCorto, norm, num, uid, useAgendasSede, usePacientesClinica, waDe } from "./comun";
 
 
@@ -617,7 +617,8 @@ export function TurnosTab({ turnos, setTurnos, log, user, foco = null, irHorario
   const profs = profesionalesAgenda(agendas);
   const adminSel = profs.find((a) => a.nombre === f.doctor) ?? profs[0]!;
   /* ----- Resumen de «Procedimientos de hoy» (solo datos cargados en el sistema) ----- */
-  const [estudiosDx] = useDato<EstudioDx[]>(KEY_ESTUDIOS_DX, []);
+  const [estudiosDxTodos] = useDato<EstudioDx[]>(KEY_ESTUDIOS_DX, []);
+  const estudiosDx = estudiosDxTodos.filter(vigente);
   const yoProf = profs.find((p) => p.id === user.id);
   const citasHoy = turnos.filter((t) => t.fecha === hoy() && t.estado !== "Cancelado" && (!yoProf || t.doctor === yoProf.nombre));
   const porAtender = citasHoy.filter((t) => t.estado === "Pendiente" || t.estado === "Confirmado");

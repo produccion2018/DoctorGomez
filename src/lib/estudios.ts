@@ -183,6 +183,8 @@ export const PLANTILLAS: Record<TipoEstudioDx, { subtipos?: string[]; campos: Ca
 export const ESTADOS_ESTUDIO = ["Pendiente de informe", "En elaboración", "En revisión", "Informado", "Anulado"] as const;
 export type EstadoEstudio = (typeof ESTADOS_ESTUDIO)[number];
 export const PRIORIDADES_ESTUDIO = ["Rutina", "Prioritario", "Urgente"] as const;
+/** Estudios que se muestran (los eliminados quedan guardados, pero fuera de las listas). */
+export const vigente = (e: EstudioDx) => !e.eliminado;
 /** Estado efectivo (los estudios cargados antes de este cambio no traen estado: se deduce). */
 export function estadoEstudio(e: EstudioDx): EstadoEstudio {
   if (e.anulado) return "Anulado";
@@ -257,6 +259,8 @@ export type EstudioDx = {
   creado: string;
   /** Los estudios no se borran: se anulan con motivo y quedan en la auditoría. */
   anulado?: { por: string; fecha: string; motivo: string };
+  /** Eliminado de las listas: no se borra de la base; queda con quién, cuándo y motivo en la auditoría. */
+  eliminado?: { por: string; fecha: string; motivo: string };
   auditoria: { fecha: string; por: string; accion: string }[];
   /* ── Centro de estudios ── */
   estado?: EstadoEstudio;

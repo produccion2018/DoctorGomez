@@ -5,13 +5,13 @@
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
-import { Activity, HeartPulse, ScanLine, FileText, Gauge, Home, Bone, Scan, Magnet, Layers, ChevronRight, Search, Plus, Upload, Eye, PenLine, Printer, History, ClipboardList, Check, X, ZoomIn, ZoomOut, RotateCw, Maximize2, AlertTriangle, LineChart, ShieldCheck, Globe, Ban, ArrowLeft, Save, FilePlus2, Siren, UserPlus } from "lucide-react";
+import { Activity, HeartPulse, ScanLine, FileText, Gauge, Home, Bone, Scan, Magnet, Layers, ChevronRight, Search, Plus, Upload, Eye, PenLine, Printer, History, ClipboardList, Check, X, ZoomIn, ZoomOut, RotateCw, Maximize2, AlertTriangle, LineChart, ShieldCheck, Globe, Ban, ArrowLeft, Save, FilePlus2, Siren, UserPlus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { useDato, nuevoId, guardarEnColeccion, subirDocumento, abrirDocumento, KEY_FIRMAS, KEY_PADRON, type PacienteClinica, type SessionUser } from "@/lib/auth-local";
 import { verDocumentoServidor } from "@/lib/servidor";
 import { KEY_MDPA, type MonitoreoMdpa } from "@/lib/mdpa";
-import { KEY_ESTUDIOS_DX, KEY_ESTUDIOS_PLANTILLAS, TIPOS_ESTUDIO_DX, PLANTILLAS, PRIORIDADES_ESTUDIO, estadoEstudio, codigoInforme, textoInforme, numCampo, esMapa, camposMapa, camposPresurometria, FORMULA_DESCENSO, type EstudioDx, type TipoEstudioDx, type EstadoEstudio, type CampoInforme, type PlantillaPersonal } from "@/lib/estudios";
+import { vigente, KEY_ESTUDIOS_DX, KEY_ESTUDIOS_PLANTILLAS, TIPOS_ESTUDIO_DX, PLANTILLAS, PRIORIDADES_ESTUDIO, estadoEstudio, codigoInforme, textoInforme, numCampo, esMapa, camposMapa, camposPresurometria, FORMULA_DESCENSO, type EstudioDx, type TipoEstudioDx, type EstadoEstudio, type CampoInforme, type PlantillaPersonal } from "@/lib/estudios";
 import { metricas, clasificarTendencia } from "@/lib/tendencias";
 import { htmlEquipoMetodologia } from "@/lib/equipos";
 import { Campo, LogFn, Modal, PacienteHC, Seccion, Turno, Vacio, datosMedico, edadDe, estadoPanel, fechaHora, fechaLarga, hoy, imprimirHtml, inp, listaAlergias, nombreCorto, norm, usePacientesClinica } from "./comun";
@@ -38,7 +38,8 @@ const nHC = (dni?: string) => (dni ? `HC ${dni}` : "HC sin documento");
 
 /* ═══════════════ Centro de estudios ═══════════════ */
 export function CentroEstudios({ user, log, turnos, soloLectura, abrirEnHistoria }: { user: SessionUser; log: LogFn; turnos: Turno[]; soloLectura: boolean; abrirEnHistoria: (pacienteId: string) => void }) {
-  const [todos] = useDato<EstudioDx[]>(KEY_ESTUDIOS_DX, []);
+  const [guardados] = useDato<EstudioDx[]>(KEY_ESTUDIOS_DX, []);
+  const todos = useMemo(() => guardados.filter(vigente), [guardados]);
   const [mdpa] = useDato<MonitoreoMdpa[]>(KEY_MDPA, []);
   const [modalidad, setModalidad] = useState<TipoEstudioDx | null>(() => { const x = estadoPanel.estudioInicial; return x?.tipo ?? null; });
   const [abierto, setAbierto] = useState<string | null>(() => { const x = estadoPanel.estudioInicial; estadoPanel.estudioInicial = null; return x?.id ?? null; });
@@ -127,6 +128,7 @@ function VistaModalidad({ tipo, todos, user, log, turnos, soloLectura, abrir, ab
                   {estadoEstudio(e) !== "Informado" && !soloLectura && <IconoBtn t={estadoEstudio(e) === "Pendiente de informe" ? "Informar" : "Continuar borrador"} I={PenLine} on={() => abrir(e.id)} />}
                   {estadoEstudio(e) === "Informado" && <IconoBtn t="Ver informe / PDF / imprimir" I={Printer} on={() => void imprimirInforme(e, fichaDe(e.pacienteId))} />}
                   <IconoBtn t="Abrir historia clínica" I={ClipboardList} on={() => abrirEnHistoria(e.pacienteId)} />
+                  {estadoEstudio(e) !== "Informado" && !soloLectura && <IconoBtn t="Eliminar estudio" I={Trash2} peligro on={() => void eliminarEstudio(e, log)} />}
                 </span>
               </td>
             </tr>
@@ -137,7 +139,50 @@ function VistaModalidad({ tipo, todos, user, log, turnos, soloLectura, abrir, ab
     </Seccion>
   );
 }
-const IconoBtn = ({ t, I, on }: { t: string; I: LucideIcon; on: () => void }) => <button type="button" title={t} aria-label={t} onClick={on} className="rounded-lg p-1.5 text-muted-foreground ring-1 ring-border hover:bg-secondary hover:text-foreground"><I className="size-3.5" /></button>;
+const IconoBtn = ({ t, I, on, peligro }: { t: string; I: LucideIcon; on: () => void; peligro?: boolean }) => <button type="button" title={t} aria-label={t} onClick={on} className={`rounded-lg p-1.5 ring-1 transition ${peligro ? "text-rose-600 ring-rose-200 hover:bg-rose-50 hover:text-rose-700 dark:text-rose-400 dark:ring-rose-500/40 dark:hover:bg-rose-500/10" : "text-muted-foreground ring-border hover:bg-secondary hover:text-foreground"}`}><I className="size-3.5" /></button>;
+
+/**
+ * Eliminar un estudio de las listas, con confirmación (SweetAlert2).
+ * No se borra de la base: el servidor lo marca como eliminado con quién, cuándo y el motivo, y lo deja en la auditoría.
+ * Los informes firmados no se eliminan (el servidor también lo bloquea).
+ */
+async function eliminarEstudio(e: EstudioDx, log: LogFn) {
+  const { default: Swal } = await import("sweetalert2");
+  const r = await Swal.fire({
+    icon: "warning",
+    iconColor: "#e11d48",
+    title: "¿Desea eliminar este estudio?",
+    html: `<div style="text-align:left;font-size:14px;line-height:1.55;color:#334155">
+      <div style="border:1px solid #e2e8f0;border-radius:12px;padding:12px 14px;background:#f8fafc;margin-bottom:12px">
+        <div style="font-weight:600;color:#0f172a">${esc(e.paciente)}</div>
+        <div>${esc(nombreTipo(e.tipo))}${e.subtipo ? ` · ${esc(e.subtipo)}` : ""} · ${esc(fechaLarga(e.fecha))}</div>
+        <div style="color:#64748b;font-size:12px">${esc(e.dni ? `Documento ${e.dni}` : "Sin documento")} · ${esc(codigoInforme(e))} · ${esc(estadoEstudio(e))}</div>
+      </div>
+      <div>El estudio deja de aparecer en las listas, en la historia clínica y en el portal del paciente. Queda guardado en la auditoría con su nombre, la fecha y el motivo.</div>
+    </div>`,
+    input: "text",
+    inputLabel: "Motivo (opcional)",
+    inputPlaceholder: "Ej.: cargado por error, duplicado…",
+    inputAttributes: { maxlength: "300", "aria-label": "Motivo de la eliminación" },
+    showCancelButton: true,
+    confirmButtonText: "Sí, eliminar",
+    cancelButtonText: "Cancelar",
+    confirmButtonColor: "#e11d48",
+    cancelButtonColor: "#1E3A8A",
+    reverseButtons: true,
+    focusCancel: true,
+    showLoaderOnConfirm: true,
+    allowOutsideClick: () => !Swal.isLoading(),
+    preConfirm: async (motivo: string) => {
+      const g = await guardarEnColeccion(KEY_ESTUDIOS_DX, [JSON.parse(JSON.stringify({ ...e, eliminado: { motivo: String(motivo ?? "").trim(), por: "", fecha: "" } })) as EstudioDx]);
+      if (!g.ok) { Swal.showValidationMessage(g.error); return false; }
+      return true;
+    },
+  });
+  if (!r.isConfirmed) return;
+  log("Estudios: estudio eliminado", `${e.paciente} · ${nombreTipo(e.tipo)}`);
+  void Swal.fire({ icon: "success", title: "Estudio eliminado", text: "Quedó registrado en la auditoría.", timer: 1800, showConfirmButton: false });
+}
 
 /* ═══════════════ Buscador predictivo de pacientes (dos niveles) ═══════════════ */
 function BuscadorPacientes({ tipo, pacientes, fichaDe, estudios, onElegir, onNuevo }: { tipo: TipoEstudioDx; pacientes: PacienteHC[]; fichaDe: (id: string) => PacienteClinica | undefined; estudios: EstudioDx[]; onElegir: (p: PacienteHC, tiene: boolean) => void; onNuevo?: ((p: PacienteHC) => void) | undefined }) {

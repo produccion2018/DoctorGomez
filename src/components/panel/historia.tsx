@@ -4,7 +4,7 @@ import { buscarMedicamentosInvima, verificarSello, type PrincipioInvima, type Pr
 import { LineChart, Loader2, Printer, Upload, Activity, AlertTriangle, Scale, Thermometer, X, ArrowRight, ArrowUpRight, CalendarCheck, Check, ChevronDown, ClipboardList, Download, Droplets, Eye, FileText, FlaskConical, HeartPulse, Lock, NotebookPen, Pill, Plus, ScanLine, Search, ShieldCheck, Stethoscope, Syringe, Trash2, Users, ChevronRight, Ruler, Paperclip, UserRound, Send, Clock, Scissors, MessageSquarePlus, ChevronLeft as ChevronLeftIc, UserCheck as UserCheckIc, UserX as UserXIc } from "lucide-react";
 import { buscarExamenes } from "@/data/examenes";
 import { MOTIVOS_CONSULTA, SINTOMAS, EXAMEN_FISICO, CONDUCTA, FRECUENCIAS, DURACIONES, VIAS, sugerirFrase, completarFrase, frasesDe, horariosDeFrecuencia, ESTUDIOS_DIAGNOSTICOS, type TipoOrden } from "@/data/sugerencias";
-import { KEY_ESTUDIOS_DX, type EstudioDx } from "@/lib/estudios";
+import { KEY_ESTUDIOS_DX, vigente, type EstudioDx } from "@/lib/estudios";
 import { AREAS_MEDICAS } from "@/lib/permisos";
 import { LISTA_DERIVACION } from "@/data/sugerencias";
 import { medicamentoPorNombre, MEDICAMENTOS as MEDICAMENTOS_CAT, type Medicamento as MedCatalogo } from "@/data/medicamentos";
@@ -946,7 +946,7 @@ export function FichaHC({
   const [derivTodas] = useDato<Derivacion[]>(KEY_DERIVACIONES, []);
   const nDeriv = derivTodas.filter((d) => !d.anulada && (d.pacienteId === p.id || (!!p.portalId && d.pacienteId === p.portalId))).length;
   const [estudiosDxTodos] = useDato<EstudioDx[]>(KEY_ESTUDIOS_DX, []);
-  const nEstudiosDx = estudiosDxTodos.filter((x) => !x.anulado && (x.pacienteId === p.id || (!!p.portalId && x.pacienteId === p.portalId))).length;
+  const nEstudiosDx = estudiosDxTodos.filter((x) => vigente(x) && !x.anulado && (x.pacienteId === p.id || (!!p.portalId && x.pacienteId === p.portalId))).length;
   const [notasTodas, setNotasTodas] = useDato<NotaEnfermeria[]>(KEY_NOTAS_ENF, []);
   const [labTodosHC] = useDato<PedidoLab[]>(KEY_LAB, []);
   const labsHC = labTodosHC.filter((l) => l.pacienteId === p.id || l.pacienteId === p.portalId);

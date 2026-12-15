@@ -1044,7 +1044,7 @@ export const leerColeccion = createServerFn({ method: "GET" })
       if (data.coleccion === "gb_estudios_dx")
         filas = filas
           // Anteriores al centro de estudios: los informados. Nuevos: firmados y publicados por el profesional. Nunca borradores ni anulados.
-          .filter((e) => !e["anulado"] && (e["estado"] === undefined ? !!e["informadoPor"] : e["estado"] === "Informado" && !!e["firmado"] && !!e["publicado"]))
+          .filter((e) => !e["anulado"] && !e["eliminado"] && (e["estado"] === undefined ? !!e["informadoPor"] : e["estado"] === "Informado" && !!e["firmado"] && !!e["publicado"]))
           .map(({ auditoria: _a, versiones: _v, critico: _c, nuevaVersion: _n, ...e }) => e);
       // Laboratorio: el paciente ve solo lo validado y publicado, sin el registro interno del laboratorio
       // Lo no publicado: solo el estado de la orden (nunca resultados sin validar)
@@ -1880,6 +1880,19 @@ async function reglasEstudiosDx(c: Awaited<ReturnType<typeof colecciones>>, q: N
       anota(`Estudio anulado: ${m}`);
       await a.auditar(q.nombre, "Estudios: estudio anulado", `${String(f["paciente"] ?? "")} · ${String(f["tipo"] ?? "")} · ${m}`);
     } else if (previo?.["anulado"]) f["anulado"] = previo["anulado"];
+    // Eliminación: no se borra de la base; sale de las listas con quién, cuándo y motivo, y no se deshace desde la pantalla
+    if (f["eliminado"] && !previo?.["eliminado"]) {
+      if (!previo) return { ok: false, error: "No se puede registrar un estudio ya eliminado." };
+      if (estPrev === "Informado") {
+        await a.auditar(q.nombre, "Seguridad: intento de eliminar un informe firmado (bloqueado)", `${String(previo["paciente"] ?? "")} · ${String(previo["tipo"] ?? "")}`);
+        return { ok: false, error: "Un informe firmado no se elimina: abra una nueva versión o agregue una adenda." };
+      }
+      const m = String((f["eliminado"] as { motivo?: string }).motivo ?? "").trim().slice(0, 300) || "Sin motivo indicado";
+      f["eliminado"] = { por: q.nombre, fecha: ahora, motivo: m };
+      anota(`Estudio eliminado: ${m}`);
+      await a.auditar(q.nombre, "Estudios: estudio eliminado", `${String(previo["paciente"] ?? "")} · ${String(previo["tipo"] ?? "")} · ${String(previo["fecha"] ?? "")} · ${m}`);
+    } else if (previo?.["eliminado"]) f["eliminado"] = previo["eliminado"];
+    else delete f["eliminado"];
     // Adendas: solo se agregan; quién y cuándo los pone el servidor
     const adPrev = (previo?.["adendas"] as unknown[] | undefined) ?? [];
     const adN = (Array.isArray(f["adendas"]) ? (f["adendas"] as { texto?: string }[]) : []);

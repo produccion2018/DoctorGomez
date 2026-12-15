@@ -523,6 +523,63 @@ describe("Estudios diagnósticos en el portal", () => {
   });
 });
 
+describe("Estudios diagnósticos: eliminar con confirmación", () => {
+  const base = { pacienteId: "pel", paciente: "Eva Ficticia", dni: "55555555", tipo: "Holter", fecha: "2026-12-10", datos: {}, cargadoPor: "Dr. X", creado: "2026-12-10", auditoria: [] };
+  const subir = (fila: Record<string, unknown>) => S.aplicarCambios({ data: { coleccion: "gb_estudios_dx", upserts: [JSON.stringify(fila)], borrar: [] } });
+
+  it("queda guardado en la base, fuera de las listas, con quién, cuándo y el motivo; no se deshace ni se borra de verdad", async () => {
+    await entrarComo("alonso");
+    expect((await subir({ id: "dx-el1", estado: "Pendiente de informe", ...base })).ok).toBe(true);
+    const r = await subir({ id: "dx-el1", estado: "Pendiente de informe", ...base, eliminado: { motivo: "Cargado por error", por: "Otra persona", fecha: "2000-01-01" } });
+    expect(r.ok).toBe(true);
+    const fila = await C.uno("gb_estudios_dx", "dx-el1");
+    expect(fila).not.toBeNull();
+    const el = fila?.["eliminado"] as { por: string; fecha: string; motivo: string };
+    expect(el.motivo).toBe("Cargado por error");
+    expect(el.por).not.toBe("Otra persona");
+    expect(el.fecha).not.toBe("2000-01-01");
+    expect(JSON.stringify(fila?.["auditoria"])).toContain("Estudio eliminado");
+    expect(JSON.stringify(await C.leer("gb_audit"))).toContain("Estudios: estudio eliminado");
+    // Volver a guardarlo sin la marca no lo restaura
+    expect((await subir({ id: "dx-el1", estado: "Pendiente de informe", ...base })).ok).toBe(true);
+    expect((await C.uno("gb_estudios_dx", "dx-el1"))?.["eliminado"]).toBeTruthy();
+    // El borrado físico sigue bloqueado
+    expect((await S.aplicarCambios({ data: { coleccion: "gb_estudios_dx", upserts: [], borrar: ["dx-el1"] } })).ok).toBe(false);
+    expect(await C.uno("gb_estudios_dx", "dx-el1")).not.toBeNull();
+  });
+
+  it("sin motivo también se elimina; un informe firmado no se elimina; nadie crea un estudio ya eliminado", async () => {
+    await entrarComo("alonso");
+    expect((await subir({ id: "dx-el2", estado: "Anulado", anulado: { motivo: "duplicado", por: "", fecha: "" }, ...base })).ok).toBe(true);
+    expect((await subir({ id: "dx-el2", ...base, eliminado: { motivo: "", por: "", fecha: "" } })).ok).toBe(true);
+    expect((await C.uno("gb_estudios_dx", "dx-el2"))?.["eliminado"]).toMatchObject({ motivo: "Sin motivo indicado" });
+    await C.guardar("gb_estudios_dx", { id: "dx-firm", estado: "Informado", informe: "Normal", campos: { conclusion: "Normal" }, firmado: { id: "alonso", nombre: "Dr. X", fecha: "2026-12-11" }, informadoPor: { id: "alonso", nombre: "Dr. X", fecha: "2026-12-11" }, ...base });
+    const r = await subir({ ...(await C.uno("gb_estudios_dx", "dx-firm")), eliminado: { motivo: "x", por: "", fecha: "" } });
+    expect(r.ok).toBe(false);
+    expect((await C.uno("gb_estudios_dx", "dx-firm"))?.["eliminado"]).toBeUndefined();
+    expect((await subir({ id: "dx-nuevo-el", ...base, eliminado: { motivo: "x", por: "", fecha: "" } })).ok).toBe(false);
+  });
+
+  it("Recepción, sin permiso sobre Estudios, no puede eliminar", async () => {
+    await C.guardar("gb_estudios_dx", { id: "dx-el3", estado: "Pendiente de informe", ...base });
+    await entrarComo("recep1");
+    expect((await subir({ id: "dx-el3", estado: "Pendiente de informe", ...base, eliminado: { motivo: "x", por: "", fecha: "" } })).ok).toBe(false);
+    expect((await C.uno("gb_estudios_dx", "dx-el3"))?.["eliminado"]).toBeUndefined();
+  });
+
+  it("el portal del paciente no muestra un estudio eliminado", async () => {
+    await C.guardar("gb_pacientes", { id: "pel", nombre: "Eva Ficticia", dni: "55555555", clave: D.hashClave("246810"), estado: "Invitado" });
+    const pub = { estado: "Informado", informe: "Normal", firmado: { nombre: "Dr. X", fecha: "x" }, informadoPor: { nombre: "Dr. X", fecha: "x" }, publicado: { por: "Dr. X", fecha: "x" }, ...base };
+    await C.guardar("gb_estudios_dx", { id: "dx-pub", ...pub });
+    await C.guardar("gb_estudios_dx", { id: "dx-pub-el", ...pub, eliminado: { por: "Dr. X", fecha: "x", motivo: "duplicado" } });
+    expect((await S.ingresarPacienteServidor({ data: { usuario: "55555555", codigo: "246810" } })).ok).toBe(true);
+    const r = await S.leerColeccion({ data: { coleccion: "gb_estudios_dx" } });
+    const ids = r.ok ? (JSON.parse(r.json) as Record<string, unknown>[]).map((x) => x["id"]) : [];
+    expect(ids).toContain("dx-pub");
+    expect(ids).not.toContain("dx-pub-el");
+  });
+});
+
 describe("Sesión del portal del paciente", () => {
   it("vence tras 7 días sin uso y al cambiar la contraseña se cierran las otras sesiones", async () => {
     await C.guardar("gb_pacientes", { id: "pses", nombre: "Sara Ficticia", dni: "55555555", clave: D.hashClave("112233"), estado: "Invitado" });

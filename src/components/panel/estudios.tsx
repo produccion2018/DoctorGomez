@@ -3,7 +3,7 @@ import type { LucideIcon } from "lucide-react";
 import { Trash2, Sparkles, Loader2, Printer, Upload, Activity, PenLine, X, Ban, CalendarCheck, Check, Clock, FileText, HeartPulse, Lock, Pencil, Plus, ScanLine, Search, TrendingDown, ChevronRight, FileSpreadsheet, Paperclip, Moon, Sun, Gauge } from "lucide-react";
 import { KEY_MDPA, PROTOCOLO_ESTANDAR, MOMENTOS_MDPA, CRITERIOS_MDPA, GUIAS_MDPA, GUIA_POR_DEFECTO, type GuiaMdpa, PATRON_NOCTURNO, AVISO_IA, analizar, type MonitoreoMdpa, type ProtocoloMdpa } from "@/lib/mdpa";
 import { Svg, svgSerie, svgMomentos, svgDiario, htmlInformeMdpa, GuiaMedicion } from "@/components/mdpa";
-import { estadoEstudio, textoInforme, codigoInforme, KEY_ESTUDIOS_DX, TIPOS_ESTUDIO_DX, CRITERIOS_MAPA, analizarMapa, esMapa, esNocturna, horaDe, lecturasDeTabla, lecturasDeTexto, svgMapa, htmlInformeMapa, type EstudioDx, type DatosMapa, type LecturaMapa, type TipoEstudioDx } from "@/lib/estudios";
+import { vigente, estadoEstudio, textoInforme, codigoInforme, KEY_ESTUDIOS_DX, TIPOS_ESTUDIO_DX, CRITERIOS_MAPA, analizarMapa, esMapa, esNocturna, horaDe, lecturasDeTabla, lecturasDeTexto, svgMapa, htmlInformeMapa, type EstudioDx, type DatosMapa, type LecturaMapa, type TipoEstudioDx } from "@/lib/estudios";
 import { toast } from "sonner";
 import { confirmar as preguntar } from "@/components/confirmar";
 import { Button } from "@/components/ui/button";
@@ -28,6 +28,7 @@ export function EstudiosHC({ p, user, log, soloLectura }: { p: PacienteHC; user:
   const [todos] = useDato<EstudioDx[]>(KEY_ESTUDIOS_DX, []);
   const [padron] = useDato<PacienteClinica[]>(KEY_PADRON, []);
   const delPaciente = todos
+    .filter(vigente)
     .filter((e) => e.pacienteId === p.id || (!!p.portalId && e.pacienteId === p.portalId))
     .sort((a, b) => b.fecha.localeCompare(a.fecha) || b.creado.localeCompare(a.creado));
   // Hasta que el usuario elija, se muestra la modalidad del estudio más reciente (los datos llegan después del primer render)

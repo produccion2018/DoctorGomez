@@ -70,7 +70,7 @@ import { waLink, Electro, InstalarApp, CalendarioMes, SelectorHorarios } from "@
 import { CLINICA, DOCTORS, ESPECIALIDADES, fotoDoctor, iconoEspecialidad } from "@/data/clinic";
 import { KEY_MDPA, GUIAS_MDPA, GUIA_POR_DEFECTO, clasificarDomiciliaria, PROTOCOLO_ESTANDAR, MOMENTOS_MDPA, SINTOMAS_MDPA, analizar, validarMedicion, alertaSesion, finDe, type MonitoreoMdpa, type MedicionMdpa, type MomentoMdpa, type AlertaMdpa } from "@/lib/mdpa";
 import { GuiaMedicion, Svg, svgSerie } from "@/components/mdpa";
-import { KEY_ESTUDIOS_DX, TIPOS_ESTUDIO_DX, textoInforme, codigoInforme, type EstudioDx } from "@/lib/estudios";
+import { KEY_ESTUDIOS_DX, vigente, TIPOS_ESTUDIO_DX, textoInforme, codigoInforme, type EstudioDx } from "@/lib/estudios";
 import {
   KEY_LAB,
   type PedidoLab,
@@ -623,7 +623,8 @@ function Interior({ paciente, onSalir, vista = false }: { paciente: PacientePort
   const [todosC, setControles] = useDato<Control[]>(KEY_CONTROLES, []);
   const [todosM, setMeds] = useDato<Medicamento[]>(KEY_MEDICACION, []);
   const [todosE] = useDato<Estudio[]>(KEY_ESTUDIOS, []);
-  const [todosDx] = useDato<EstudioDx[]>(KEY_ESTUDIOS_DX, []);
+  const [todosDxGuardados] = useDato<EstudioDx[]>(KEY_ESTUDIOS_DX, []);
+  const todosDx = todosDxGuardados.filter(vigente);
   const [todosDocs] = useDato<DocumentoPaciente[]>(KEY_DOCUMENTOS, []);
   const [todosCob] = useDato<Cobro[]>(KEY_COBROS, []);
   const [todosMdpa, setMdpa] = useDato<MonitoreoMdpa[]>(KEY_MDPA, []);
