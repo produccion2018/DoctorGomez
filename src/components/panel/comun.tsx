@@ -528,7 +528,7 @@ export function cruceCita(turnos: Turno[], agendas: Agendas, c: { id?: string; d
 }
 
 /* ---------- Finanzas: contenedor con subpestañas ---------- */
-export type VistaFin = "resumen" | "cobros" | "caja";
+export type VistaFin = "resumen" | "cobros" | "caja" | "copagos";
 
 export const diaLocal = (iso: string) => isoDe(new Date(iso));
 

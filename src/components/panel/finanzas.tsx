@@ -7,6 +7,8 @@ import { Button } from "@/components/ui/button";
 import { ADMINS, hora12, useDato, nuevoId, nombrePropio, KEY_PADRON, KEY_FACTURAS, siglaComp, KEY_FACT_CONFIG, KEY_TARIFAS, prefijoDe, enLetras, numeroComprobante, type ConfigFactura, type Tarifa, valorTarifa, saldoFactura, type Glosa, type PacienteClinica, type Factura, type TipoComprobante, isoDe, METODOS_PAGO, KEY_COBROS, KEY_EQUIPO, KEY_CIERRES, EQUIPO_INICIAL, pagadoDe, saldoDe, estadoCobro, type Cobro, type CierreCaja, type EstadoCobro, type MetodoPago, metodoTxt, TIPOS_PAGO_EPS, enviarReciboPorCorreo, type Persona, type PagoParcial as PagoParcialF, type SessionUser } from "@/lib/auth-local";
 import { SERVICIOS } from "@/data/clinic";
 import logoClinica from "@/assets/logo.png";
+import { CopagosVista } from "./copagos";
+import { copagosHoy } from "@/lib/copagos-servidor";
 import { Avatar, Campo, ESTADO_FACT, Kpi, LogFn, Mov, descargarExcel, Seccion, Turno, Vacio, VistaFact, VistaFin, diaLocal, dinero, fechaCorta, fechaDe, fechaHora, fechaISO, hoy, imprimirHtml, inp, nombreCorto, nombrePanelDe, norm, puede, uid, useDatoSede, usePacientesClinica, useVerMas, waDe } from "./comun";
 
 
@@ -398,7 +400,14 @@ function FinanzasResumen({ movs: movsTodos, setMovs, log, cobros, user }: { movs
   );
 }
 
-export function FinanzasTab({ movs, setMovs, log, turnos, user, vista, setVista }: { movs: Mov[]; setMovs: Dispatch<SetStateAction<Mov[]>>; log: LogFn; turnos: Turno[]; user: SessionUser; vista: VistaFin; setVista: (v: VistaFin) => void }) {
+/** Recaudo del día por cuenta de las EPS: se muestra aparte de los ingresos de la clínica. */
+function KpiCopagosHoy() {
+  const [t, setT] = useState<{ total: number; cantidad: number } | null>(null);
+  useEffect(() => { void copagosHoy().then((r) => { if (r.ok) setT({ total: r.total, cantidad: r.cantidad }); }); }, []);
+  return <Kpi icon={HeartPulse} label="Copagos y cuotas moderadoras" value={t ? dinero(t.total) : "—"} hint={t ? `Hoy · ${t.cantidad} cobro${t.cantidad === 1 ? "" : "s"} · dinero de las EPS` : "Hoy · dinero de las EPS"} tono="violeta" delay={0.15} />;
+}
+
+export function FinanzasTab({ movs, setMovs, log, turnos, user, vista, setVista, soloCopagos = false }: { movs: Mov[]; setMovs: Dispatch<SetStateAction<Mov[]>>; log: LogFn; turnos: Turno[]; user: SessionUser; vista: VistaFin; setVista: (v: VistaFin) => void; soloCopagos?: boolean }) {
   const [cobros] = useDatoSede<Cobro>(KEY_COBROS, []);
   // Los pagos de pacientes también cuentan como ingresos en el resumen.
   const movsTodos: Mov[] = [
@@ -407,8 +416,10 @@ export function FinanzasTab({ movs, setMovs, log, turnos, user, vista, setVista 
       c.pagos.map((p, i) => ({ id: `cobro-${c.id}-${i}`, fecha: diaLocal(p.fecha), concepto: `Cobro · ${c.paciente}`, tipo: "Ingreso" as const, monto: p.monto })),
     ),
   ];
+  if (soloCopagos) return <CopagosVista turnos={turnos} user={user} log={log} />;
   const vistas: { id: VistaFin; label: string; icon: LucideIcon }[] = [
     { id: "cobros", label: "Cobros a pacientes", icon: Receipt },
+    { id: "copagos", label: "Copagos y cuotas", icon: HeartPulse },
     { id: "caja", label: "Control de caja", icon: ShieldCheck },
     { id: "resumen", label: "Resumen financiero", icon: Activity },
   ];
@@ -424,6 +435,7 @@ export function FinanzasTab({ movs, setMovs, log, turnos, user, vista, setVista 
       <div key={vista} className="animate-in fade-in slide-in-from-bottom-2 duration-300">
         {vista === "resumen" && <FinanzasResumen movs={movsTodos} setMovs={setMovs} log={log} cobros={cobros} user={user} />}
         {vista === "cobros" && <CobrosVista turnos={turnos} user={user} log={log} />}
+        {vista === "copagos" && <CopagosVista turnos={turnos} user={user} log={log} />}
         {vista === "caja" && <CajaVista user={user} log={log} />}
       </div>
     </div>
@@ -632,7 +644,6 @@ function CobrosVista({ turnos, user, log }: { turnos: Turno[]; user: SessionUser
   const validos = cobros.filter((c) => !c.anulado);
   const pagosHoy = validos.flatMap((c) => c.pagos).filter((p) => diaLocal(p.fecha) === hoyIso);
   const pagosMes = validos.flatMap((c) => c.pagos).filter((p) => diaLocal(p.fecha).slice(0, 7) === mes);
-  const pacientesMes = new Set(validos.filter((c) => c.pagos.some((p) => diaLocal(p.fecha).slice(0, 7) === mes)).map((c) => (c.dni || c.paciente).toLowerCase())).size;
   const saldoTotal = validos.reduce((a, c) => a + saldoDe(c), 0);
   const conDeuda = validos.filter((c) => saldoDe(c) > 0).length;
 
@@ -737,7 +748,7 @@ function CobrosVista({ turnos, user, log }: { turnos: Turno[]; user: SessionUser
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <Kpi icon={Wallet} label="Cobrado hoy" value={dinero(pagosHoy.reduce((a, p) => a + p.monto, 0))} hint={`${pagosHoy.length} pago${pagosHoy.length === 1 ? "" : "s"}`} tono="verde" delay={0.05} />
         <Kpi icon={TrendingUp} label="Cobrado este mes" value={dinero(pagosMes.reduce((a, p) => a + p.monto, 0))} hint={`${pagosMes.length} pagos`} tono="azul" delay={0.1} />
-        <Kpi icon={Users} label="Pacientes que pagaron" value={String(pacientesMes)} hint="Este mes" tono="violeta" delay={0.15} />
+        <KpiCopagosHoy />
         <Kpi icon={Clock} label="Saldo por cobrar" value={dinero(saldoTotal)} hint={`${conDeuda} paciente${conDeuda === 1 ? "" : "s"} con deuda`} tono={saldoTotal ? "ambar" : "verde"} delay={0.2} />
       </div>
 

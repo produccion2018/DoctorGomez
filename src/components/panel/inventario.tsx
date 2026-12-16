@@ -4,9 +4,12 @@
  * Las existencias no se escriben a mano: salen de sumar los movimientos, que no se editan ni se borran
  * (el servidor lo impide) y quedan con quién y cuándo los registró.
  */
-import { useContext, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useContext, useEffect, useMemo, useState, type FormEvent } from "react";
 import { toast } from "sonner";
-import { AlertTriangle, ArrowDownToLine, ArrowRightLeft, ArrowUpFromLine, Boxes, CalendarClock, ClipboardCheck, FileSpreadsheet, History, PackagePlus, Pencil, Pill, Plus, Printer, Search, Store, Truck, Check } from "lucide-react";
+import { AlertTriangle, ArrowDownToLine, ArrowRightLeft, ArrowUpFromLine, Bell, Boxes, CalendarClock, ClipboardCheck, FileSpreadsheet, History, LayoutDashboard, MapPin, PackagePlus, Pencil, Pill, Plus, Printer, RotateCcw, Search, Store, Truck, Check } from "lucide-react";
+import { diasParaVencer, hoyBogota, sugerirFEFO, type EstadoLote } from "@/lib/farmacia";
+import { farmaciaPanel, type EstadoLoteFila } from "@/lib/farmacia-servidor";
+import { AlertasFarmacia, Bodega, Devoluciones, LotesVencimientos, PanelGeneral, ReportesFarmacia, construirLotes, estadoDeLote, type DatosFarmacia } from "./farmacia";
 import { Button } from "@/components/ui/button";
 import { confirmar as preguntar } from "@/components/confirmar";
 import { useDato, nuevoId, type SessionUser } from "@/lib/auth-local";
@@ -27,6 +30,21 @@ export type ProductoInv = {
   unidad: string;
   presentacion?: string;
   registroInvima?: string;
+  principioActivo?: string;
+  nombreGenerico?: string;
+  concentracion?: string;
+  formaFarmaceutica?: string;
+  cantidadEmpaque?: string;
+  codigoBarras?: string;
+  /** CUM o IUM. */
+  cum?: string;
+  fabricante?: string;
+  proveedorHabitual?: string;
+  almacenamiento?: string;
+  ubicacion?: string;
+  estadoRegulatorio?: string;
+  /** Existencia máxima por sede (opcional). */
+  maximo?: number | undefined;
   /** Medicamento de control especial (requiere receta y registro aparte). */
   controlado?: boolean;
   /** Existencia mínima por sede: por debajo se avisa. */
@@ -36,7 +54,8 @@ export type ProductoInv = {
   creado: string;
   creadoPor: string;
 };
-export type TipoMovInv = "Entrada" | "Salida" | "Consumo" | "Ajuste" | "Baja" | "Traslado salida" | "Traslado entrada";
+export type TipoMovInv = "Entrada" | "Salida" | "Consumo" | "Ajuste" | "Baja" | "Traslado salida" | "Traslado entrada" | "Devolución proveedor";
+export const TIPOS_MOV: TipoMovInv[] = ["Entrada", "Salida", "Consumo", "Ajuste", "Baja", "Traslado salida", "Traslado entrada", "Devolución proveedor"];
 export type MovimientoInv = {
   id: string;
   productoId: string;
@@ -50,6 +69,12 @@ export type MovimientoInv = {
   proveedor?: string;
   factura?: string;
   costoUnitario?: number;
+  fabricacion?: string;
+  ordenCompra?: string;
+  ubicacion?: string;
+  /** Justificación cuando un medicamento entra sin lote o sin vencimiento («No aplica»). */
+  sinVence?: string;
+  devolucionId?: string;
   pacienteId?: string;
   paciente?: string;
   turnoId?: string;
@@ -61,10 +86,13 @@ export type MovimientoInv = {
   por: string;
   registrado?: string;
 };
-export type ProveedorInv = { id: string; nombre: string; nit?: string; telefono?: string; email?: string; contacto?: string; activo: boolean };
+export type ProveedorInv = { id: string; nombre: string; nit?: string; telefono?: string; email?: string; contacto?: string; direccion?: string; ciudad?: string; condicionesDevolucion?: string; tiempoRespuesta?: string; observaciones?: string; activo: boolean };
 
-const SALIDAS: TipoMovInv[] = ["Salida", "Consumo", "Baja", "Traslado salida"];
-const diasHasta = (iso?: string) => (iso ? Math.ceil((new Date(`${iso}T12:00:00`).getTime() - Date.now()) / 86400000) : Infinity);
+const SALIDAS: TipoMovInv[] = ["Salida", "Consumo", "Baja", "Traslado salida", "Devolución proveedor"];
+const ENTRAN: TipoMovInv[] = ["Entrada", "Traslado entrada"];
+/** Texto en el que busca el autocompletado de productos. */
+export const textoProducto = (p: ProductoInv) => `${p.nombre} ${p.codigo ?? ""} ${p.principioActivo ?? ""} ${p.nombreGenerico ?? ""} ${p.cum ?? ""} ${p.codigoBarras ?? ""} ${p.registroInvima ?? ""} ${p.categoria}`;
+const diasHasta = (iso?: string) => diasParaVencer(iso) ?? Infinity;
 const fmt = (n: number) => n.toLocaleString("es-CO", { maximumFractionDigits: 2 });
 
 type Lote = { lote: string; vence?: string; cantidad: number };
@@ -83,11 +111,16 @@ function lotesDe(movs: MovimientoInv[], productoId: string, sede: string | null,
   return [...m.values()].filter((l) => Math.abs(l.cantidad) > 1e-9).sort((a, b) => (a.vence ?? "9999").localeCompare(b.vence ?? "9999"));
 }
 
-type Vista = "existencias" | "movimientos" | "productos" | "proveedores" | "conteo";
+type Vista = "panel" | "existencias" | "bodega" | "entradas" | "salidas" | "lotes" | "alertas" | "proveedores" | "devoluciones" | "reportes" | "movimientos" | "conteo" | "productos";
 
 export function InventarioTab({ user, log, soloLectura, turnos }: { user: SessionUser; log: LogFn; soloLectura: boolean; turnos: Turno[] }) {
   const { vista: sedeVista, principal, lista: sedes } = useContext(SedeCtx);
-  const [vista, setVista] = useState<Vista>("existencias");
+  const [vista, setVistaRaw] = useState<Vista>("panel");
+  const [filtro, setFiltro] = useState("");
+  const setVista = (v: Vista, fl = "") => { setVistaRaw(v); setFiltro(fl); };
+  const [farm, setFarm] = useState<DatosFarmacia | null>(null);
+  const recargar = useCallback(async () => { const r = await farmaciaPanel(); if (r.ok) setFarm(r); }, []);
+  useEffect(() => { void recargar(); }, [recargar]);
   const [productos, setProductos] = useDato<ProductoInv[]>(KEY_INV_PRODUCTOS, []);
   const [movs, setMovs] = useDato<MovimientoInv[]>(KEY_INV_MOVIMIENTOS, []);
   const [proveedores, setProveedores] = useDato<ProveedorInv[]>(KEY_INV_PROVEEDORES, []);
@@ -114,38 +147,55 @@ export function InventarioTab({ user, log, soloLectura, turnos }: { user: Sessio
     valor: filas.reduce((a, f) => a + f.stock * (f.p.costo ?? 0), 0),
   };
 
+  const estados = useMemo(() => farm?.estados ?? [], [farm]);
+  const lotesVista = useMemo(() => construirLotes(movs, productos, sede, principal, sedes, estados, farm?.hoy ?? hoyBogota()), [movs, productos, sede, principal, sedes, estados, farm?.hoy]);
+
   const registrar = (nuevos: MovimientoInv[], texto: string) => {
     setMovs((l) => [...l, ...nuevos]);
     log("Inventario", texto);
     toast.success("Movimiento registrado.");
   };
 
-  const tabs: [Vista, string, typeof Boxes][] = [["existencias", "Existencias", Boxes], ["movimientos", "Movimientos", History], ["conteo", "Conteo físico", ClipboardCheck], ["productos", "Productos", Pill], ["proveedores", "Proveedores", Truck]];
+  const sinVer = (farm?.alertas ?? []).filter((a) => !a.vista).length;
+  const tabs: [Vista, string, typeof Boxes][] = [
+    ["panel", "Panel general", LayoutDashboard], ["existencias", "Inventario", Boxes], ["bodega", "Bodega", MapPin], ["entradas", "Entrada de productos", ArrowDownToLine],
+    ["salidas", "Dispensación y salidas", ArrowUpFromLine], ["lotes", "Lotes y vencimientos", CalendarClock], ["alertas", sinVer ? `Alertas (${sinVer})` : "Alertas", Bell],
+    ["proveedores", "Proveedores", Truck], ["devoluciones", "Devoluciones y reposiciones", RotateCcw], ["reportes", "Reportes", FileSpreadsheet],
+    ["movimientos", "Historial de movimientos", History], ["conteo", "Conteo físico", ClipboardCheck], ["productos", "Productos", Pill],
+  ];
   return (
     <div className="space-y-6">
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <Kpi icon={Boxes} label="Productos activos" value={String(filas.length)} hint={sede ? `Sede ${nombreSede(sede)}` : sedes.length > 1 ? "Todas las sedes" : "Inventario"} tono="azul" onClick={() => setVista("existencias")} />
-        <Kpi icon={AlertTriangle} label="Bajo el mínimo" value={String(kpi.bajo)} hint="Hay que reponer" tono={kpi.bajo ? "ambar" : "verde"} />
-        <Kpi icon={CalendarClock} label="Vencen en 60 días" value={String(kpi.vencer)} hint={kpi.vencidos ? `${kpi.vencidos} con lotes vencidos` : "Sin lotes vencidos"} tono={kpi.vencidos ? "rojo" : kpi.vencer ? "ambar" : "verde"} />
-        <Kpi icon={Store} label="Valor del inventario" value={dinero(Math.round(kpi.valor))} hint="Existencias × costo" tono="violeta" />
+        <Kpi icon={Boxes} label="Productos activos" value={String(filas.length)} hint={sede ? `Sede ${nombreSede(sede)}` : sedes.length > 1 ? "Todas las sedes" : "Inventario"} tono="azul" onClick={() => setVista("existencias", "todos")} activo={vista === "existencias"} />
+        <Kpi icon={AlertTriangle} label="Bajo el mínimo" value={String(kpi.bajo)} hint="Hay que reponer" tono={kpi.bajo ? "ambar" : "verde"} onClick={() => setVista("existencias", "bajo")} />
+        <Kpi icon={CalendarClock} label="Vencen en 60 días" value={String(kpi.vencer)} hint={kpi.vencidos ? `${kpi.vencidos} con lotes vencidos` : "Sin lotes vencidos"} tono={kpi.vencidos ? "rojo" : kpi.vencer ? "ambar" : "verde"} onClick={() => setVista("lotes", kpi.vencidos ? "vencido" : "todos")} activo={vista === "lotes"} />
+        <Kpi icon={Store} label="Valor del inventario" value={dinero(Math.round(kpi.valor))} hint="Existencias × costo" tono="violeta" onClick={() => setVista("reportes")} />
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
         <div className="inline-flex flex-wrap gap-1 rounded-2xl bg-card p-1 ring-1 ring-border/70 dark:ring-white/10">
           {tabs.map(([v, l, I]) => (
-            <button key={v} onClick={() => setVista(v)} className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${vista === v ? "pn-acc-tile text-white shadow-md" : "text-muted-foreground hover:bg-secondary hover:text-foreground"}`}><I className="size-4" /> {l}</button>
+            <button key={v} onClick={() => setVista(v)} className={`inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-sm font-semibold transition ${vista === v ? "pn-acc-tile text-white shadow-md" : "text-muted-foreground hover:bg-secondary hover:text-foreground"}`}><I className="size-4" /> {l}</button>
           ))}
         </div>
         {!soloLectura && (
           <div className="ml-auto flex flex-wrap gap-2">
             <Button className="h-10 rounded-xl" onClick={() => setMov({ tipo: "Entrada" })}><ArrowDownToLine className="size-4" /> Entrada</Button>
-            <Button variant="outline" className="h-10 rounded-xl" onClick={() => setMov({ tipo: "Consumo" })}><ArrowUpFromLine className="size-4" /> Salida o consumo</Button>
+            <Button variant="outline" className="h-10 rounded-xl" onClick={() => setMov({ tipo: "Salida" })}><ArrowUpFromLine className="size-4" /> Dispensación o consumo</Button>
             {sedes.length > 1 && <Button variant="outline" className="h-10 rounded-xl" onClick={() => setMov({ tipo: "Traslado salida" })}><ArrowRightLeft className="size-4" /> Traslado</Button>}
           </div>
         )}
       </div>
 
-      {vista === "existencias" && <Existencias filas={filas} sede={sede} sedes={sedes} movs={movs} principal={principal} onMov={(tipo, productoId) => setMov({ tipo, productoId })} soloLectura={soloLectura} />}
+      {vista === "panel" && <PanelGeneral d={farm} lotes={lotesVista} bajo={kpi.bajo} ir={(v, fl) => setVista(v as Vista, fl ?? "")} />}
+      {vista === "bodega" && <Bodega lotes={lotesVista} />}
+      {vista === "entradas" && <Movimientos movs={movsSede} nombreSede={nombreSede} tipos={["Entrada", "Traslado entrada"]} titulo="Entrada de productos" sub="Compras, donaciones, reposiciones y traslados recibidos, por lote" accion={!soloLectura ? <Button className="h-10 rounded-xl" onClick={() => setMov({ tipo: "Entrada" })}><ArrowDownToLine className="size-4" /> Registrar entrada</Button> : undefined} />}
+      {vista === "salidas" && <Movimientos movs={movsSede} nombreSede={nombreSede} tipos={["Salida", "Consumo", "Baja", "Traslado salida", "Devolución proveedor"]} titulo="Dispensación y salidas" sub="Se sugiere el lote que vence primero (FEFO). Los vencidos, en cuarentena o bloqueados no se dispensan." accion={!soloLectura ? <Button className="h-10 rounded-xl" onClick={() => setMov({ tipo: "Salida" })}><ArrowUpFromLine className="size-4" /> Registrar salida</Button> : undefined} />}
+      {vista === "lotes" && <LotesVencimientos key={filtro} d={farm} lotes={lotesVista} productos={productos} proveedores={proveedores} filtroInicial={filtro} soloLectura={soloLectura} recargar={recargar} log={log} onBaja={(productoId) => setMov({ tipo: "Baja", productoId })} />}
+      {vista === "alertas" && <AlertasFarmacia d={farm} lotes={lotesVista} proveedores={proveedores} soloLectura={soloLectura} recargar={recargar} log={log} />}
+      {vista === "devoluciones" && <Devoluciones d={farm} proveedores={proveedores} sedes={sedes} principal={principal} soloLectura={soloLectura} nombre={user.nombre} recargar={recargar} log={log} />}
+      {vista === "reportes" && <ReportesFarmacia lotes={lotesVista} movs={movsSede} d={farm} nombreSede={nombreSede} />}
+      {vista === "existencias" && <Existencias key={filtro} filtroInicial={filtro} filas={filas} sede={sede} sedes={sedes} movs={movs} principal={principal} onMov={(tipo, productoId) => setMov({ tipo, productoId })} soloLectura={soloLectura} />}
       {vista === "movimientos" && <Movimientos movs={movsSede} nombreSede={nombreSede} />}
       {vista === "conteo" && <Conteo productos={productos.filter((p) => p.activo)} movs={movs} sede={sede ?? principal} nombreSede={nombreSede} principal={principal} user={user} soloLectura={soloLectura} registrar={registrar} />}
       {vista === "productos" && (
@@ -154,7 +204,7 @@ export function InventarioTab({ user, log, soloLectura, turnos }: { user: Sessio
             <ul className="divide-y divide-border/60 dark:divide-white/10">
               {[...productos].sort((a, b) => Number(b.activo) - Number(a.activo) || a.nombre.localeCompare(b.nombre)).map((p) => (
                 <li key={p.id} className={`flex flex-wrap items-center gap-3 py-2.5 ${p.activo ? "" : "opacity-50"}`}>
-                  <span className="min-w-0 flex-1"><b>{p.nombre}</b> <span className="text-sm text-muted-foreground">· {p.categoria} · {p.unidad}{p.presentacion ? ` · ${p.presentacion}` : ""}{p.codigo ? ` · cód. ${p.codigo}` : ""}{p.registroInvima ? ` · INVIMA ${p.registroInvima}` : ""}</span>{p.controlado && <span className="ml-2 rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-semibold text-rose-700 ring-1 ring-rose-200">Control especial</span>}</span>
+                  <span className="min-w-0 flex-1"><b>{p.nombre}</b> <span className="text-sm text-muted-foreground">· {[p.principioActivo && `${p.principioActivo}${p.concentracion ? ` ${p.concentracion}` : ""}`, p.categoria, p.unidad, p.presentacion, p.codigo && `cód. ${p.codigo}`, p.registroInvima && `INVIMA ${p.registroInvima}`, p.cum && `CUM ${p.cum}`, p.ubicacion].filter(Boolean).join(" · ")}</span>{p.estadoRegulatorio && !/vigente|no requiere/i.test(p.estadoRegulatorio) && <span className="ml-2 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800 ring-1 ring-amber-200">Registro {p.estadoRegulatorio.toLowerCase()}</span>}{p.controlado && <span className="ml-2 rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-semibold text-rose-700 ring-1 ring-rose-200">Control especial</span>}</span>
                   <span className="text-xs text-muted-foreground">Mínimo {fmt(p.minimo)}{p.costo ? ` · ${dinero(p.costo)}` : ""}</span>
                   {!soloLectura && <Button size="sm" variant="outline" className="rounded-lg" onClick={() => setEditProd(p)}><Pencil className="size-3.5" /> Editar</Button>}
                 </li>
@@ -165,24 +215,24 @@ export function InventarioTab({ user, log, soloLectura, turnos }: { user: Sessio
       )}
       {vista === "proveedores" && <Proveedores proveedores={proveedores} setProveedores={setProveedores} soloLectura={soloLectura} log={log} />}
 
-      {mov && <FormMovimiento inicial={mov} productos={productos.filter((p) => p.activo)} movs={movs} proveedores={proveedores.filter((x) => x.activo)} sedes={sedes} sede={sede ?? principal} principal={principal} turnos={turnos} user={user} onCerrar={() => setMov(null)} onGuardar={(n, t) => { registrar(n, t); setMov(null); }} />}
+      {mov && <FormMovimiento estados={estados} inicial={mov} productos={productos.filter((p) => p.activo)} movs={movs} proveedores={proveedores.filter((x) => x.activo)} sedes={sedes} sede={sede ?? principal} principal={principal} turnos={turnos} user={user} onCerrar={() => setMov(null)} onGuardar={(n, t) => { registrar(n, t); setMov(null); }} />}
       {editProd && <FormProducto inicial={editProd === "nuevo" ? null : editProd} productos={productos} user={user} onCerrar={() => setEditProd(null)} onGuardar={(p) => { const existe = productos.some((x) => x.id === p.id); setProductos((l) => (existe ? l.map((x) => (x.id === p.id ? p : x)) : [...l, p])); log(existe ? "Producto de inventario actualizado" : "Producto de inventario creado", p.nombre); setEditProd(null); toast.success("Producto guardado."); }} />}
     </div>
   );
 }
 
-function Existencias({ filas, sede, sedes, movs, principal, onMov, soloLectura }: { filas: { p: ProductoInv; lotes: Lote[]; stock: number; proximo?: string | undefined; bajo: boolean; vencidos: number }[]; sede: string | null; sedes: { id: string; nombre: string }[]; movs: MovimientoInv[]; principal: string; onMov: (t: TipoMovInv, id: string) => void; soloLectura: boolean }) {
+function Existencias({ filtroInicial, filas, sede, sedes, movs, principal, onMov, soloLectura }: { filtroInicial: string; filas: { p: ProductoInv; lotes: Lote[]; stock: number; proximo?: string | undefined; bajo: boolean; vencidos: number }[]; sede: string | null; sedes: { id: string; nombre: string }[]; movs: MovimientoInv[]; principal: string; onMov: (t: TipoMovInv, id: string) => void; soloLectura: boolean }) {
   const [q, setQ] = useState("");
-  const [filtro, setFiltro] = useState<"todos" | "bajo" | "vencer" | "vencidos">("todos");
+  const [filtro, setFiltro] = useState<"todos" | "bajo" | "vencer" | "vencidos">(["bajo", "vencer", "vencidos"].includes(filtroInicial) ? (filtroInicial as "bajo") : "todos");
   const [abierto, setAbierto] = useState<string | null>(null);
   const lista = filas
-    .filter((f) => norm(`${f.p.nombre} ${f.p.codigo ?? ""} ${f.p.categoria}`).includes(norm(q)))
+    .filter((f) => norm(textoProducto(f.p)).includes(norm(q)))
     .filter((f) => filtro === "todos" || (filtro === "bajo" ? f.bajo : filtro === "vencidos" ? f.vencidos > 0 : f.lotes.some((l) => l.cantidad > 0 && diasHasta(l.vence) >= 0 && diasHasta(l.vence) <= 60)))
     .sort((a, b) => Number(b.bajo) - Number(a.bajo) || a.p.nombre.localeCompare(b.p.nombre));
   const excel = () => void descargarExcel("Existencias", [{ nombre: "Existencias", filas: filas.flatMap((f) => (f.lotes.length ? f.lotes : [{ lote: "—", cantidad: 0 }]).map((l) => ({ Producto: f.p.nombre, Código: f.p.codigo ?? "", Categoría: f.p.categoria, Unidad: f.p.unidad, Lote: l.lote, Vence: l.vence ? fechaCorta(l.vence) : "", Cantidad: l.cantidad, "Mínimo": f.p.minimo, "Total del producto": f.stock, Estado: f.bajo ? "Bajo el mínimo" : "OK" }))) }]);
   return (
     <Seccion icon={Boxes} titulo={`Existencias${sede ? ` · ${sedes.find((s) => s.id === sede)?.nombre ?? ""}` : sedes.length > 1 ? " · todas las sedes" : ""}`} sub="Calculadas a partir de los movimientos, por lote y vencimiento"
-      acciones={<div className="flex flex-wrap items-center gap-2"><div className="relative"><Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar producto…" className={inp + " h-10 pl-9 sm:w-56"} /></div><Button size="sm" variant="outline" className="h-10 rounded-xl" onClick={excel}><FileSpreadsheet className="size-4" /> Excel</Button></div>}>
+      acciones={<div className="flex flex-wrap items-center gap-2"><div className="relative"><Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Nombre, principio activo, CUM…" className={inp + " h-10 pl-9 sm:w-56"} /></div><Button size="sm" variant="outline" className="h-10 rounded-xl" onClick={excel}><FileSpreadsheet className="size-4" /> Excel</Button></div>}>
       <div className="mb-4 inline-flex flex-wrap gap-1 rounded-xl bg-secondary p-1 dark:bg-white/5">
         {([["todos", "Todos"], ["bajo", "Bajo el mínimo"], ["vencer", "Por vencer"], ["vencidos", "Vencidos"]] as const).map(([k, l]) => <button key={k} onClick={() => setFiltro(k)} className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold ${filtro === k ? "bg-card shadow-sm" : "text-muted-foreground"}`}>{l}</button>)}
       </div>
@@ -191,7 +241,7 @@ function Existencias({ filas, sede, sedes, movs, principal, onMov, soloLectura }
           {lista.map(({ p, lotes, stock, proximo, bajo, vencidos }) => (
             <li key={p.id} className={`overflow-hidden rounded-2xl bg-card ring-1 ${bajo ? "ring-amber-300 dark:ring-amber-500/40" : "ring-border/70 dark:ring-white/10"}`}>
               <button onClick={() => setAbierto(abierto === p.id ? null : p.id)} className="flex w-full flex-wrap items-center gap-3 p-3.5 text-left">
-                <span className="min-w-0 flex-1"><span className="block font-semibold">{p.nombre}</span><span className="block text-xs text-muted-foreground">{p.categoria} · {p.unidad}{p.presentacion ? ` · ${p.presentacion}` : ""}</span></span>
+                <span className="min-w-0 flex-1"><span className="block font-semibold">{p.nombre}</span><span className="block text-xs text-muted-foreground">{p.categoria} · {p.unidad}{p.presentacion ? ` · ${p.presentacion}` : ""}{p.principioActivo ? ` · ${p.principioActivo}` : ""}{p.ubicacion ? ` · ${p.ubicacion}` : ""}</span></span>
                 {vencidos > 0 && <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-semibold text-rose-700 ring-1 ring-rose-200">{fmt(vencidos)} vencidos</span>}
                 {proximo && diasHasta(proximo) >= 0 && diasHasta(proximo) <= 60 && <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800 ring-1 ring-amber-200">Vence {fechaCorta(proximo)}</span>}
                 {bajo && <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900">Bajo el mínimo ({fmt(p.minimo)})</span>}
@@ -215,7 +265,8 @@ function Existencias({ filas, sede, sedes, movs, principal, onMov, soloLectura }
   );
 }
 
-function Movimientos({ movs, nombreSede }: { movs: MovimientoInv[]; nombreSede: (id?: string) => string }) {
+function Movimientos({ movs: todos, nombreSede, tipos, titulo = "Historial de movimientos", sub = "Cada entrada, salida, consumo, baja, ajuste, traslado y devolución, con quién lo registró. No se editan ni se borran.", accion }: { movs: MovimientoInv[]; nombreSede: (id?: string) => string; tipos?: TipoMovInv[]; titulo?: string; sub?: string; accion?: React.ReactNode }) {
+  const movs = tipos ? todos.filter((m) => tipos.includes(m.tipo)) : todos;
   const [q, setQ] = useState("");
   const [tipo, setTipo] = useState<"" | TipoMovInv>("");
   const [desde, setDesde] = useState("");
@@ -223,11 +274,11 @@ function Movimientos({ movs, nombreSede }: { movs: MovimientoInv[]; nombreSede: 
   const lista = [...movs].filter((m) => (!tipo || m.tipo === tipo) && (!desde || m.fecha >= desde) && (!hasta || m.fecha <= hasta) && norm(`${m.producto} ${m.lote} ${m.paciente ?? ""} ${m.proveedor ?? ""} ${m.factura ?? ""} ${m.motivo ?? ""} ${m.por}`).includes(norm(q))).sort((a, b) => (b.registrado ?? b.fecha).localeCompare(a.registrado ?? a.fecha));
   const vm = useVerMas(lista, 30);
   return (
-    <Seccion icon={History} titulo="Historial de movimientos" sub="Cada entrada, salida, consumo, baja, ajuste y traslado, con quién lo registró. No se editan ni se borran."
-      acciones={<Button size="sm" variant="outline" className="h-10 rounded-xl" onClick={() => void descargarExcel("Movimientos de inventario", [{ nombre: "Movimientos", filas: lista.map((m) => ({ Fecha: fechaCorta(m.fecha), Sede: nombreSede(m.sucursalId), Tipo: m.tipo, Producto: m.producto, Lote: m.lote, Vence: m.vence ? fechaCorta(m.vence) : "", Cantidad: m.cantidad, Proveedor: m.proveedor ?? "", Factura: m.factura ?? "", "Costo unitario": m.costoUnitario ?? "", Paciente: m.paciente ?? "", Motivo: m.motivo ?? "", "Registró": m.por })) }])}><FileSpreadsheet className="size-4" /> Excel</Button>}>
+    <Seccion icon={History} titulo={titulo} sub={sub}
+      acciones={<div className="flex flex-wrap gap-2">{accion}<Button size="sm" variant="outline" className="h-10 rounded-xl" onClick={() => void descargarExcel("Movimientos de inventario", [{ nombre: "Movimientos", filas: lista.map((m) => ({ Fecha: fechaCorta(m.fecha), Sede: nombreSede(m.sucursalId), Tipo: m.tipo, Producto: m.producto, Lote: m.lote, Vence: m.vence ? fechaCorta(m.vence) : "", Cantidad: m.cantidad, Proveedor: m.proveedor ?? "", Factura: m.factura ?? "", "Costo unitario": m.costoUnitario ?? "", Paciente: m.paciente ?? "", Motivo: m.motivo ?? "", "Fabricación": m.fabricacion ?? "", "Orden de compra": m.ordenCompra ?? "", Ubicación: m.ubicacion ?? "", "Registró": m.por })) }])}><FileSpreadsheet className="size-4" /> Excel</Button></div>}>
       <div className="mb-4 grid gap-2 sm:grid-cols-4">
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Producto, lote, paciente, factura…" className={inp} />
-        <select value={tipo} onChange={(e) => setTipo(e.target.value as TipoMovInv | "")} className={inp}><option value="">Todos los tipos</option>{(["Entrada", "Salida", "Consumo", "Ajuste", "Baja", "Traslado salida", "Traslado entrada"] as TipoMovInv[]).map((t) => <option key={t}>{t}</option>)}</select>
+        <select value={tipo} onChange={(e) => setTipo(e.target.value as TipoMovInv | "")} className={inp}><option value="">Todos los tipos</option>{(tipos ?? TIPOS_MOV).map((t) => <option key={t}>{t}</option>)}</select>
         <input type="date" value={desde} onChange={(e) => setDesde(e.target.value)} className={inp} aria-label="Desde" />
         <input type="date" value={hasta} onChange={(e) => setHasta(e.target.value)} className={inp} aria-label="Hasta" />
       </div>
@@ -248,15 +299,21 @@ function Movimientos({ movs, nombreSede }: { movs: MovimientoInv[]; nombreSede: 
   );
 }
 
-function FormMovimiento({ inicial, productos, movs, proveedores, sedes, sede, principal, turnos, user, onCerrar, onGuardar }: { inicial: { tipo: TipoMovInv; productoId?: string }; productos: ProductoInv[]; movs: MovimientoInv[]; proveedores: ProveedorInv[]; sedes: { id: string; nombre: string }[]; sede: string; principal: string; turnos: Turno[]; user: SessionUser; onCerrar: () => void; onGuardar: (n: MovimientoInv[], texto: string) => void }) {
+function FormMovimiento({ estados, inicial, productos, movs, proveedores, sedes, sede, principal, turnos, user, onCerrar, onGuardar }: { estados: EstadoLoteFila[]; inicial: { tipo: TipoMovInv; productoId?: string }; productos: ProductoInv[]; movs: MovimientoInv[]; proveedores: ProveedorInv[]; sedes: { id: string; nombre: string }[]; sede: string; principal: string; turnos: Turno[]; user: SessionUser; onCerrar: () => void; onGuardar: (n: MovimientoInv[], texto: string) => void }) {
   const pacientes = usePacientesClinica(turnos);
-  const [f, setF] = useState({ tipo: inicial.tipo === "Traslado entrada" ? "Traslado salida" as TipoMovInv : inicial.tipo, productoId: inicial.productoId ?? "", sedeId: sede, lote: "", vence: "", cantidad: "", proveedor: "", factura: "", costo: "", pacienteId: "", motivo: "", destino: sedes.find((s) => s.id !== sede)?.id ?? "", fecha: hoy(), signoAjuste: "-" as "+" | "-" });
+  const [f, setF] = useState({ tipo: inicial.tipo === "Traslado entrada" ? "Traslado salida" as TipoMovInv : inicial.tipo, productoId: inicial.productoId ?? "", sedeId: sede, lote: "", vence: "", cantidad: "", proveedor: "", factura: "", costo: "", pacienteId: "", motivo: "", destino: sedes.find((s) => s.id !== sede)?.id ?? "", fecha: hoy(), signoAjuste: "-" as "+" | "-", fabricacion: "", ordenCompra: "", ubicacion: "", noAplica: false, sinVence: "" });
   const [qProd, setQProd] = useState("");
   const [qPac, setQPac] = useState("");
   const prod = productos.find((p) => p.id === f.productoId);
-  const lotes = prod ? lotesDe(movs, prod.id, f.sedeId, principal).filter((l) => l.cantidad > 0) : [];
+  const lotes = prod ? lotesDe(movs, prod.id, f.sedeId, principal).filter((l) => l.cantidad > 0).map((l) => ({ ...l, estado: estadoDeLote(estados, prod.id, f.sedeId, l.lote) as EstadoLote })) : [];
   const esSalida = SALIDAS.includes(f.tipo) || (f.tipo === "Ajuste" && f.signoAjuste === "-");
-  const loteSel = lotes.find((l) => l.lote === f.lote);
+  const esEntrada = f.tipo === "Entrada" || (f.tipo === "Ajuste" && f.signoAjuste === "+");
+  // FEFO: para dispensar, consumir o trasladar se propone el lote utilizable que vence primero
+  const usoFEFO = f.tipo === "Salida" || f.tipo === "Consumo" || f.tipo === "Traslado salida";
+  const fefo = sugerirFEFO(lotes, hoyBogota(), 0, Number(f.cantidad) || 0);
+  const excluido = new Map(fefo.excluidos.map((x) => [x.lote, x.motivo]));
+  const loteElegido = f.lote || (usoFEFO ? fefo.sugerido?.lote ?? "" : "");
+  const loteSel = lotes.find((l) => l.lote === loteElegido);
   const pac = pacientes.find((p) => p.id === f.pacienteId);
 
   const enviar = (e: FormEvent) => {
@@ -264,20 +321,24 @@ function FormMovimiento({ inicial, productos, movs, proveedores, sedes, sede, pr
     const cant = Number(f.cantidad);
     if (!prod) return void toast.error("Elija el producto.");
     if (!(cant > 0)) return void toast.error("Indique una cantidad mayor que cero.");
-    if (f.tipo === "Entrada" || (f.tipo === "Ajuste" && f.signoAjuste === "+")) {
+    if (esEntrada) {
       if (!f.lote.trim()) return void toast.error("Indique el lote (si no tiene, escriba «SIN LOTE»).");
-      if (prod.categoria === "Medicamento" && !f.vence) return void toast.error("Los medicamentos se registran con su fecha de vencimiento.");
+      const sinDato = f.lote.trim().toUpperCase() === "SIN LOTE" || !f.vence || f.noAplica;
+      if (prod.categoria === "Medicamento" && sinDato && f.sinVence.trim().length < 10) return void toast.error("Los medicamentos llevan lote y vencimiento. Si de verdad no aplica, marque «No aplica» y escriba la justificación (mínimo 10 caracteres).");
+      if (f.fabricacion && f.vence && f.fabricacion > f.vence) return void toast.error("La fecha de fabricación no puede ser posterior al vencimiento.");
       if (f.vence && f.vence < hoy() && f.tipo === "Entrada") return void toast.error("Ese lote ya está vencido: no se puede ingresar.");
     } else {
       if (!loteSel) return void toast.error("Elija el lote del que sale.");
       if (cant > loteSel.cantidad) return void toast.error(`Ese lote solo tiene ${fmt(loteSel.cantidad)}.`);
-      if ((f.tipo === "Salida" || f.tipo === "Consumo") && diasHasta(loteSel.vence) < 0) return void toast.error("Ese lote está vencido: regístrelo como baja, no como consumo.");
+      if (usoFEFO && diasHasta(loteSel.vence) < 0) return void toast.error("Ese lote está vencido: no se puede dispensar ni usar. Regístrelo como baja o solicite el cambio al proveedor.");
+      if (usoFEFO && loteSel.estado !== "Disponible") return void toast.error(`Ese lote está en «${loteSel.estado}»: no se puede dispensar ni usar.`);
     }
     if (f.tipo === "Consumo" && !pac) return void toast.error("Indique el paciente al que se le usó.");
     if ((f.tipo === "Baja" || f.tipo === "Ajuste") && !f.motivo.trim()) return void toast.error("Escriba el motivo.");
     if (f.tipo === "Traslado salida" && (!f.destino || f.destino === f.sedeId)) return void toast.error("Elija la sede de destino.");
-    const base = { productoId: prod.id, producto: prod.nombre, fecha: f.fecha, por: user.nombre, lote: (f.tipo === "Entrada" || (f.tipo === "Ajuste" && f.signoAjuste === "+") ? f.lote.trim().toUpperCase() : loteSel!.lote) };
-    const vence = f.tipo === "Entrada" || (f.tipo === "Ajuste" && f.signoAjuste === "+") ? f.vence || undefined : loteSel?.vence;
+    const base = { productoId: prod.id, producto: prod.nombre, fecha: f.fecha, por: user.nombre, lote: (esEntrada ? f.lote.trim().toUpperCase() : loteSel!.lote) };
+    const vence = esEntrada ? (f.noAplica ? undefined : f.vence || undefined) : loteSel?.vence;
+    const extraEntrada = esEntrada ? { fabricacion: f.fabricacion || undefined, ordenCompra: f.ordenCompra.trim() || undefined, ubicacion: f.ubicacion.trim() || prod.ubicacion || undefined, sinVence: f.sinVence.trim() || undefined } : {};
     const limpiar = (x: Record<string, unknown>) => JSON.parse(JSON.stringify(x)) as MovimientoInv;
     if (f.tipo === "Traslado salida") {
       const t = `tr-${nuevoId()}`;
@@ -289,7 +350,7 @@ function FormMovimiento({ inicial, productos, movs, proveedores, sedes, sede, pr
     }
     const cantidad = esSalida ? -cant : cant;
     onGuardar([limpiar({
-      id: `inv-${nuevoId()}`, ...base, vence, sucursalId: f.sedeId, tipo: f.tipo, cantidad,
+      id: `inv-${nuevoId()}`, ...base, ...extraEntrada, vence, sucursalId: f.sedeId, tipo: f.tipo, cantidad,
       proveedor: f.tipo === "Entrada" ? f.proveedor || undefined : undefined, factura: f.tipo === "Entrada" ? f.factura.trim() || undefined : undefined,
       costoUnitario: f.tipo === "Entrada" && Number(f.costo) > 0 ? Number(f.costo) : undefined,
       pacienteId: f.tipo === "Consumo" ? pac?.id : undefined, paciente: f.tipo === "Consumo" ? pac?.nombre : undefined, motivo: f.motivo.trim() || undefined,
@@ -309,9 +370,9 @@ function FormMovimiento({ inicial, productos, movs, proveedores, sedes, sede, pr
             <div className="flex items-center justify-between rounded-xl bg-secondary/60 px-3.5 py-2.5 text-sm dark:bg-white/5"><span><b>{prod.nombre}</b> <span className="text-muted-foreground">· {prod.unidad}</span></span><button type="button" onClick={() => setF({ ...f, productoId: "", lote: "" })} className="text-xs font-semibold text-[rgb(var(--acc))]">Cambiar</button></div>
           ) : (
             <div>
-              <input autoFocus value={qProd} onChange={(e) => setQProd(e.target.value)} placeholder="Escriba para buscar…" className={inp} />
+              <input autoFocus value={qProd} onChange={(e) => setQProd(e.target.value)} placeholder="Desde 3 letras: nombre, principio activo, CUM, código de barras…" className={inp} />
               <div className="mt-1 max-h-48 overflow-y-auto rounded-xl ring-1 ring-border/70 dark:ring-white/10">
-                {productos.filter((p) => norm(`${p.nombre} ${p.codigo ?? ""}`).includes(norm(qProd))).slice(0, 30).map((p) => <button key={p.id} type="button" onClick={() => setF({ ...f, productoId: p.id, lote: "" })} className="block w-full px-3.5 py-2 text-left text-sm hover:bg-secondary">{p.nombre} <span className="text-muted-foreground">· {p.categoria}</span></button>)}
+                {productos.filter((p) => qProd.trim().length < 3 || norm(textoProducto(p)).includes(norm(qProd))).slice(0, 30).map((p) => <button key={p.id} type="button" onClick={() => setF({ ...f, productoId: p.id, lote: "" })} className="block w-full px-3.5 py-2 text-left text-sm hover:bg-secondary">{p.nombre} <span className="text-muted-foreground">· {[p.principioActivo, p.concentracion, p.categoria].filter(Boolean).join(" · ")}</span></button>)}
                 {!productos.length && <p className="px-3.5 py-3 text-sm text-muted-foreground">Primero cargue los productos en la pestaña Productos.</p>}
               </div>
             </div>
@@ -323,21 +384,31 @@ function FormMovimiento({ inicial, productos, movs, proveedores, sedes, sede, pr
             <div className="grid gap-3 sm:grid-cols-3">
               {esSalida ? (
                 <Campo label="Lote" className="sm:col-span-2">
-                  <select value={f.lote} onChange={(e) => setF({ ...f, lote: e.target.value })} className={inp}>
-                    <option value="">{lotes.length ? "Elegir lote (primero el que vence antes)…" : "Sin existencias en esta sede"}</option>
-                    {lotes.map((l) => <option key={l.lote} value={l.lote}>{l.lote} · {fmt(l.cantidad)} disponibles{l.vence ? ` · vence ${fechaCorta(l.vence)}${diasHasta(l.vence) < 0 ? " (VENCIDO)" : ""}` : ""}</option>)}
+                  <select value={loteElegido} onChange={(e) => setF({ ...f, lote: e.target.value })} className={inp}>
+                    <option value="">{lotes.length ? (usoFEFO ? "Ningún lote se puede dispensar" : "Elegir lote…") : "Sin existencias en esta sede"}</option>
+                    {lotes.map((l) => <option key={l.lote} value={l.lote} disabled={usoFEFO && excluido.has(l.lote)}>{l.lote} · {fmt(l.cantidad)} disponibles{l.vence ? ` · vence ${fechaCorta(l.vence)}` : ""}{excluido.has(l.lote) ? ` · ${excluido.get(l.lote)}` : ""}{usoFEFO && fefo.sugerido?.lote === l.lote ? " · sugerido (vence primero)" : ""}</option>)}
                   </select>
+                  {usoFEFO && loteSel && fefo.sugerido && loteSel.lote !== fefo.sugerido.lote && <p className="mt-1 text-xs text-amber-700">El lote {fefo.sugerido.lote} vence antes: se recomienda dispensar ese primero.</p>}
                 </Campo>
               ) : (
                 <>
                   <Campo label="Lote"><input value={f.lote} onChange={(e) => setF({ ...f, lote: e.target.value })} placeholder="Ej.: L2311A" className={inp} /></Campo>
-                  <Campo label={`Vence${prod.categoria === "Medicamento" ? " *" : ""}`}><input type="date" value={f.vence} onChange={(e) => setF({ ...f, vence: e.target.value })} className={inp} /></Campo>
+                  <Campo label={`Vence${prod.categoria === "Medicamento" ? " *" : ""}`}><input type="date" disabled={f.noAplica} value={f.noAplica ? "" : f.vence} onChange={(e) => setF({ ...f, vence: e.target.value })} className={inp} /></Campo>
                 </>
               )}
               <Campo label={`Cantidad (${prod.unidad.toLowerCase()})`}><input type="number" min={0} step="any" value={f.cantidad} onChange={(e) => setF({ ...f, cantidad: e.target.value })} className={inp} /></Campo>
             </div>
+            {esEntrada && (
+              <div className="space-y-2">
+                <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f.noAplica} onChange={(e) => setF({ ...f, noAplica: e.target.checked })} className="size-4 accent-[#1E3A8A]" /> No aplica fecha de vencimiento</label>
+                {(f.noAplica || (prod.categoria === "Medicamento" && f.lote.trim().toUpperCase() === "SIN LOTE")) && <Campo label="Justificación *"><input value={f.sinVence} onChange={(e) => setF({ ...f, sinVence: e.target.value })} placeholder="Por qué este producto no tiene lote o vencimiento" className={inp} /></Campo>}
+              </div>
+            )}
             {f.tipo === "Entrada" && (
               <div className="grid gap-3 sm:grid-cols-3">
+                <Campo label="Fabricación"><input type="date" max={hoy()} value={f.fabricacion} onChange={(e) => setF({ ...f, fabricacion: e.target.value })} className={inp} /></Campo>
+                <Campo label="Orden de compra"><input value={f.ordenCompra} onChange={(e) => setF({ ...f, ordenCompra: e.target.value })} className={inp} /></Campo>
+                <Campo label="Ubicación"><input value={f.ubicacion} onChange={(e) => setF({ ...f, ubicacion: e.target.value })} placeholder={prod.ubicacion ?? "Estante, nevera…"} className={inp} /></Campo>
                 <Campo label="Proveedor"><select value={f.proveedor} onChange={(e) => setF({ ...f, proveedor: e.target.value })} className={inp}><option value="">—</option>{proveedores.map((p) => <option key={p.id} value={p.nombre}>{p.nombre}</option>)}</select></Campo>
                 <Campo label="N.º de factura"><input value={f.factura} onChange={(e) => setF({ ...f, factura: e.target.value })} className={inp} /></Campo>
                 <Campo label="Costo unitario ($)"><input type="number" min={0} value={f.costo} onChange={(e) => setF({ ...f, costo: e.target.value })} className={inp} /></Campo>
@@ -396,9 +467,11 @@ function FormProducto({ inicial, productos, user, onCerrar, onGuardar }: { inici
     if (!f.nombre.trim()) return void toast.error("Escriba el nombre.");
     if (productos.some((p) => p.id !== f.id && norm(p.nombre) === norm(f.nombre) && (p.presentacion ?? "") === (f.presentacion ?? ""))) return void toast.error("Ya existe un producto con ese nombre y presentación.");
     if (f.codigo && productos.some((p) => p.id !== f.id && p.codigo && p.codigo === f.codigo)) return void toast.error("Ese código ya es de otro producto.");
+    if (f.codigoBarras && productos.some((p) => p.id !== f.id && p.codigoBarras === f.codigoBarras)) return void toast.error("Ese código de barras ya es de otro producto.");
+    if (f.maximo !== undefined && f.maximo > 0 && f.maximo < f.minimo) return void toast.error("El máximo no puede ser menor que el mínimo.");
     onGuardar(JSON.parse(JSON.stringify({ ...f, nombre: f.nombre.trim(), minimo: Math.max(0, Number(f.minimo) || 0) })) as ProductoInv);
   };
-  const t = (k: keyof ProductoInv, l: string, ph = "") => <Campo label={l}><input value={String(f[k] ?? "")} onChange={(e) => setF({ ...f, [k]: e.target.value || undefined })} placeholder={ph} className={inp} /></Campo>;
+  const t = (k: keyof ProductoInv, l: string, ph = "", lista?: string) => <Campo label={l}><input value={String(f[k] ?? "")} list={lista} onChange={(e) => setF({ ...f, [k]: e.target.value || undefined })} placeholder={ph} className={inp} /></Campo>;
   return (
     <Modal titulo={inicial ? `Producto · ${inicial.nombre}` : "Nuevo producto"} onCerrar={onCerrar} ancho="max-w-2xl">
       <form onSubmit={enviar} className="space-y-4">
@@ -406,10 +479,26 @@ function FormProducto({ inicial, productos, user, onCerrar, onGuardar }: { inici
           <Campo label="Nombre *" className="sm:col-span-2"><input autoFocus value={f.nombre} onChange={(e) => setF({ ...f, nombre: e.target.value })} placeholder="Ej.: Losartán 50 mg tabletas" className={inp} /></Campo>
           <Campo label="Categoría"><select value={f.categoria} onChange={(e) => setF({ ...f, categoria: e.target.value as ProductoInv["categoria"] })} className={inp}>{CATEGORIAS_INV.map((c) => <option key={c}>{c}</option>)}</select></Campo>
           <Campo label="Unidad de manejo"><select value={f.unidad} onChange={(e) => setF({ ...f, unidad: e.target.value })} className={inp}>{UNIDADES_INV.map((c) => <option key={c}>{c}</option>)}</select></Campo>
+          {t("principioActivo", "Principio activo", "Losartán potásico")}
+          {t("nombreGenerico", "Nombre genérico")}
+          {t("concentracion", "Concentración", "50 mg")}
+          {t("formaFarmaceutica", "Forma farmacéutica", "Tableta", "inv-formas")}
           {t("presentacion", "Presentación", "Caja x 30")}
-          {t("codigo", "Código interno o de barras")}
-          {t("registroInvima", "Registro INVIMA")}
+          {t("cantidadEmpaque", "Cantidad por empaque", "30")}
+          {t("codigo", "Código interno")}
+          {t("codigoBarras", "Código de barras")}
+          {t("registroInvima", "Registro sanitario INVIMA")}
+          {t("cum", "CUM o IUM")}
+          {t("estadoRegulatorio", "Estado del registro", "Vigente", "inv-regulatorio")}
+          {t("fabricante", "Fabricante o laboratorio")}
+          {t("proveedorHabitual", "Proveedor habitual")}
+          {t("almacenamiento", "Condición de almacenamiento", "Ambiente (15 a 30 °C)", "inv-almac")}
+          {t("ubicacion", "Ubicación en bodega", "Estante A2, nevera 1…")}
           <Campo label="Existencia mínima por sede"><input type="number" min={0} step="any" value={f.minimo} onChange={(e) => setF({ ...f, minimo: Number(e.target.value) })} className={inp} /></Campo>
+          <Campo label="Existencia máxima por sede"><input type="number" min={0} step="any" value={f.maximo ?? ""} onChange={(e) => setF({ ...f, maximo: Number(e.target.value) || undefined })} className={inp} /></Campo>
+          <datalist id="inv-formas">{["Tableta", "Tableta recubierta", "Cápsula", "Solución oral", "Suspensión", "Solución inyectable", "Polvo para inyección", "Crema", "Ungüento", "Gel", "Parche", "Inhalador", "Gotas"].map((x) => <option key={x} value={x} />)}</datalist>
+          <datalist id="inv-regulatorio">{["Vigente", "En trámite de renovación", "Vencido", "Suspendido", "Cancelado", "No requiere"].map((x) => <option key={x} value={x} />)}</datalist>
+          <datalist id="inv-almac">{["Ambiente (15 a 30 °C)", "Refrigerado (2 a 8 °C)", "Congelado", "Proteger de la luz", "Control especial bajo llave"].map((x) => <option key={x} value={x} />)}</datalist>
           <Campo label="Costo unitario de referencia ($)"><input type="number" min={0} value={f.costo ?? ""} onChange={(e) => setF({ ...f, costo: Number(e.target.value) || undefined })} className={inp} /></Campo>
         </div>
         <div className="flex flex-wrap gap-4 text-sm">
@@ -428,13 +517,15 @@ function Proveedores({ proveedores, setProveedores, soloLectura, log }: { provee
     <Seccion icon={Truck} titulo="Proveedores" sub="Droguerías y distribuidores a los que se compra" acciones={!soloLectura ? <Button className="h-10 rounded-xl" onClick={() => setEd({ id: `prv-${nuevoId()}`, nombre: "", activo: true })}><Plus className="size-4" /> Nuevo proveedor</Button> : undefined}>
       {proveedores.length === 0 ? <Vacio icon={Truck} texto="Todavía no hay proveedores cargados." /> : (
         <ul className="divide-y divide-border/60 text-sm dark:divide-white/10">
-          {proveedores.map((p) => <li key={p.id} className={`flex flex-wrap items-center gap-3 py-2.5 ${p.activo ? "" : "opacity-50"}`}><span className="min-w-0 flex-1"><b>{p.nombre}</b> <span className="text-muted-foreground">{[p.nit && `NIT ${p.nit}`, p.contacto, p.telefono, p.email].filter(Boolean).join(" · ")}</span></span>{!soloLectura && <Button size="sm" variant="outline" className="rounded-lg" onClick={() => setEd(p)}><Pencil className="size-3.5" /> Editar</Button>}</li>)}
+          {proveedores.map((p) => <li key={p.id} className={`flex flex-wrap items-center gap-3 py-2.5 ${p.activo ? "" : "opacity-50"}`}><span className="min-w-0 flex-1"><b>{p.nombre}</b> <span className="text-muted-foreground">{[p.nit && `NIT ${p.nit}`, p.contacto, p.telefono, p.email, p.ciudad].filter(Boolean).join(" · ")}</span>{p.condicionesDevolucion && <span className="block text-xs text-muted-foreground">Devoluciones: {p.condicionesDevolucion}</span>}</span>{!soloLectura && <Button size="sm" variant="outline" className="rounded-lg" onClick={() => setEd(p)}><Pencil className="size-3.5" /> Editar</Button>}</li>)}
         </ul>
       )}
       {ed && (
-        <Modal titulo={ed.nombre ? `Proveedor · ${ed.nombre}` : "Nuevo proveedor"} onCerrar={() => setEd(null)} ancho="max-w-lg">
+        <Modal titulo={ed.nombre ? `Proveedor · ${ed.nombre}` : "Nuevo proveedor"} onCerrar={() => setEd(null)} ancho="max-w-2xl">
           <form onSubmit={(e) => { e.preventDefault(); if (!ed.nombre.trim()) return void toast.error("Escriba el nombre."); const existe = proveedores.some((x) => x.id === ed.id); setProveedores((l) => (existe ? l.map((x) => (x.id === ed.id ? ed : x)) : [...l, ed])); log(existe ? "Proveedor actualizado" : "Proveedor creado", ed.nombre); setEd(null); }} className="space-y-3">
-            {(["nombre", "nit", "contacto", "telefono", "email"] as const).map((k) => <Campo key={k} label={{ nombre: "Razón social *", nit: "NIT", contacto: "Persona de contacto", telefono: "Teléfono", email: "Correo" }[k]}><input value={ed[k] ?? ""} onChange={(e) => setEd({ ...ed, [k]: e.target.value })} className={inp} /></Campo>)}
+            <div className="grid gap-3 sm:grid-cols-2">{(["nombre", "nit", "contacto", "telefono", "email", "direccion", "ciudad", "tiempoRespuesta"] as const).map((k) => <Campo key={k} label={{ nombre: "Razón social *", nit: "NIT", contacto: "Persona de contacto", telefono: "Teléfono", email: "Correo", direccion: "Dirección", ciudad: "Ciudad", tiempoRespuesta: "Tiempo de respuesta a devoluciones" }[k]}><input value={ed[k] ?? ""} onChange={(e) => setEd({ ...ed, [k]: e.target.value })} className={inp} /></Campo>)}</div>
+            <Campo label="Condiciones de cambio y devolución"><textarea value={ed.condicionesDevolucion ?? ""} onChange={(e) => setEd({ ...ed, condicionesDevolucion: e.target.value })} placeholder="Ej.: acepta cambio con 90 días o más antes del vencimiento" className={`${inp} h-20 py-2`} /></Campo>
+            <Campo label="Observaciones"><input value={ed.observaciones ?? ""} onChange={(e) => setEd({ ...ed, observaciones: e.target.value })} className={inp} /></Campo>
             <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={ed.activo} onChange={(e) => setEd({ ...ed, activo: e.target.checked })} className="size-4 accent-[#1E3A8A]" /> Activo</label>
             <div className="flex justify-end gap-2"><Button type="button" variant="ghost" className="rounded-xl" onClick={() => setEd(null)}>Cancelar</Button><Button type="submit" className="rounded-xl"><Check className="size-4" /> Guardar</Button></div>
           </form>

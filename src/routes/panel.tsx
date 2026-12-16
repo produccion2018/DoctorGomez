@@ -72,6 +72,10 @@ const MODULO_TAB: Partial<Record<string, Tab>> = {
   Auditoría: "auditoria",
   Permisos: "permisos",
   "Sitio web": "sitio",
+  // Módulos que viven dentro de otra pestaña (van al final para no cambiar el módulo principal de cada pestaña)
+  "Copagos y cuotas moderadoras": "finanzas",
+  "Autorización financiera": "finanzas",
+  "Dirección técnica de farmacia": "inventario",
 };
 
 const SEED_TURNOS: Turno[] = [];
@@ -143,6 +147,7 @@ const GRUPOS_NAV: { grupo: string; items: ItemNav[] }[] = [
         tono: "text-emerald-300",
         sub: [
           { id: "cobros", label: "Cobros a pacientes" },
+          { id: "copagos", label: "Copagos y cuotas" },
           { id: "caja", label: "Control de caja" },
           { id: "resumen", label: "Resumen financiero" },
         ],
@@ -371,8 +376,17 @@ function Panel() {
   const tabVisible: Tab = permitido(tab) ? (tab === "padron" ? "historia" : tab) : inicioArea;
   const moduloDe = (t: Tab) => Object.entries(MODULO_TAB).find(([, x]) => x === t)?.[0] ?? "";
   const soloLectura = (t: Tab) => esEnf && nivelEnf(moduloDe(t)) === "ver";
+  // Quien tiene Copagos pero no Finanzas (p. ej. recepción) ve solo la pantalla de copagos dentro de Pagos y caja
+  const conFinanzas = !esEnf || nivelEnf("Finanzas") !== "ninguno";
+  const conCopagos = !esEnf || nivelEnf("Copagos y cuotas moderadoras") !== "ninguno";
+  const soloCopagos = !conFinanzas && conCopagos;
   const gruposVisibles = esEnf
-    ? [{ grupo: areaUsuario, items: GRUPOS_NAV.flatMap((g) => g.items).filter((i) => TABS_ENF.includes(i.id)) }]
+    ? [{
+        grupo: areaUsuario,
+        items: GRUPOS_NAV.flatMap((g) => g.items).filter((i) => TABS_ENF.includes(i.id)).map((i) =>
+          i.id === "finanzas" && i.sub ? { ...i, sub: i.sub.filter((s) => (s.id === "copagos" ? conCopagos : conFinanzas)) } : i,
+        ),
+      }]
     : GRUPOS_NAV;
 
   const log: LogFn = (accion, detalle = "") => setAudit(auditar(user.nombre, accion, detalle));
@@ -816,7 +830,7 @@ function Panel() {
         {tabVisible === "automatizaciones" && <AutomatizacionesTab log={log} turnos={turnos} irA={irTab} />}
         {tabVisible === "horarios" && <HorariosTab key={horarioSel ?? "h"} user={user} log={log} puedeEditarOtros={!soloLectura("horarios")} inicial={horarioSel} />}
         {tabVisible === "pacientes" && <PacientesTab user={user} log={log} turnos={turnos} />}
-        {tabVisible === "finanzas" && <FinanzasTab movs={movs} setMovs={setMovs} log={log} turnos={turnosSede} user={user} vista={finVista} setVista={setFinVista} />}
+        {tabVisible === "finanzas" && <FinanzasTab movs={movs} setMovs={setMovs} log={log} turnos={turnosSede} user={user} vista={finVista} setVista={setFinVista} soloCopagos={soloCopagos} />}
         {tabVisible === "permisos" && <PermisosTab permisos={permisos} setPermisos={setPermisos} log={log} user={user} />}
         {tabVisible === "asistente" && <AsistenteTab turnos={turnos} movs={movs} permisos={permisos} audit={audit} log={log} user={user} />}
         {tabVisible === "auditoria" && <AuditoriaTab audit={audit} log={log} />}
