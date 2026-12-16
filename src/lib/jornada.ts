@@ -6,6 +6,8 @@
 export const ZONA_JORNADA = "America/Bogota";
 export const COL_JORNADAS = "gb_jornadas";
 export const COL_JORNADA_CONF = "gb_jornada_conf";
+/** Alertas de llegada tarde: una por persona y día. Solo los titulares (o quien ellos autoricen) las pueden borrar. */
+export const COL_ALERTAS_JORNADA = "gb_jornada_alertas";
 
 /** Un día de trabajo de una persona. Las horas las pone el servidor; la persona no las puede editar. */
 export type Jornada = {
@@ -30,8 +32,20 @@ export type Correccion = { fecha: string; por: string; motivo: string; antes: Pa
 
 /** Horario de entrada por día de la semana. Clave: 0 = domingo … 6 = sábado. Vacío = no trabaja ese día. */
 export type HorarioPersona = { id: string; personaId: string; nombre: string; dias: Record<string, string>; desde: string; actualizado?: string; por?: string };
-export type ConfigJornada = { id: "config"; tolerancia: number; umbralTardanzas: number };
-export const CONFIG_JORNADA_BASE: ConfigJornada = { id: "config", tolerancia: 15, umbralTardanzas: 3 };
+/**
+ * Reglas generales. Quien no tiene horario propio entra a la hora por defecto (8:00) en los días por defecto (lunes a viernes),
+ * contando desde «desde» (el día en que empezó el control de jornada).
+ */
+export type ConfigJornada = { id: "config"; tolerancia: number; umbralTardanzas: number; entradaBase: string; diasBase: string[]; desde?: string };
+export const CONFIG_JORNADA_BASE: ConfigJornada = { id: "config", tolerancia: 15, umbralTardanzas: 3, entradaBase: "08:00", diasBase: ["1", "2", "3", "4", "5"] };
+/** Alerta de llegada tarde (se crea sola al iniciar la jornada pasada la tolerancia). */
+export type AlertaJornada = {
+  id: string; personaId: string; nombre: string; area?: string; fecha: string;
+  /** Hora de entrada que le tocaba (HH:MM) y hora real de llegada (ISO, del servidor). */
+  entrada: string; llegada: string; minutos: number; tolerancia: number; creada: string;
+  /** "marcación" (botón de la persona) o "corrección" (cargada por RR. HH.). */
+  origen: "marcación" | "corrección";
+};
 export const DIAS_SEMANA = ["Domingo", "Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado"];
 /** Una jornada abierta por más de estas horas se da por «sin cierre» y ya no se puede finalizar desde el botón. */
 export const HORAS_MAX_ABIERTA = 16;
@@ -60,7 +74,12 @@ export const horaValida = (hhmm: string) => {
 /** Id de la jornada: una por persona y día. */
 export const idJornada = (personaId: string, fecha: string) => `${personaId}|${fecha}`;
 /** Hora de entrada que le toca a la persona ese día ("" si no trabaja). */
-export const entradaDe = (h: HorarioPersona | undefined, fecha: string) => (h && fecha >= (h.desde || "")) ? (h.dias[String(diaSemana(fecha))] ?? "").trim() : "";
+export function entradaDe(h: HorarioPersona | undefined, fecha: string, conf?: Pick<ConfigJornada, "entradaBase" | "diasBase" | "desde">): string {
+  if (h && fecha >= (h.desde || "")) return (h.dias[String(diaSemana(fecha))] ?? "").trim();
+  // Sin horario propio: la entrada general (8:00 de lunes a viernes, salvo que RR. HH. la cambie)
+  if (conf?.entradaBase && conf.desde && fecha >= conf.desde && (conf.diasBase ?? []).includes(String(diaSemana(fecha)))) return conf.entradaBase;
+  return "";
+}
 
 /** Minutos tarde respecto de la entrada (0 si llegó a tiempo o antes). Se cuenta tardanza solo pasada la tolerancia. */
 export function minutosTarde(inicio: string, entrada: string) {
@@ -107,12 +126,13 @@ export type DiaPersona = { fecha: string; entrada: string; jornada: Jornada | nu
  * Ausencia = día laboral (con hora de entrada) ya terminado sin inicio de jornada ni justificación.
  * Los festivos de Colombia no cuentan como ausencia si no se trabajó.
  */
-export function diasDePersona(p: { id: string }, horario: HorarioPersona | undefined, jornadas: Jornada[], desde: string, hasta: string, conf: ConfigJornada, ahora: Date, festivos: string[] = []): DiaPersona[] {
+export function diasDePersona(p: { id: string; desde?: string }, horario: HorarioPersona | undefined, jornadas: Jornada[], desde: string, hasta: string, conf: ConfigJornada, ahora: Date, festivos: string[] = []): DiaPersona[] {
   const hoy = fechaCol(ahora);
   const mias = new Map(jornadas.filter((j) => j.personaId === p.id).map((j) => [j.fecha, j]));
   return diasEntre(desde, hasta > hoy ? hoy : hasta).map((fecha) => {
     const j = mias.get(fecha) ?? null;
-    const entrada = j?.entrada ?? entradaDe(horario, fecha);
+    // Antes de que la persona tuviera usuario no se le cuentan ausencias
+    const entrada = j?.entrada ?? (p.desde && fecha < p.desde ? "" : entradaDe(horario, fecha, conf));
     const tarde = j?.inicio && entrada ? minutosTarde(j.inicio, entrada) : 0;
     const trabajados = j ? minutosTrabajados(j) : 0;
     let estado: EstadoDia;
@@ -153,8 +173,16 @@ export function resumenPersona(p: { id: string; nombre: string; area?: string },
     sinCierre: dias.filter((d) => d.estado === "Sin cierre").length,
     justificadas: dias.filter((d) => d.jornada?.justificada).length,
     alerta: tard.length >= Math.max(1, conf.umbralTardanzas),
+    /** Sin horario propio: se usa la entrada general. */
     sinHorario: !horario || !Object.values(horario.dias).some((x) => horaValida(x)),
   };
+}
+
+/** ¿Llegó tarde? Devuelve los minutos de tardanza (0 si llegó dentro de la tolerancia o no tenía entrada). */
+export function tardanzaDe(inicio: string, entrada: string, tolerancia: number) {
+  if (!entrada || !horaValida(entrada)) return 0;
+  const m = minutosTarde(inicio, entrada);
+  return m > tolerancia ? m : 0;
 }
 
 /** Limpia y valida un horario que llega del panel. */

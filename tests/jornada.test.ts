@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CONFIG_JORNADA_BASE, diasDePersona, entradaDe, esTardanza, fechaCol, horaCol, minutosTarde, minutosTrabajados, normalizarDias, resumenPersona, sinCierre, type HorarioPersona, type Jornada } from "../src/lib/jornada";
+import { CONFIG_JORNADA_BASE, diasDePersona, entradaDe, tardanzaDe, esTardanza, fechaCol, horaCol, minutosTarde, minutosTrabajados, normalizarDias, resumenPersona, sinCierre, type HorarioPersona, type Jornada } from "../src/lib/jornada";
 
 // Datos ficticios. Colombia es UTC−5 todo el año: 08:00 en Bogotá = 13:00 UTC.
 const col = (fecha: string, hhmm: string) => new Date(`${fecha}T${hhmm}:00-05:00`).toISOString();
@@ -71,5 +71,21 @@ describe("control de jornada", () => {
     const sin = diasDePersona({ id: "p1" }, undefined, [], "2026-03-01", "2026-03-31", CONFIG_JORNADA_BASE, new Date(col("2026-03-20", "12:00")));
     expect(sin.every((x) => x.estado === "Libre")).toBe(true);
     expect(resumenPersona({ id: "p1", nombre: "X" }, sin, CONFIG_JORNADA_BASE, undefined).sinHorario).toBe(true);
+  });
+
+  it("entrada general de las 8:00 de lunes a viernes para quien no tiene horario propio", () => {
+    const conf = { ...CONFIG_JORNADA_BASE, desde: "2026-03-01" };
+    expect(entradaDe(undefined, "2026-03-02", conf)).toBe("08:00"); // lunes
+    expect(entradaDe(undefined, "2026-03-07", conf)).toBe(""); // sábado
+    expect(entradaDe(undefined, "2026-02-27", conf)).toBe(""); // antes de que empezara el control
+    expect(entradaDe({ ...horario, dias: { "1": "07:00" }, desde: "2026-03-01" }, "2026-03-02", conf)).toBe("07:00"); // el horario propio manda
+    const dias = diasDePersona({ id: "p2", desde: "2026-03-04" }, undefined, [], "2026-03-01", "2026-03-06", conf, new Date(col("2026-03-09", "12:00")));
+    expect(dias.filter((d) => d.estado === "Ausencia").map((d) => d.fecha)).toEqual(["2026-03-04", "2026-03-05", "2026-03-06"]); // no antes de tener usuario
+  });
+
+  it("cada llegada después de las 8:15 es una tardanza con alerta", () => {
+    expect(tardanzaDe(col("2026-03-02", "08:15"), "08:00", 15)).toBe(0);
+    expect(tardanzaDe(col("2026-03-02", "08:16"), "08:00", 15)).toBe(16);
+    expect(tardanzaDe(col("2026-03-02", "08:31"), "", 15)).toBe(0);
   });
 });

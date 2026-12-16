@@ -1824,3 +1824,69 @@ describe("titulares y control de jornada", () => {
     await J.guardarConfigJornada({ data: { tolerancia: 15, umbralTardanzas: 3 } });
   });
 });
+
+describe("alertas de llegada tarde", () => {
+  let J: typeof import("../src/lib/jornada-servidor");
+  const alerta = (id: string) => sqlCrudo(`SELECT valor FROM registros WHERE coleccion = 'gb_jornada_alertas' AND id = $1`, [id]);
+  beforeAll(async () => {
+    J = await import("../src/lib/jornada-servidor");
+    await crearUsuario("aud1", "Ana Auditoría", "personal", "Auditoría");
+    // El control rige desde el 1 de enero de 2026 (para probar días pasados con la entrada general de las 8:00)
+    await entrarComo("rrhh1");
+    await J.panelJornada({ data: { desde: "2026-01-01", hasta: "2026-01-31" } });
+    await sqlCrudo(`UPDATE registros SET valor = valor || '{"desde":"2026-01-01"}'::jsonb WHERE coleccion = 'gb_jornada_conf' AND id = 'config'`);
+  });
+
+  it("una llegada tarde crea una alerta en rojo que RR. HH. y auditoría no pueden borrar", async () => {
+    await entrarComo("rrhh1");
+    const r = await J.corregirJornada({ data: { personaId: "recep1", fecha: "2026-01-06", inicio: "08:40", fin: "16:00", motivo: "Llegada cargada a mano, sin marca" } });
+    expect(r.ok).toBe(true);
+    const a = (await alerta("recep1|2026-01-06"))[0]?.valor as { minutos: number; entrada: string; origen: string } | undefined;
+    expect(a?.entrada).toBe("08:00");
+    expect(a?.minutos).toBe(40);
+    expect(a?.origen).toBe("corrección");
+    const p = await J.panelJornada({ data: { desde: "2026-01-01", hasta: "2026-01-31" } });
+    expect(p.ok && p.alertas.some((x) => x.id === "recep1|2026-01-06")).toBe(true);
+    expect(p.ok && p.puedeBorrar).toBe(false);
+    expect((await J.borrarAlertaJornada({ data: { id: "recep1|2026-01-06", motivo: "La quiero borrar" } })).ok).toBe(false);
+    // Corregir la hora después no borra la alerta
+    await J.corregirJornada({ data: { personaId: "recep1", fecha: "2026-01-06", inicio: "08:00", fin: "16:00", motivo: "Intento de tapar la tardanza" } });
+    expect((await alerta("recep1|2026-01-06")).length).toBe(1);
+    // Ni las vías generales
+    expect((await S.aplicarCambios({ data: { coleccion: "gb_jornada_alertas", upserts: [], borrar: ["recep1|2026-01-06"] } })).ok).toBe(false);
+    await entrarComo("aud1");
+    expect((await J.borrarAlertaJornada({ data: { id: "recep1|2026-01-06", motivo: "Desde auditoría" } })).ok).toBe(false);
+    expect((await alerta("recep1|2026-01-06")).length).toBe(1);
+    await entrarComo("rrhh1");
+    expect((await J.guardarDelegadosJornada({ data: { ids: ["rrhh1"] } })).ok).toBe(false);
+  });
+
+  it("los dueños borran (con motivo y auditoría) y pueden autorizar a alguien más", async () => {
+    await entrarComo("rrhh1");
+    await J.corregirJornada({ data: { personaId: "recep1", fecha: "2026-01-07", inicio: "08:30", motivo: "Llegada cargada a mano, sin marca" } });
+    await J.corregirJornada({ data: { personaId: "enf1", fecha: "2026-01-07", inicio: "09:00", motivo: "Llegada cargada a mano, sin marca" } });
+    await entrarComo("elaine");
+    expect((await J.borrarAlertaJornada({ data: { id: "recep1|2026-01-06", motivo: "" } })).ok).toBe(false);
+    expect((await J.borrarAlertaJornada({ data: { id: "recep1|2026-01-06", motivo: "Cita médica comprobada" } })).ok).toBe(true);
+    expect((await alerta("recep1|2026-01-06")).length).toBe(0);
+    const aud = await sqlCrudo(`SELECT valor FROM registros WHERE coleccion = 'gb_audit' AND valor->>'accion' = 'Borró alerta de llegada tarde'`);
+    expect(JSON.stringify(aud)).toContain("Cita médica comprobada");
+    // Delegación: solo la hacen los dueños
+    expect((await J.guardarDelegadosJornada({ data: { ids: ["rrhh1", "alonso"] } })).ok).toBe(true);
+    await entrarComo("rrhh1");
+    const p = await J.panelJornada({ data: { desde: "2026-01-01", hasta: "2026-01-31" } });
+    expect(p.ok && p.puedeBorrar).toBe(true);
+    expect((await J.borrarAlertaJornada({ data: { id: "enf1|2026-01-07", motivo: "Autorizado por la dirección" } })).ok).toBe(true);
+    // Sus propias alertas no
+    await entrarComo("alonso");
+    await J.corregirJornada({ data: { personaId: "rrhh1", fecha: "2026-01-07", inicio: "08:50", motivo: "Llegada cargada a mano, sin marca" } });
+    await entrarComo("rrhh1");
+    expect((await J.borrarAlertaJornada({ data: { id: "rrhh1|2026-01-07", motivo: "Me la borro yo" } })).ok).toBe(false);
+    // La campana: RR. HH. la recibe; un área sin permiso no
+    expect((await J.alertasJornadaRecientes()).ok).toBe(true);
+    await entrarComo("recep1");
+    expect((await J.alertasJornadaRecientes()).ok).toBe(false);
+    await entrarComo("alonso");
+    await J.guardarDelegadosJornada({ data: { ids: [] } });
+  });
+});

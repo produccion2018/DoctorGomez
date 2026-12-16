@@ -1,7 +1,9 @@
 import { useState } from "react";
 import { createPortal } from "react-dom";
 import type { LucideIcon } from "lucide-react";
-import { Activity, ArrowRight, ArrowUpRight, Ban, Bell, Bot, CalendarCheck, CalendarDays, Check, ClipboardList, Clock, HeartPulse, KeyRound, Lock, LogIn, LogOut, Plus, Send, ShieldCheck, Stethoscope, Syringe, Wallet, Paperclip, CalendarX } from "lucide-react";
+import { useAlertasJornada } from "./jornada";
+import { horaCol } from "@/lib/jornada";
+import { Activity, Siren, ArrowRight, ArrowUpRight, Ban, Bell, Bot, CalendarCheck, CalendarDays, Check, ClipboardList, Clock, HeartPulse, KeyRound, Lock, LogIn, LogOut, Plus, Send, ShieldCheck, Stethoscope, Syringe, Wallet, Paperclip, CalendarX } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ADMINS, hora12, useDato, KEY_PACIENTES, KEY_AUT, indicacionesTexto, KEY_DOCUMENTOS, type DocumentoPaciente, KEY_CONTROLES, clasificarPresion, KEY_TRIAGE, KEY_NOTAS_ENF, type NotaEnfermeria, type Triage, type Control, isoDe, KEY_COBROS, KEY_CIERRES, pagadoDe, type Cobro, type CierreCaja, type Autorizacion, type PacientePortal, type Evento, type SessionUser } from "@/lib/auth-local";
 import { Avatar, ESTADOS, ESTADO_DOT, Estadito, Estado, FocoTurnos, Mov, SecCarpeta, Seccion, Tab, Tono, Turno, Vacio, dinero, esProcedimiento, estadoPanel, fechaCorta, fechaHora, fotoDe, generarInsights, hoy, limpiarTextoNota, nombreCorto, norm, num, usePacientesClinica, waDe } from "./comun";
@@ -24,6 +26,7 @@ export function CampanaPanel({ turnos, user, irA, abrirPac }: { turnos: Turno[];
   const [notasEnfN] = useDato<NotaEnfermeria[]>(KEY_NOTAS_ENF, []);
   const [triagesN] = useDato<Triage[]>(KEY_TRIAGE, []);
   const [docsN] = useDato<DocumentoPaciente[]>(KEY_DOCUMENTOS, []);
+  const alertasJ = useAlertasJornada(true);
 
   const ahora = Date.now();
   const nombreP = (id: string) => pacientes.find((p) => p.id === id)?.nombre ?? "Paciente";
@@ -38,6 +41,8 @@ export function CampanaPanel({ turnos, user, irA, abrirPac }: { turnos: Turno[];
     return citas.length === 0 || citas.some((t) => t.doctor === user.nombre);
   };
   const items: Notif[] = [
+    // Llegadas tarde del personal (solo RR. HH., titulares y autorizados las reciben)
+    ...alertasJ.map((a) => ({ id: `tarde-${a.id}`, titulo: "Llegada tarde", texto: `${a.nombre} llegó a las ${horaCol(a.llegada)} (entrada ${a.entrada}, ${a.minutos} min tarde) · ${fechaCorta(a.fecha)}`, icon: Siren, tono: "rojo" as Tono, tab: "rrhh" as Tab, fecha: a.llegada })),
     // Citas que pasaron su hora sin atenderse
     ...turnos
       .filter((t) => t.estado === "Vencida" && t.fecha >= ayerIso)
