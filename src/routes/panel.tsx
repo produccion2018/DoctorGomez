@@ -444,11 +444,11 @@ function Panel() {
           <span aria-hidden className="pointer-events-none absolute -bottom-8 -left-4 size-16 rounded-full bg-rose-400/30 blur-xl" />
           <span className="relative shrink-0">
             {foto ? (
-              <FotoPerfil src={foto} nombre={user.nombre} className="size-14 rounded-2xl ring-2 ring-white/60 shadow-lg" />
+              <span className="block rounded-[19px] bg-gradient-to-br from-white via-sky-100 to-cyan-300 p-[3px] shadow-[0_10px_24px_-10px_rgba(0,0,0,.65)]"><FotoPerfil src={foto} nombre={user.nombre} className="size-14 rounded-2xl" /></span>
             ) : (
               <span className="flex size-14 items-center justify-center rounded-2xl bg-white/20 text-sm font-bold ring-1 ring-white/30">{iniciales(user.nombre)}</span>
             )}
-            <span className="pn-online absolute -bottom-0.5 -right-0.5 size-3 rounded-full bg-emerald-400 ring-2 ring-blue-700" />
+            <span className="pn-online absolute -bottom-0.5 -right-0.5 size-3.5 rounded-full bg-emerald-400 ring-2 ring-white" />
           </span>
           <div className="relative min-w-0 flex-1 leading-tight">
             <p className="font-display text-[13px] font-bold leading-snug">{corto}</p>
@@ -679,7 +679,7 @@ function Panel() {
           <p className="truncate text-sm font-semibold">{titulo}</p>
           <p className="text-[11px] uppercase tracking-[0.2em] text-white/60">Gómez Bolaño · Panel</p>
         </div>
-        {foto ? <FotoPerfil src={foto} nombre={user.nombre} className="size-11 rounded-xl ring-2 ring-white/50" /> : null}
+        {foto ? <span className="block rounded-[14px] bg-gradient-to-br from-white via-sky-100 to-cyan-300 p-[2px]"><FotoPerfil src={foto} nombre={user.nombre} className="size-11 rounded-xl" /></span> : null}
       </div>
 
       {/* ───────── MENÚ LATERAL (celular) ───────── */}
@@ -723,7 +723,7 @@ function Panel() {
           <FondoEspecialidadMedico id={user.id} />
           <div className="relative flex flex-wrap items-center justify-between gap-6">
             <div className="flex items-center gap-4">
-              {foto && <FotoPerfil src={foto} nombre={user.nombre} className="size-16 rounded-2xl ring-[3px] ring-white/70 shadow-xl sm:size-24" />}
+              {foto && <span className="block shrink-0 rounded-[20px] bg-gradient-to-br from-white via-sky-100 to-cyan-300 p-1 shadow-[0_16px_36px_-12px_rgba(0,0,0,.7)]"><FotoPerfil src={foto} nombre={user.nombre} className="size-16 rounded-2xl sm:size-24" /></span>}
               <div>
                 <p className="text-sm text-deep-foreground/70 first-letter:uppercase">{fechaLarga}</p>
                 <h1 className="text-2xl font-semibold sm:text-3xl">
