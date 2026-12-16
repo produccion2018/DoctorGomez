@@ -173,7 +173,30 @@ export function fotoDe(id: string): string | null {
   return null;
 }
 /** Foto de perfil que, al tocarla, se amplía en una ventana con animación y se cierra sola. */
-export function FotoPerfil({ src, nombre, className, ampliable = true }: { src: string; nombre: string; className?: string; ampliable?: boolean }) {
+export function FotoPerfil({
+  src,
+  nombre,
+  className,
+  ampliable = true,
+  srcGrande,
+  ajuste = "object-cover object-top",
+  claseGrande = "size-[min(78vw,420px)] rounded-3xl",
+  leyenda,
+  segundos = 4.5,
+  claseBoton = "",
+}: {
+  src: string;
+  nombre: string;
+  className?: string;
+  ampliable?: boolean;
+  /** Versión en alta resolución para la vista ampliada (si no, usa la misma). */
+  srcGrande?: string;
+  ajuste?: string;
+  claseGrande?: string;
+  leyenda?: string;
+  segundos?: number;
+  claseBoton?: string;
+}) {
   const [abierta, setAbierta] = useState(false);
   const [saliendo, setSaliendo] = useState(false);
   const cerrar = useCallback(() => {
@@ -187,17 +210,17 @@ export function FotoPerfil({ src, nombre, className, ampliable = true }: { src: 
     if (!abierta) return;
     const tecla = (e: KeyboardEvent) => e.key === "Escape" && cerrar();
     window.addEventListener("keydown", tecla);
-    const sola = window.setTimeout(cerrar, 4500);
+    const sola = window.setTimeout(cerrar, segundos * 1000);
     return () => {
       window.removeEventListener("keydown", tecla);
       window.clearTimeout(sola);
     };
-  }, [abierta, cerrar]);
-  const img = <img src={src} alt={nombre} className={`object-cover object-top ${className ?? ""}`} />;
+  }, [abierta, cerrar, segundos]);
+  const img = <img src={src} alt={nombre} draggable={false} className={`${ajuste} ${className ?? ""}`} />;
   if (!ampliable) return img;
   return (
     <>
-      <button type="button" onClick={(e) => { e.stopPropagation(); setAbierta(true); }} aria-label={`Ver foto de ${nombre}`} className="group/foto relative block shrink-0 cursor-zoom-in rounded-[inherit] outline-none transition duration-300 hover:brightness-110 focus-visible:ring-2 focus-visible:ring-white active:scale-95">
+      <button type="button" onClick={(e) => { e.stopPropagation(); setAbierta(true); }} aria-label={leyenda ? `Ver en grande: ${leyenda}` : `Ver foto de ${nombre}`} className={`group/foto relative block shrink-0 cursor-zoom-in rounded-[inherit] outline-none transition duration-300 hover:brightness-110 focus-visible:ring-2 focus-visible:ring-white active:scale-95 ${claseBoton}`}>
         {img}
       </button>
       {abierta &&
@@ -205,8 +228,8 @@ export function FotoPerfil({ src, nombre, className, ampliable = true }: { src: 
           <div role="dialog" aria-modal="true" aria-label={`Foto de ${nombre}`} onClick={cerrar}
             className={`fixed inset-0 z-[200] flex cursor-zoom-out items-center justify-center bg-slate-950/70 p-6 backdrop-blur-md duration-200 ${saliendo ? "animate-out fade-out fill-mode-forwards" : "animate-in fade-in"}`}>
             <figure className={`relative flex flex-col items-center gap-3 duration-300 ${saliendo ? "animate-out zoom-out-90 fade-out fill-mode-forwards" : "animate-in zoom-in-50 fade-in ease-out"}`}>
-              <img src={src} alt={nombre} className="size-[min(78vw,420px)] rounded-3xl object-cover object-top shadow-[0_30px_80px_-20px_rgba(0,0,0,.8)] ring-4 ring-white/80" />
-              <figcaption className="rounded-full bg-white/95 px-4 py-1.5 text-sm font-semibold text-slate-900 shadow-lg">{nombre}</figcaption>
+              <img src={srcGrande ?? src} alt={nombre} className={`${claseGrande} ${ajuste} shadow-[0_30px_80px_-20px_rgba(0,0,0,.8)] ring-4 ring-white/80`} />
+              <figcaption className="rounded-full bg-white/95 px-4 py-1.5 text-sm font-semibold text-slate-900 shadow-lg">{leyenda ?? nombre}</figcaption>
               <button type="button" autoFocus onClick={cerrar} aria-label="Cerrar foto" className="absolute -right-3 -top-3 flex size-10 items-center justify-center rounded-full bg-white text-slate-900 shadow-lg outline-none focus-visible:ring-2 focus-visible:ring-sky-400">
                 <X className="size-5" />
               </button>

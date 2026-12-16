@@ -62,7 +62,7 @@ export function useReveal(dep?: unknown) {
 export function Brand({ light = false, grande = false }: { light?: boolean; grande?: boolean }) {
   return (
     <Link to="/" className="group flex items-center gap-3">
-      <span className={`flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-white shadow-[0_10px_28px_-8px_rgba(20,50,120,.75)] ring-2 ring-white transition-transform duration-500 group-hover:scale-105 ${grande ? "size-24" : "size-14"}`}>
+      <span className={`flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-white shadow-[0_10px_28px_-8px_rgba(20,50,120,.75)] ring-2 ring-white transition-transform duration-500 group-hover:scale-105 ${grande ? "size-32" : "size-14"}`}>
         <img src={logoClinica} alt="HEGO, Centro Médico de Especialidades" className="size-full object-contain" />
       </span>
       <span className="whitespace-nowrap leading-tight">

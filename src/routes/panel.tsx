@@ -11,6 +11,7 @@ import { ThemeToggle } from "@/components/theme-provider";
 import { EVT_SESION_PERDIDA, falta2fa, auditar, cerrarSesion, leerAuditoria, sesionActual, sincronizarPersonal, validarSesion, refrescarTodo, hora12, useDato, leerDato, agendaDe, horariosDelDia, proximosDias, resumenAgenda, KEY_AUT, KEY_SUCURSALES, sucursalesDe, sucursalesDePersona, type Sucursal, ahoraClinica, yaPaso, GRACIA_CITA_MIN, nombrePropio, limpiarDoc, KEY_TRIAGE, KEY_NOTAS_ENF, type NotaEnfermeria, type Triage, type NivelTriage, isoDe, type Autorizacion, type Evento, type SessionUser } from "@/lib/auth-local";
 import { DOCTORS, ESPECIALIDADES, fotoDoctor, iconoEspecialidad } from "@/data/clinic";
 import logoClinica from "@/assets/logo.png";
+import logoClinicaHD from "@/assets/logo-hd.webp";
 import { SEED_PERMISOS, nivelPersona, type Permisos } from "@/lib/permisos";
 import { HorariosTab, TurnosLectura, TurnosTab } from "@/components/panel/agenda";
 import { activarEscrituraAsistida, Avatar, CANALES, COLOR_NOTA, Campo, Estado, FocoTurnos, KEY_MENSAJES, LogFn, Mensaje, Modal, Mov, Seccion, SedeCtx, SedeVista, Tab, Tono, Turno, Vacio, VistaFact, VistaFin, FotoPerfil, abrirIA, cruceCita, diaLocal, esAreaMedica, fechaCorta, fechaLarga, fotoDe, iniciales, inp, leerVistos, nombreCorto, nombrePanelDe, norm, puede, puedeVerCanal, uid, useAgendasSede, usePacientesClinica } from "@/components/panel/comun";
@@ -419,16 +420,24 @@ function Panel() {
       <div aria-hidden className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_0%_0%,rgba(56,132,246,0.28),transparent_48%),radial-gradient(circle_at_100%_55%,rgba(244,63,94,0.12),transparent_42%),radial-gradient(circle_at_0%_100%,rgba(14,165,233,0.16),transparent_45%)]" />
 
       <div className="relative flex min-h-0 flex-1 flex-col">
-        {/* Logo: circular y con texto chico, por eso va centrado y a buen tamaño para que se lea */}
+        {/* Logo: circular y con texto chico. Va grande y centrado; al tocarlo se ve en alta resolución con todo su texto. */}
         <div className="relative flex flex-col items-center px-4 pb-3 pt-5">
-          <Link to="/" className="flex flex-col items-center gap-2 text-center">
-            <span className="flex size-32 shrink-0 items-center justify-center overflow-hidden rounded-full bg-white shadow-[0_0_0_3px_rgba(255,255,255,.95),0_14px_30px_-10px_rgba(0,0,0,.6)] [@media(max-height:700px)]:size-24">
-              <img src={logoClinica} alt="HEGO, Centro Médico de Especialidades" width={640} height={640} draggable={false} className="size-full object-contain" />
-            </span>
-            <span className="leading-tight">
-              <span className="block font-display text-[15px] font-semibold tracking-tight">HEGO</span>
-              <span className="block text-[11px] uppercase tracking-[0.18em] text-white/50">Especialidades médicas</span>
-            </span>
+          <span className="flex size-40 shrink-0 items-center justify-center overflow-hidden rounded-full bg-white shadow-[0_0_0_3px_rgba(255,255,255,.95),0_14px_30px_-10px_rgba(0,0,0,.6)] [@media(max-height:760px)]:size-32 [@media(max-height:640px)]:size-24">
+            <FotoPerfil
+              src={logoClinica}
+              srcGrande={logoClinicaHD}
+              nombre="HEGO, Centro Médico de Especialidades, Hermanos Gómez"
+              leyenda="Logo de HEGO"
+              ajuste="object-contain"
+              className="size-full"
+              claseBoton="size-full"
+              claseGrande="size-[min(90vw,82vh,620px)] rounded-full bg-white"
+              segundos={8}
+            />
+          </span>
+          <Link to="/" className="mt-2 text-center leading-tight">
+            <span className="block font-display text-[15px] font-semibold tracking-tight">HEGO</span>
+            <span className="block text-[11px] uppercase tracking-[0.18em] text-white/50">Especialidades médicas</span>
           </Link>
           <button onClick={() => setMenu(false)} aria-label="Cerrar menú" className="absolute right-3 top-3 rounded-lg p-2 text-white/80 hover:bg-white/10 lg:hidden">
             <X className="size-5" />

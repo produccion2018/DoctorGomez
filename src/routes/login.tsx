@@ -142,7 +142,7 @@ function AceptarInvitacion({ codigo }: { codigo: string }) {
         <div className="iv-orb pointer-events-none absolute -bottom-32 right-0 size-96 rounded-full bg-rose-500/20 blur-3xl" style={{ animationDelay: "-5s" }} />
         <div className="relative flex h-full flex-col justify-between p-12 text-white">
           <Link to="/" className="flex w-fit items-center gap-3">
-            <span className="flex size-20 items-center justify-center overflow-hidden rounded-full bg-white shadow-xl ring-2 ring-white/40"><img src={logoClinica} alt="HEGO" className="size-full object-contain" /></span>
+            <span className="flex size-28 items-center justify-center overflow-hidden rounded-full bg-white shadow-xl ring-2 ring-white/40"><img src={logoClinica} alt="HEGO" className="size-full object-contain" /></span>
             <span className="leading-tight">
               <span className="block font-display text-lg font-semibold">HEGO</span>
               <span className="block text-[11px] uppercase tracking-[0.2em] text-white/60">Especialidades médicas</span>
