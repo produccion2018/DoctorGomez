@@ -8,7 +8,7 @@ import { type ExamenLab, type ConfigLab, ID_CONFIG_LAB, TURNOS_LAB_BASE, ADMINS,
 import { DOCTORS, ESPECIALIDADES } from "@/data/clinic";
 import { ESPECIALIDADES_CONSULTA, sugerirFrase } from "@/data/sugerencias";
 import fotoAlberto from "@/assets/doctor-alberto.jpg";
-import fotoAlonso from "@/assets/doctor-alonso.jpg";
+import fotoAlonso from "@/assets/doctor-alonso-perfil.webp";
 import logoClinica from "@/assets/logo.png";
 import { MODULOS, nivelDe, type Nivel, type Permisos } from "@/lib/permisos";
 

@@ -985,7 +985,7 @@ function NuevaCitaModal({ turnos, setTurnos, log, user, onCerrar, onCreada }: { 
               return (
                 <button key={d.id} type="button" onClick={() => { setDoc(d.id); setFecha(""); setHora(""); }}
                   className={`flex items-center gap-3 rounded-2xl border p-3 text-left transition ${on ? "border-[#1E3A8A] bg-[#EEF2FB] dark:bg-white/10" : "border-border hover:border-slate-300 hover:bg-slate-50 dark:hover:bg-white/5"}`}>
-                  <img src={fotoDoctor(d.foto)} alt="" className="size-12 rounded-xl object-cover object-top" />
+                  <img src={fotoDe(d.foto) ?? fotoDoctor(d.foto)} alt="" className="size-12 rounded-xl object-cover object-top" />
                   <span className="min-w-0 flex-1">
                     <span className="block text-sm font-semibold leading-tight">{nombrePanelDe(d.id)}</span>
                     <span className="mt-0.5 block text-xs text-muted-foreground">{resumenAgenda(ag, servicio)}</span>
