@@ -714,6 +714,21 @@ export async function guardarEnColeccion<T extends ConId>(key: string, filas: T[
   return { ok: true };
 }
 
+/** Borra varios registros en un solo envío (todo o nada) y confirma que ya no estén. */
+export async function borrarVariosDeColeccion(key: string, ids: string[]): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (!ids.length) return { ok: true };
+  if (!(await iniciarBackend())) return { ok: false, error: "Sin conexión con el servidor: no se eliminó nada." };
+  const r = await aplicarCambios({ data: { coleccion: key, upserts: [], borrar: ids } }).catch((e: Error) => ({ ok: false as const, error: e.message || "Sin conexión" }));
+  if (!r.ok) return r;
+  marcas.delete(`${quienEsta()}|${key}`);
+  const remoto = await bajarColeccion(key);
+  if (!remoto) return { ok: false, error: "No se pudo confirmar el borrado. Recargue la página y revise." };
+  if (remoto.some((x) => ids.includes(x.id))) return { ok: false, error: "El servidor no confirmó el borrado. Recargue la página e intente de nuevo." };
+  guardarLocal(key, JSON.stringify(remoto));
+  window.dispatchEvent(new CustomEvent(EVT, { detail: key }));
+  return { ok: true };
+}
+
 /** Borra un registro de una colección en el servidor y confirma que ya no esté (no alcanza con ocultarlo en pantalla). */
 export async function borrarDeColeccion(key: string, id: string): Promise<{ ok: true } | { ok: false; error: string }> {
   const quitarLocal = () => {
@@ -1603,6 +1618,12 @@ export type PedidoLab = {
   alertas?: AlertaCriticaLab[];
   /** Estudios remitidos a laboratorios externos. */
   remisiones?: RemisionLab[];
+  /** Registro ficticio de prueba (equivale a is_test_record): solo lo marca un titular o Dirección; el servidor sella quién y cuándo. */
+  prueba?: { nota: string; por?: string; porId?: string; fecha?: string };
+  /** Retirada de la bandeja activa sin cancelarla (reversible); el servidor sella quién y cuándo. */
+  archivada?: { nota: string; por?: string; porId?: string; fecha?: string };
+  /** Revisada por antigüedad y mantenida activa con justificación (reinicia el conteo). `nueva` solo viaja al servidor. */
+  revision?: { nota: string; por?: string; porId?: string; fecha?: string; nueva?: boolean };
 };
 export const PRIORIDADES_LAB = ["Rutina", "Preferente", "Urgente", "Inmediata"] as const;
 export type PrioridadLab = (typeof PRIORIDADES_LAB)[number];
@@ -1681,6 +1702,8 @@ export type ConfigLab = {
   laboratoriosExternos: { nombre: string; nit?: string; habilitacion?: string }[];
   /** Turnos del laboratorio (hora de Colombia). Cada actividad queda marcada con el turno en que ocurrió. */
   turnos?: TurnoLab[];
+  /** Solicitudes antiguas: indicadores (horas) y días tras los que se piden revisar (nunca se cancelan solas). */
+  antiguedad?: { umbralesHoras: number[]; revisionDias: number };
 };
 export type TurnoLab = { nombre: string; desde: string; hasta: string };
 /** Ejemplo inicial: se cambia en Catálogo → Configuración (no queda fijo en el código). */

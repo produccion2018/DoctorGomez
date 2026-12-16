@@ -1,7 +1,8 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useId, useMemo, useState, type ReactNode } from "react";
+import { normBusqueda, puntajeBusqueda, type SugerenciaBusqueda } from "@/lib/busqueda";
 import { createPortal } from "react-dom";
 import type { LucideIcon } from "lucide-react";
-import { Activity, Accessibility, Apple, Baby, Bone, Brain, BrainCircuit, Dna, Ear, HandHeart, Hospital, PersonStanding, Ribbon, Smile, Sparkle, Venus, Wind, X, ArrowRight, Building2, CalendarDays, Check, ChevronDown, Clock, ConciergeBell, Droplets, Eye, FlaskConical, Headphones, HeartPulse, NotebookPen, Pill, Receipt, ScanLine, Server, Stethoscope, Syringe, UserCog, Crown, Megaphone, MessagesSquare } from "lucide-react";
+import { Activity, Search, Accessibility, Apple, Baby, Bone, Brain, BrainCircuit, Dna, Ear, HandHeart, Hospital, PersonStanding, Ribbon, Smile, Sparkle, Venus, Wind, X, ArrowRight, Building2, CalendarDays, Check, ChevronDown, Clock, ConciergeBell, Droplets, Eye, FlaskConical, Headphones, HeartPulse, NotebookPen, Pill, Receipt, ScanLine, Server, Stethoscope, Syringe, UserCog, Crown, Megaphone, MessagesSquare } from "lucide-react";
 import { type TipoMuestra, EXAMENES, buscarExamenes, normExamen } from "@/data/examenes";
 import { buscarMedicamentos, type Medicamento as MedCatalogo } from "@/data/medicamentos";
 import { type ExamenLab, type ConfigLab, ID_CONFIG_LAB, TURNOS_LAB_BASE, ADMINS, profesionalesAgenda, hora12, bloquesDe, horasDeBloque, useDato, leerDato, agendaDe, KEY_AGENDA, KEY_PACIENTES, SUCURSAL_PRINCIPAL, agendaEnSucursal, type Sucursal, KEY_PAPELERA, type ItemPapelera, nombrePropio, limpiarDoc, clasificarPresion, KEY_PADRON, type PacienteClinica, type Receta, type PedidoLab, type EstadoLab, type Factura, type NotaEnfermeria, type Triage, type Evolucion, isoDe, type Agendas, type PacientePortal, type Evento, type SessionUser } from "@/lib/auth-local";
@@ -791,7 +792,8 @@ export function SelectorPaciente({ pacientes, valor, onChange, arriba = false }:
   const [q, setQ] = useState("");
   const [abierto, setAbierto] = useState(false);
   const sel = pacientes.find((p) => p.id === valor);
-  const lista = pacientes.filter((p) => `${p.nombre} ${p.dni ?? ""}`.toLowerCase().includes(q.toLowerCase())).slice(0, 8);
+  // Búsqueda predictiva: sin tildes, palabras en cualquier orden, documento sin puntos y tolerante a un error de tipeo
+  const lista = pacientes.map((p) => ({ p, s: puntajeBusqueda(`${p.nombre} ${p.dni ?? ""}`, q) })).filter((x) => x.s > 0).sort((a, b) => b.s - a.s).map((x) => x.p).slice(0, 8);
   return (
     <div className="relative">
       <button type="button" onClick={() => setAbierto(!abierto)} className={inp + " flex items-center justify-between text-left"}>
@@ -814,6 +816,73 @@ export function SelectorPaciente({ pacientes, valor, onChange, arriba = false }:
             {lista.length === 0 && <li className="px-2 py-3 text-center text-xs text-muted-foreground">Sin resultados. Cárguelo en Pacientes.</li>}
           </ul>
         </div>
+      )}
+    </div>
+  );
+}
+
+/** Resalta en negrita las partes del texto que coinciden con lo buscado. */
+function Resaltado({ texto, q }: { texto: string; q: string }) {
+  const toks = normBusqueda(q).split(" ").filter((t) => t.length >= 1);
+  if (!toks.length) return <>{texto}</>;
+  // Se compara sobre la versión sin tildes, pero se muestra el texto original
+  const plano = texto.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  const marcas = new Array<boolean>(texto.length).fill(false);
+  if (plano.length === texto.length) for (const t of toks) { let i = plano.indexOf(t); while (i >= 0) { for (let k = i; k < i + t.length; k++) marcas[k] = true; i = plano.indexOf(t, i + t.length); } }
+  const partes: { t: string; m: boolean }[] = [];
+  for (const [i, ch] of [...texto].entries()) { const ult = partes[partes.length - 1]; if (ult && ult.m === marcas[i]) ult.t += ch; else partes.push({ t: ch, m: !!marcas[i] }); }
+  return <>{partes.map((x, i) => (x.m ? <b key={i} className="font-semibold text-[rgb(var(--acc))]">{x.t}</b> : <span key={i}>{x.t}</span>))}</>;
+}
+
+/**
+ * Buscador predictivo de HEGO (reutilizable en cualquier pantalla): mientras se escribe muestra sugerencias
+ * (pacientes, documentos, números de orden, profesionales, EPS, estudios…), con flechas, Enter y Escape.
+ * Elegir una sugerencia o seguir escribiendo filtra igual: la búsqueda no depende de elegir.
+ */
+export function BuscadorPredictivo({ valor, onChange, sugerencias, onElegir, placeholder, ariaLabel, className = "" }: { valor: string; onChange: (v: string) => void; sugerencias: SugerenciaBusqueda[]; onElegir?: (s: SugerenciaBusqueda) => void; placeholder: string; ariaLabel?: string; className?: string }) {
+  const [abierto, setAbierto] = useState(false);
+  const [i, setI] = useState(0);
+  const id = useId();
+  const ver = abierto && valor.trim().length >= 2 && sugerencias.length > 0;
+  const elegir = (s: SugerenciaBusqueda) => { if (onElegir) onElegir(s); else onChange(s.valor ?? s.texto); setAbierto(false); };
+  return (
+    <div className={`relative ${className}`}>
+      <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+      <input
+        value={valor}
+        onChange={(e) => { onChange(e.target.value); setAbierto(true); setI(0); }}
+        onFocus={() => setAbierto(true)}
+        onBlur={() => window.setTimeout(() => setAbierto(false), 150)}
+        onKeyDown={(e) => {
+          if (e.key === "ArrowDown" && ver) { e.preventDefault(); setI((x) => (x + 1) % sugerencias.length); }
+          else if (e.key === "ArrowUp" && ver) { e.preventDefault(); setI((x) => (x - 1 + sugerencias.length) % sugerencias.length); }
+          else if (e.key === "Enter" && ver) { e.preventDefault(); elegir(sugerencias[Math.min(i, sugerencias.length - 1)]!); }
+          else if (e.key === "Escape") { if (ver) setAbierto(false); else onChange(""); }
+        }}
+        placeholder={placeholder}
+        aria-label={ariaLabel ?? placeholder}
+        role="combobox"
+        aria-expanded={ver}
+        aria-controls={`${id}-l`}
+        aria-autocomplete="list"
+        aria-activedescendant={ver ? `${id}-${i}` : undefined}
+        autoComplete="off"
+        data-libre="1"
+        className={`${inp} pl-9 ${valor ? "pr-9" : ""}`}
+      />
+      {valor && <button type="button" onClick={() => onChange("")} className="absolute right-2 top-1/2 grid size-7 -translate-y-1/2 place-items-center rounded-full text-muted-foreground hover:bg-secondary" aria-label="Borrar búsqueda"><X className="size-3.5" /></button>}
+      {ver && (
+        <ul id={`${id}-l`} role="listbox" className="absolute inset-x-0 top-full z-40 mt-1 max-h-72 overflow-y-auto rounded-xl border border-border bg-card p-1 shadow-2xl">
+          {sugerencias.map((s, k) => (
+            <li key={`${s.tipo}|${s.id}|${k}`} id={`${id}-${k}`} role="option" aria-selected={k === i}>
+              <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => elegir(s)} onMouseEnter={() => setI(k)} className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm ${k === i ? "bg-secondary" : ""}`}>
+                {s.tipo && <span className="w-20 shrink-0 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{s.tipo}</span>}
+                <span className="min-w-0 flex-1 truncate"><Resaltado texto={s.texto} q={valor} /></span>
+                {s.detalle && <span className="shrink-0 truncate text-xs text-muted-foreground"><Resaltado texto={s.detalle} q={valor} /></span>}
+              </button>
+            </li>
+          ))}
+        </ul>
       )}
     </div>
   );

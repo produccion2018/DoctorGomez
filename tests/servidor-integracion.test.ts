@@ -2176,3 +2176,92 @@ describe("autorización de pagos de nómina (solo titulares, datos ficticios)", 
     expect((await S.aplicarCambios({ data: { coleccion: "gb_nomina", upserts: [], borrar: ["nom-2031-02"] } })).ok).toBe(false);
   });
 });
+
+describe("Bandeja de solicitudes de laboratorio: archivo, revisión y registros de prueba (datos ficticios)", () => {
+  const PAC = { pacienteId: "pprueba", paciente: "Pablo Prueba Ficticio" };
+  const leerLab = async (id: string) => (await C.uno("gb_laboratorio", id)) as Record<string, any> | null;
+  const enviar = (f: Record<string, unknown>) => S.aplicarCambios({ data: { coleccion: "gb_laboratorio", upserts: [JSON.stringify(f)], borrar: [] } });
+  const borrar = (ids: string[]) => S.aplicarCambios({ data: { coleccion: "gb_laboratorio", upserts: [], borrar: ids } });
+  const EX: Record<string, string> = { "lab-b1": "Potasio", "lab-b2": "Sodio", "lab-b3": "Creatinina" };
+  const orden = (id: string) => ({ id, ...PAC, doctor: "Dr. Carlos Alonso Gómez Bolaño", doctorId: "alonso", paneles: [], examenes: [EX[id]], urgente: false, ayuno: false, estado: "Orden recibida", resultados: {} });
+  beforeAll(async () => {
+    await crearUsuario("tec9", "Tania Técnica", "personal", "Estudios y laboratorio");
+    await C.guardar("gb_pacientes", { id: "pprueba", nombre: PAC.paciente, dni: "80808080", clave: D.hashClave("777000"), estado: "Invitado" });
+    await entrarComo("alonso");
+    for (const id of ["lab-b1", "lab-b2", "lab-b3"]) {
+      const r = await enviar(orden(id));
+      expect(r.ok ? "" : r.error).toBe("");
+    }
+  });
+
+  it("archivar es reversible, exige motivo y lo firma el servidor", async () => {
+    await entrarComo("tec9");
+    const o = (await leerLab("lab-b1"))!;
+    expect((await enviar({ ...o, archivada: { nota: "" } })).ok).toBe(false);
+    expect((await enviar({ ...o, archivada: { nota: "Espera autorización de la EPS", por: "Otro", fecha: "2000-01-01" } })).ok).toBe(true);
+    let x = (await leerLab("lab-b1"))!;
+    expect(x.archivada).toMatchObject({ nota: "Espera autorización de la EPS", por: "Tania Técnica", porId: "tec9" });
+    expect(x.archivada.fecha).not.toBe("2000-01-01");
+    expect(x.historial.map((h: any) => h.estado)).toContain("Archivada (retirada de la bandeja activa)");
+    // Otra pantalla que reenvía la orden sin el campo no la desarchiva; solo null la reactiva
+    const { archivada: _a, ...sinCampo } = x;
+    expect((await enviar(sinCampo)).ok).toBe(true);
+    expect((await leerLab("lab-b1"))!.archivada).toBeTruthy();
+    expect((await enviar({ ...(await leerLab("lab-b1"))!, archivada: null })).ok).toBe(true);
+    x = (await leerLab("lab-b1"))!;
+    expect(x.archivada).toBeUndefined();
+    expect(x.historial.map((h: any) => h.estado)).toContain("Reactivada en la bandeja activa");
+    // Mantener activa por antigüedad: queda la justificación con la fecha del servidor
+    expect((await enviar({ ...x, revision: { nota: "El paciente viene el lunes", nueva: true } })).ok).toBe(true);
+    expect((await leerLab("lab-b1"))!.revision).toMatchObject({ nota: "El paciente viene el lunes", por: "Tania Técnica" });
+  });
+
+  it("una solicitud real no se borra: se cancela con motivo y queda en el historial", async () => {
+    await entrarComo("alonso");
+    expect((await borrar(["lab-b1"])).ok).toBe(false);
+    expect(await leerLab("lab-b1")).toBeTruthy();
+    const o = (await leerLab("lab-b1"))!;
+    expect((await enviar({ ...o, estado: "Anulada", motivo: "Paciente desistió del estudio" })).ok).toBe(true);
+    expect((await leerLab("lab-b1"))!.estado).toBe("Anulada");
+  });
+
+  it("solo titulares o Dirección marcan registros de prueba; el paciente no los ve y se eliminan sin dejar sus datos en la auditoría", async () => {
+    await entrarComo("tec9");
+    const o2 = (await leerLab("lab-b2"))!;
+    expect((await enviar({ ...o2, prueba: { nota: "Paciente ficticio de capacitación" } })).ok).toBe(false);
+    expect((await borrar(["lab-b2"])).ok).toBe(false);
+    await entrarComo("alonso");
+    expect((await enviar({ ...o2, prueba: { nota: "" } })).ok).toBe(false);
+    expect((await enviar({ ...o2, prueba: { nota: "Paciente ficticio de capacitación" } })).ok).toBe(true);
+    expect((await leerLab("lab-b2"))!.prueba).toMatchObject({ por: expect.any(String), nota: "Paciente ficticio de capacitación" });
+    // El técnico no puede eliminar un registro de prueba
+    await entrarComo("tec9");
+    expect((await borrar(["lab-b2"])).ok).toBe(false);
+    // El portal del paciente no muestra registros de prueba
+    h.jar.clear();
+    expect((await S.ingresarPacienteServidor({ data: { usuario: "80808080", codigo: "777000" } })).ok).toBe(true);
+    const r = await S.leerColeccion({ data: { coleccion: "gb_laboratorio" } });
+    const ids = (r.ok ? JSON.parse(r.json) : []).map((x: any) => x.id);
+    expect(ids).toContain("lab-b3");
+    expect(ids).not.toContain("lab-b2");
+    // El titular lo elimina definitivamente
+    await entrarComo("alonso");
+    expect((await borrar(["lab-b2"])).ok).toBe(true);
+    expect(await leerLab("lab-b2")).toBeNull();
+    const aud = await sqlCrudo(`SELECT valor FROM registros WHERE coleccion = 'gb_audit' AND valor->>'accion' = 'Laboratorio: registro de prueba eliminado definitivamente'`);
+    expect(aud.length).toBe(1);
+    expect(JSON.stringify(aud)).not.toContain(PAC.paciente);
+  });
+
+  it("un registro de prueba que figura en un cobro no se elimina", async () => {
+    await entrarComo("alonso");
+    const o3 = (await leerLab("lab-b3"))!;
+    expect((await enviar({ ...o3, prueba: { nota: "Orden ficticia" } })).ok).toBe(true);
+    await C.guardar("gb_cobros", { id: "cob-b3", pacienteId: PAC.pacienteId, concepto: `Laboratorio ${o3.codigo}`, fecha: "2026-12-01", valor: 1000 });
+    expect((await borrar(["lab-b3"])).ok).toBe(false);
+    expect(await leerLab("lab-b3")).toBeTruthy();
+    // Desmarcar vuelve a dejarla como registro normal
+    expect((await enviar({ ...(await leerLab("lab-b3"))!, prueba: null })).ok).toBe(true);
+    expect((await leerLab("lab-b3"))!.prueba).toBeUndefined();
+  });
+});

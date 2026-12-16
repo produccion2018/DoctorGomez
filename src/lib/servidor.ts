@@ -1050,9 +1050,9 @@ export const leerColeccion = createServerFn({ method: "GET" })
       // Laboratorio: el paciente ve solo lo validado y publicado, sin el registro interno del laboratorio
       // Lo no publicado: solo el estado de la orden (nunca resultados sin validar)
       if (data.coleccion === "gb_laboratorio")
-        filas = filas.filter((l) => l["estado"] !== "Borrador").map((l) => {
+        filas = filas.filter((l) => l["estado"] !== "Borrador" && !l["prueba"]).map((l) => {
           if (["Publicada", "Resultado"].includes(String(l["estado"]))) {
-            const { historial: _h, versiones: _v, motivo: _m, criticos: _c, muestras: _mu, alertas: _al, remisiones: _re, rev: _r, ...pub } = l;
+            const { historial: _h, versiones: _v, motivo: _m, criticos: _c, muestras: _mu, alertas: _al, remisiones: _re, rev: _r, prueba: _p, archivada: _ar, revision: _rv, ...pub } = l;
             return pub as typeof l;
           }
           return { id: l.id, pacienteId: l["pacienteId"], paciente: l["paciente"], fecha: l["fecha"], doctor: l["doctor"], numero: l["numero"], codigo: l["codigo"], paneles: l["paneles"] ?? [], examenes: l["examenes"] ?? [], urgente: l["urgente"], ayuno: l["ayuno"], estado: l["estado"] === "Anulada" ? "Anulada" : "En proceso", resultados: {} } as typeof l;
@@ -2138,14 +2138,39 @@ async function reglasLaboratorio(c: Awaited<ReturnType<typeof colecciones>>, q: 
       f["estado"] = "Orden recibida";
     }
   }
+  // Depuración: solo titulares (rol médico) o Dirección general marcan y eliminan registros de prueba
+  const depurador = q.medico || q.area === AREA_DIRECCION;
+  const refOrden = (x: Record<string, unknown>) => `N.º ${String(x["numero"] ?? "—")} · ${String(x["codigo"] ?? x["id"])}`;
+  let facturacion: string[] | null = null;
   for (const id of borrar) {
     const previo = await c.uno("gb_laboratorio", id);
     if (!previo) continue;
-    if (conResultadosLab(previo) || LAB_CERRADOS.includes(String(previo["estado"]))) {
-      await a.auditar(q.nombre, "Laboratorio: intento de borrar una orden con resultados (bloqueado)", String(previo["paciente"] ?? ""));
-      return { ok: false, error: "Las órdenes con resultados no se eliminan: anúlela con un motivo." };
+    const prueba = previo["prueba"] as { por?: string; fecha?: string } | undefined;
+    // Un borrador propio que nunca se emitió se puede descartar (no es un registro clínico)
+    const borradorPropio = String(previo["estado"]) === "Borrador" && previo["creadoPor"] === q.nombre && !conResultadosLab(previo) && !((previo["muestras"] as unknown[] | undefined) ?? []).length;
+    if (!prueba && !borradorPropio) {
+      await a.auditar(q.nombre, "Laboratorio: intento de eliminar una solicitud real (bloqueado)", refOrden(previo));
+      return { ok: false, error: "Solo se eliminan definitivamente los registros marcados como de prueba. Las solicitudes reales se cancelan con un motivo y quedan en el historial." };
     }
-    await a.auditar(q.nombre, "Laboratorio: orden eliminada (sin resultados)", String(previo["paciente"] ?? ""));
+    if (prueba) {
+      if (!depurador) {
+        await a.auditar(q.nombre, "Laboratorio: intento de eliminar un registro de prueba sin permiso (bloqueado)", refOrden(previo));
+        return { ok: false, error: "Solo los titulares o Dirección general eliminan registros de prueba." };
+      }
+      if (LAB_CERRADOS.includes(String(previo["estado"])) || previo["validacion"] || previo["publicada"] || previo["sello"]) {
+        await a.auditar(q.nombre, "Laboratorio: intento de eliminar un registro con informe validado (bloqueado)", refOrden(previo));
+        return { ok: false, error: `La orden ${refOrden(previo)} tiene un informe validado o firmado: no se elimina.` };
+      }
+      // Facturación: si algún cobro, factura o autorización menciona la orden, no se borra
+      const textos = (facturacion ??= await Promise.all(["gb_cobros", "gb_facturas", "gb_autorizaciones"].map(async (k) => (c.esColeccion(k) ? JSON.stringify(await c.leer(k)) : ""))));
+      const codigo = String(previo["codigo"] ?? "");
+      if (codigo && textos.some((t) => t.includes(codigo))) {
+        await a.auditar(q.nombre, "Laboratorio: intento de eliminar un registro con facturación asociada (bloqueado)", refOrden(previo));
+        return { ok: false, error: `La orden ${refOrden(previo)} figura en un cobro, factura o autorización: no se elimina.` };
+      }
+    }
+    // Auditoría sin datos del paciente ficticio: solo la referencia de la orden y quién la marcó
+    await a.auditar(q.nombre, prueba ? "Laboratorio: registro de prueba eliminado definitivamente" : "Laboratorio: borrador descartado", prueba ? `${refOrden(previo)} · marcado como prueba por ${prueba.por ?? "—"}${prueba.fecha ? ` el ${prueba.fecha.slice(0, 10)}` : ""}` : refOrden(previo));
   }
   for (const f of filas) {
     const previo = await c.uno("gb_laboratorio", f.id);
@@ -2190,6 +2215,37 @@ async function reglasLaboratorio(c: Awaited<ReturnType<typeof colecciones>>, q: 
         if (!String(f["doctor"] ?? "").trim()) return { ok: false, error: "Indique el médico que solicita la orden." };
       }
       delete f["sello"];
+    }
+    // Marcas de la bandeja: registro de prueba, archivo reversible y revisión por antigüedad (las sella el servidor)
+    for (const [k, titulo, quien] of [["prueba", "registro de prueba", "depurador"], ["archivada", "archivo de la bandeja activa", "lab"], ["revision", "revisión por antigüedad", "lab"]] as const) {
+      const ant = previo?.[k] as { nota?: string } | undefined;
+      const pedida = f[k] as { nota?: unknown; nueva?: unknown } | null | undefined;
+      const quiere = !!pedida && typeof pedida === "object";
+      if (!previo) { delete f[k]; continue; }
+      // Se quita solo con null explícito (una pantalla que no conoce el campo no lo borra sin querer)
+      const quita = pedida === null && !!ant;
+      const cambia = quita || (k === "revision" ? quiere && pedida!.nueva === true : quiere && !ant);
+      if (!cambia) { if (ant) f[k] = ant; else delete f[k]; continue; }
+      if (quien === "depurador" && !depurador) {
+        await a.auditar(q.nombre, `Laboratorio: cambio de ${titulo} sin permiso (bloqueado)`, refOrden(previo));
+        return { ok: false, error: "Solo los titulares o Dirección general marcan o desmarcan registros de prueba." };
+      }
+      const estadoAct = String(previo["estado"]);
+      if (quiere) {
+        const nota = corto(pedida!.nota, 500);
+        if (!nota) return { ok: false, error: k === "prueba" ? "Indique por qué es un registro de prueba." : k === "archivada" ? "Indique el motivo para archivar la solicitud." : "Escriba la justificación para mantenerla activa." };
+        if (k === "archivada" && (!["Borrador", "Orden recibida", "Muestra pendiente", "Muestra recibida", "Muestra rechazada", "Muestra aceptada", "Pedido"].includes(estadoAct) || conResultadosLab(previo))) return { ok: false, error: "Solo se archivan solicitudes que todavía no están en procesamiento." };
+        if (k !== "prueba" && (estadoAct === "Anulada" || LAB_CERRADOS.includes(estadoAct))) return { ok: false, error: "Esa solicitud ya no está activa." };
+        f[k] = { nota, por: q.nombre, porId: q.id, fecha: ahora };
+        const accion = k === "prueba" ? "Marcada como registro de prueba" : k === "archivada" ? "Archivada (retirada de la bandeja activa)" : "Revisada por antigüedad: se mantiene activa";
+        (f["historial"] as unknown[]).push({ estado: accion, por: q.nombre, porId: q.id, fecha: ahora, turno, nota });
+        await a.auditar(q.nombre, `Laboratorio: ${accion.toLowerCase()}`, `${k === "prueba" ? refOrden(previo) : `${String(previo["paciente"] ?? "")} · ${refOrden(previo)}`} · ${nota}`);
+      } else {
+        delete f[k];
+        const accion = k === "prueba" ? "Desmarcada como registro de prueba" : k === "archivada" ? "Reactivada en la bandeja activa" : "Revisión por antigüedad retirada";
+        (f["historial"] as unknown[]).push({ estado: accion, por: q.nombre, porId: q.id, fecha: ahora, turno });
+        await a.auditar(q.nombre, `Laboratorio: ${accion.toLowerCase()}`, refOrden(previo));
+      }
     }
     if (!f["codigo"]) f["codigo"] = `LAB-${(await import("node:crypto")).randomBytes(5).toString("hex").toUpperCase()}`;
     // Muestras: cada cambio de estado lo firma quien tiene la sesión, con la hora del servidor
