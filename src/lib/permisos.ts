@@ -17,6 +17,12 @@ export const MODULOS = [
   "Finanzas",
   "Facturación",
   "Inventario",
+  /** Copagos y cuotas moderadoras de las EPS: buscar paciente, verificar afiliación, liquidar y registrar el pago (Recepción). */
+  "Copagos y cuotas moderadoras",
+  /** Administrador financiero: anular o corregir cobros, catálogo de EPS, reglas y tarifas de copagos, borradores normativos. */
+  "Autorización financiera",
+  /** Director técnico de farmacia: recepción técnica, cuarentenas, vencidos, autorizar devoluciones y bajas, alertas sanitarias. */
+  "Dirección técnica de farmacia",
   /** Catálogo de equipos biomédicos, inventario de equipos, registros sanitarios, mantenimientos y alertas. */
   "Equipos biomédicos",
   "Recursos Humanos",
@@ -40,17 +46,17 @@ export const mk = (p: Partial<Record<string, Nivel>>): Record<string, Nivel> =>
   Object.fromEntries(MODULOS.map((m) => [m, p[m] ?? "ninguno"])) as Record<string, Nivel>;
 
 export const SEED_PERMISOS: Permisos = {
-  "Recepción": mk({ "Recepción": "editar", Turnos: "editar", Pacientes: "ver", "Asistente IA": "ver", Horarios: "ver", "Portal del paciente": "editar" }),
-  "Secretaría médica": mk({ "Recepción": "editar", Turnos: "editar", Pacientes: "editar", "Historias clínicas": "ver", Estudios: "ver", "Asistente IA": "ver", Horarios: "editar", "Portal del paciente": "editar" }),
-  "Atención al paciente": mk({ "Recepción": "editar", Turnos: "editar", Pacientes: "ver", "Asistente IA": "ver", "Portal del paciente": "editar" }),
+  "Recepción": mk({ "Recepción": "editar", Turnos: "editar", Pacientes: "ver", "Asistente IA": "ver", Horarios: "ver", "Portal del paciente": "editar", "Copagos y cuotas moderadoras": "editar" }),
+  "Secretaría médica": mk({ "Recepción": "editar", Turnos: "editar", Pacientes: "editar", "Historias clínicas": "ver", Estudios: "ver", "Asistente IA": "ver", Horarios: "editar", "Portal del paciente": "editar", "Copagos y cuotas moderadoras": "editar" }),
+  "Atención al paciente": mk({ "Recepción": "editar", Turnos: "editar", Pacientes: "ver", "Asistente IA": "ver", "Portal del paciente": "editar", "Copagos y cuotas moderadoras": "editar" }),
   "Enfermería": mk({ "Enfermería – Triage": "editar", Turnos: "ver", Pacientes: "ver", "Historias clínicas": "ver", Estudios: "ver", Laboratorio: "ver", Inventario: "editar" }),
   "Cardiología": mk({ Turnos: "ver", Pacientes: "ver", "Historias clínicas": "ver", Estudios: "editar", "Asistente IA": "ver" }),
   "Nefrología": mk({ Turnos: "ver", Pacientes: "ver", "Historias clínicas": "ver", Estudios: "editar", "Asistente IA": "ver" }),
   "Estudios y laboratorio": mk({ Turnos: "ver", Pacientes: "ver", Estudios: "editar", Laboratorio: "editar", "Asistente IA": "ver" }),
   "Diagnóstico por imágenes": mk({ Turnos: "ver", Pacientes: "ver", Estudios: "editar", "Asistente IA": "ver" }),
   "Farmacia e insumos": mk({ Inventario: "editar", Finanzas: "ver", Reportes: "ver" }),
-  "Administración": mk({ "Recepción": "editar", Turnos: "editar", Pacientes: "ver", Finanzas: "ver", Inventario: "ver", Reportes: "ver", "Asistente IA": "ver" }),
-  "Facturación": mk({ Turnos: "ver", Finanzas: "editar", Facturación: "editar", Reportes: "ver", "Asistente IA": "ver" }),
+  "Administración": mk({ "Recepción": "editar", Turnos: "editar", Pacientes: "ver", Finanzas: "ver", Inventario: "ver", Reportes: "ver", "Asistente IA": "ver", "Copagos y cuotas moderadoras": "ver" }),
+  "Facturación": mk({ Turnos: "ver", Finanzas: "editar", Facturación: "editar", Reportes: "ver", "Asistente IA": "ver", "Copagos y cuotas moderadoras": "editar", "Autorización financiera": "editar" }),
   "Recursos Humanos": mk({ "Recursos Humanos": "editar", Reportes: "ver" }),
   "Sistemas": mk({ Auditoría: "ver", Reportes: "ver" }),
 };

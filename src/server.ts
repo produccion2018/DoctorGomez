@@ -51,6 +51,7 @@ export default {
     const ruta = new URL(request.url).pathname;
     if (ruta === "/api/recordatorios") return recordatorios(request);
     if (ruta === "/api/respaldo") return respaldo(request);
+    if (ruta === "/api/farmacia-alertas") return farmaciaAlertas(request);
     if (ruta === "/api/salud") {
       const { salud } = await import("./lib/errores.server");
       const r = await salud();
@@ -133,6 +134,19 @@ async function recordatorios(request: Request): Promise<Response> {
     return Response.json(await enviarRecordatorios());
   } catch (error) {
     console.error("Recordatorios:", error);
+    return Response.json({ ok: false }, { status: 500 });
+  }
+}
+
+/** Alertas diarias de vencimiento de farmacia (60, 30, 15, 7, 3, 1 y 0 días). Lo llama el cron de Vercel (ver nitro.config.ts). */
+async function farmaciaAlertas(request: Request): Promise<Response> {
+  const permiso = await cronAutorizado(request);
+  if (permiso) return permiso;
+  try {
+    const { tareaAlertasFarmacia } = await import("./lib/farmacia-servidor");
+    return Response.json(await tareaAlertasFarmacia());
+  } catch (error) {
+    console.error("Alertas de farmacia:", error);
     return Response.json({ ok: false }, { status: 500 });
   }
 }

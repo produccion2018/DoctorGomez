@@ -7,6 +7,8 @@ export default {
       crons: [
         { path: "/api/recordatorios", schedule: "0 13 * * *" },
         { path: "/api/respaldo", schedule: "0 8 * * *" },
+        // 6:00 a. m. en Colombia: alertas de vencimiento de farmacia
+        { path: "/api/farmacia-alertas", schedule: "0 11 * * *" },
       ],
     },
   },

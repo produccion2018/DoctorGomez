@@ -1300,8 +1300,8 @@ export const aplicarCambios = createServerFn({ method: "POST" })
       if (data.coleccion === "gb_inv_movimientos") {
         // Inventario: los movimientos no se editan ni se borran (las existencias salen de sumarlos); quedan a nombre de quien los registra
         if (data.borrar.length) return { ok: false, error: "Los movimientos de inventario no se eliminan: registre un ajuste." };
-        const TIPOS_INV = ["Entrada", "Salida", "Consumo", "Ajuste", "Baja", "Traslado salida", "Traslado entrada"];
-        const SALEN = ["Salida", "Consumo", "Baja", "Traslado salida"];
+        const TIPOS_INV = ["Entrada", "Salida", "Consumo", "Ajuste", "Baja", "Traslado salida", "Traslado entrada", "Devolución proveedor"];
+        const SALEN = ["Salida", "Consumo", "Baja", "Traslado salida", "Devolución proveedor"];
         const nuevos: typeof filas = [];
         for (const f of filas) {
           if (await c.uno("gb_inv_movimientos", f.id)) continue; // ya registrado: no se cambia
@@ -1315,6 +1315,9 @@ export const aplicarCambios = createServerFn({ method: "POST" })
         }
         // Validar existencias y registrar en una sola transacción con bloqueo por producto + sede + lote
         const principal = (await sucursalesGuardadas())[0]?.id ?? "valledupar";
+        // Farmacia: no se dispensan lotes vencidos o bloqueados, y un lote no cambia su fecha de vencimiento
+        const errFarmacia = await (await import("./farmacia-servidor")).validarMovimientosFarmacia(await (await modulo()).db(), nuevos, principal);
+        if (errFarmacia) return { ok: false, error: errFarmacia };
         const r = await c.guardarMovimientosInventario(nuevos, principal);
         if (!r.ok) return { ok: false, error: `No hay existencias suficientes de ${r.producto || "ese producto"} (lote ${r.lote}) en esa sede.` };
         return { ok: true };
