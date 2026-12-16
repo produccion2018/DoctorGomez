@@ -210,6 +210,23 @@ export const ADMINS: Admin[] = [
   { id: "alberto", nombre: "Dr. Carlos Alberto Gómez Bolaño" },
 ];
 export const ADMIN_IDS = ADMINS.map((a) => a.id);
+/**
+ * Familia Gómez Bolaño que dirige la clínica sin ser médica: mismo acceso total que los dos médicos
+ * (ve y modifica todo el panel, permisos y autorizaciones), pero no atiende pacientes, no tiene agenda
+ * y no firma actos clínicos (evoluciones, diagnósticos, recetas).
+ */
+export const DIRECTIVOS: (Admin & { cargo: string })[] = [
+  { id: "elaine", nombre: "Ing. Elaine Lucía Gómez Bolaño", cargo: "Ingeniera" },
+];
+/** Los tres titulares de la clínica (los dos médicos y la ingeniera): administradores con acceso total. */
+export const TITULARES: Admin[] = [...ADMINS, ...DIRECTIVOS.map(({ id, nombre }) => ({ id, nombre }))];
+export const TITULAR_IDS = TITULARES.map((a) => a.id);
+/** ¿Es uno de los tres titulares (acceso total)? */
+export const esTitular = (u?: { id?: string; rol?: string } | null) => !!u && (u.rol === "medico" || TITULAR_IDS.includes(u.id ?? ""));
+/** ¿Es directiva sin rol clínico (no firma historias, recetas ni diagnósticos)? */
+export const esDirectivo = (u?: { id?: string } | null) => !!u && DIRECTIVOS.some((d) => d.id === u.id);
+/** ¿Es uno de los médicos titulares (acto clínico)? */
+export const esMedicoTitular = (u?: { id?: string; rol?: string } | null) => !!u && u.rol === "medico" && !esDirectivo(u);
 
 /** Especialidades con las que arranca el perfil de cada médico administrador (después se agregan o quitan desde Horarios). */
 export const ESPECIALIDADES_ADMIN: Record<string, string[]> = {
@@ -264,7 +281,7 @@ export const areaDe = (p: Personal) => p.area ?? "Enfermería";
 
 /** Busca un usuario habilitado: médicos o personal activo. */
 export function usuarioPorId(id: string): (SessionUser & { rol: Rol }) | null {
-  const a = ADMINS.find((x) => x.id === id);
+  const a = TITULARES.find((x) => x.id === id);
   if (a) return { id: a.id, nombre: a.nombre, rol: "medico" };
   const e = listarEnfermeras().find((x) => x.id === id && x.activo);
   if (!e) return null;

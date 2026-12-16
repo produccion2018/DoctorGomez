@@ -4,7 +4,7 @@ import fondoCorazonPanel from "@/assets/fondo-corazon.jpg";
 import { Smile, Lock, Send, Trash2, UserRound, ChevronLeft, Pin, Palette } from "lucide-react";
 import { confirmar as preguntar } from "@/components/confirmar";
 import { Button } from "@/components/ui/button";
-import { ADMINS, refrescoRapido, useDato, KEY_ENFERMERIA, type Personal, areaDe, type SessionUser } from "@/lib/auth-local";
+import { ADMINS, DIRECTIVOS, refrescoRapido, useDato, KEY_ENFERMERIA, type Personal, areaDe, type SessionUser } from "@/lib/auth-local";
 import { CANALES, KEY_MENSAJES, LogFn, Mensaje, fotoDe, iniciales, leerVistos, norm, puedeVerCanal, uid } from "./comun";
 
 const FONDOS_CHAT: { id: string; nombre: string; css: CSSProperties; oscuro?: boolean }[] = [
@@ -30,6 +30,7 @@ export function ComunicacionTab({ user, log }: { user: SessionUser; log: LogFn }
   // Personas para mensajes privados: los médicos y todo el personal activo (menos yo)
   const personas = [
     ...ADMINS.map((a) => ({ id: a.id, nombre: a.nombre, area: a.id === "alonso" ? "Cardiología" : "Nefrología" })),
+    ...DIRECTIVOS.map((a) => ({ id: a.id, nombre: a.nombre, area: "Dirección" })),
     ...equipo.filter((p) => p.activo).map((p) => ({ id: p.id, nombre: p.nombre, area: areaDe(p) })),
   ].filter((p) => p.id !== user.id);
   const ultimoDe = (id: string) => msgs.filter((m) => m.canal === id).reduce((a, m) => (m.fecha > a ? m.fecha : a), "");
@@ -80,7 +81,7 @@ export function ComunicacionTab({ user, log }: { user: SessionUser; log: LogFn }
     e?.preventDefault();
     const t = texto.trim();
     if (!t || !puedeEscribir) return;
-    const m: Mensaje = { id: uid(), canal: c.id, deId: user.id, de: user.nombre, area: user.rol === "medico" ? "Médico" : (user.area ?? ""), texto: t.slice(0, 2000), fecha: new Date().toISOString(), ...(importante && !dm ? { importante: true } : {}) };
+    const m: Mensaje = { id: uid(), canal: c.id, deId: user.id, de: user.nombre, area: user.rol === "medico" ? (DIRECTIVOS.some((d) => d.id === user.id) ? "Dirección" : "Médico") : (user.area ?? ""), texto: t.slice(0, 2000), fecha: new Date().toISOString(), ...(importante && !dm ? { importante: true } : {}) };
     setMsgs((p) => [...p, m]);
     if (importante && !dm) log("Aviso importante en comunicación interna", `${c.nombre}: ${t.slice(0, 80)}`);
     setTexto("");

@@ -8,7 +8,7 @@ import { verificarSello, miPerfilLab, intentoValidacionLab } from "@/lib/servido
 import { AbrirEvolucion, EvolucionIndividual, useAccesoEvolucion } from "./evolucion-lab";
 import { nivelPersona, SEED_PERMISOS, AREAS_MEDICAS, type Permisos } from "@/lib/permisos";
 import { Button } from "@/components/ui/button";
-import { turnoEn, inicioTurno, TURNOS_LAB_BASE, KEY_LAB_ENTREGAS, type EntregaTurnoLab, KEY_LAB_CATALOGO, CATEGORIAS_LAB, type ExamenLab, type MuestraLab, type DetalleResultadoLab, guardarEnColeccion, LAB_CERRADO, LAB_PUBLICADO, subirDocumento, KEY_SUCURSALES, sucursalesDe, type Sucursal, KEY_AGENDA, type Agendas, profesionalesAgenda, ADMINS, useDato, nuevoId, KEY_ESTUDIOS, codigoReceta, codigoRecetaUnico, tokenVerificacion, KEY_RECETAS, KEY_FIRMAS, KEY_LAB, type Receta, type ItemReceta, type PedidoLab, type EstadoLab, type Estudio, type ValoresEstudio, isoDe, type SessionUser, KEY_PADRON, type PacienteClinica, PRIORIDADES_LAB, type PrioridadLab, type ConfigLab, ID_CONFIG_LAB, KEY_SITIO, sitioDe, leerDato, ESTADOS_MUESTRA, CAUSAS_RECHAZO, type AlertaCriticaLab, type RemisionLab } from "@/lib/auth-local";
+import { esMedicoTitular, turnoEn, inicioTurno, TURNOS_LAB_BASE, KEY_LAB_ENTREGAS, type EntregaTurnoLab, KEY_LAB_CATALOGO, CATEGORIAS_LAB, type ExamenLab, type MuestraLab, type DetalleResultadoLab, guardarEnColeccion, LAB_CERRADO, LAB_PUBLICADO, subirDocumento, KEY_SUCURSALES, sucursalesDe, type Sucursal, KEY_AGENDA, type Agendas, profesionalesAgenda, ADMINS, useDato, nuevoId, KEY_ESTUDIOS, codigoReceta, codigoRecetaUnico, tokenVerificacion, KEY_RECETAS, KEY_FIRMAS, KEY_LAB, type Receta, type ItemReceta, type PedidoLab, type EstadoLab, type Estudio, type ValoresEstudio, isoDe, type SessionUser, KEY_PADRON, type PacienteClinica, PRIORIDADES_LAB, type PrioridadLab, type ConfigLab, ID_CONFIG_LAB, KEY_SITIO, sitioDe, leerDato, ESTADOS_MUESTRA, CAUSAS_RECHAZO, type AlertaCriticaLab, type RemisionLab } from "@/lib/auth-local";
 import logoClinica from "@/assets/logo.png";
 import { Modal, catalogoLabBase, flagExamen, refExamen, buscarEnCatalogo, Avatar, Campo, DET_TODAS, ESTADO_LAB, Interruptor, Kpi, LogFn, MIPRES_URL, PANELES_LAB, Seccion, SelectorPaciente, Turno, Vacio, datosMedico, familiaMuestra, fechaDe, fechaHora, flagDe, hoy, htmlReceta, imprimirHtml, inp, nombreCorto, nombresPedidoLab, norm, rangoTxt, selloSvg, usePacientesClinica, useVerMas, waDe, edadAnios, rangoPara, type PacRango, configLabBase, codigoBarrasSvg, descargarExcel, type Cie, NOMBRES_ESPECIALIDADES } from "./comun";
 import { BuscadorCie } from "./historia";
@@ -791,7 +791,7 @@ export function LaboratorioTab({ user, log, turnos, inicial }: { user: SessionUs
   }, []);
   const validador = !!perfilSrv?.ok;
   const recepcion = !tecnico && nivel("Recepción") === "editar";
-  const esMedico = user.rol === "medico" || AREAS_MEDICAS.includes(area);
+  const esMedico = esMedicoTitular(user) || AREAS_MEDICAS.includes(area);
   const sedes = sucursalesDe(sucursales);
   const ficha = (id: string): FichaPac | undefined => {
     const h = pacientes.find((x) => x.id === id);

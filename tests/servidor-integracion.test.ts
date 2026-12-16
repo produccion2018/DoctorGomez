@@ -1745,3 +1745,82 @@ describe("Equipos biomédicos y monitores de MAPA (datos ficticios)", () => {
     expect(e.datos.equipoFicha).toBeUndefined();
   });
 });
+
+describe("titulares y control de jornada", () => {
+  let J: typeof import("../src/lib/jornada-servidor");
+  beforeAll(async () => {
+    J = await import("../src/lib/jornada-servidor");
+    await crearUsuario("rrhh1", "Raúl Recursos", "personal", "Recursos Humanos");
+  });
+
+  it("la ingeniera Elaine queda como tercera titular, con rol de administradora y sin contraseña inventada", async () => {
+    const f = await sqlCrudo(`SELECT nombre, rol, hash FROM usuarios WHERE id = 'elaine'`);
+    expect(f[0]?.nombre).toBe("Ing. Elaine Lucía Gómez Bolaño");
+    expect(f[0]?.rol).toBe("medico");
+    expect(f[0]?.hash).toBeNull();
+    // Primer ingreso: solo con la clave de recuperación de la clínica, como los doctores
+    expect((await S.crearClaveServidor({ data: { id: "elaine", password: "Clave-Elaine-123" } })).ok).toBe(false);
+  });
+
+  it("el personal inicia y finaliza su jornada con la hora del servidor; no se duplica", async () => {
+    await entrarComo("enf1");
+    const yo = await J.miJornada();
+    expect(yo.ok && yo.requiere).toBe(true);
+    const ini = await J.marcarJornada({ data: { accion: "iniciar" } });
+    expect(ini.ok).toBe(true);
+    if (ini.ok) expect(Math.abs(new Date(ini.jornada.inicio!).getTime() - Date.now())).toBeLessThan(60_000);
+    expect((await J.marcarJornada({ data: { accion: "iniciar" } })).ok).toBe(false);
+    const fin = await J.marcarJornada({ data: { accion: "finalizar" } });
+    expect(fin.ok).toBe(true);
+    expect((await J.marcarJornada({ data: { accion: "finalizar" } })).ok).toBe(false);
+    expect((await J.marcarJornada({ data: { accion: "iniciar" } })).ok).toBe(false);
+  });
+
+  it("los titulares no marcan jornada y ven todo", async () => {
+    // Elaine, una vez que creó su contraseña y su verificación en dos pasos (simulado)
+    await sqlCrudo(`UPDATE usuarios SET hash = $1, totp_ok = true WHERE id = 'elaine'`, [D.hashClave("Clave-Elaine-123")]);
+    for (const id of ["alonso", "elaine"]) {
+      await entrarComo(id);
+      const r = await J.marcarJornada({ data: { accion: "iniciar" } });
+      expect(r.ok).toBe(false);
+      const p = await J.panelJornada({ data: { desde: "2026-01-01", hasta: "2030-12-31" } });
+      expect(p.ok).toBe(true);
+      if (p.ok) {
+        expect(p.puedeEditar).toBe(true);
+        expect(p.personas.some((x) => ["alonso", "alberto", "elaine"].includes(x.id))).toBe(false);
+        expect(p.jornadas.some((j) => j.personaId === "enf1")).toBe(true);
+      }
+    }
+  });
+
+  it("nadie edita su jornada por las vías generales; un área sin RR. HH. no ve el control", async () => {
+    await entrarComo("enf1");
+    expect((await S.leerColeccion({ data: { coleccion: "gb_jornadas" } })).ok).toBe(false);
+    expect((await S.aplicarCambios({ data: { coleccion: "gb_jornadas", upserts: [JSON.stringify({ id: "enf1|2026-01-05", personaId: "enf1", fecha: "2026-01-05", inicio: "2026-01-05T12:00:00.000Z" })], borrar: [] } })).ok).toBe(false);
+    expect((await J.panelJornada({ data: { desde: "2026-01-01", hasta: "2026-01-31" } })).ok).toBe(false);
+    expect((await J.corregirJornada({ data: { personaId: "enf1", fecha: "2026-01-05", inicio: "07:00", motivo: "Me corrijo yo" } })).ok).toBe(false);
+    await entrarComo("recep1");
+    expect((await J.panelJornada({ data: { desde: "2026-01-01", hasta: "2026-01-31" } })).ok).toBe(false);
+    expect((await J.guardarHorarioJornada({ data: { personaId: "enf1", dias: { "1": "08:00" } } })).ok).toBe(false);
+  });
+
+  it("RR. HH. corrige con motivo y queda el historial; nadie corrige la propia", async () => {
+    await entrarComo("rrhh1");
+    expect((await J.corregirJornada({ data: { personaId: "enf1", fecha: "2026-01-05", inicio: "08:20", fin: "16:00", motivo: "" } })).ok).toBe(false);
+    const r = await J.corregirJornada({ data: { personaId: "enf1", fecha: "2026-01-05", inicio: "08:20", fin: "16:00", motivo: "Olvidó marcar, confirmado con la jefa de área" } });
+    expect(r.ok).toBe(true);
+    if (r.ok) {
+      expect(r.jornada.inicio).toBe("2026-01-05T13:20:00.000Z");
+      expect(r.jornada.correcciones?.[0]?.por).toBe("Raúl Recursos");
+    }
+    expect((await J.corregirJornada({ data: { personaId: "rrhh1", fecha: "2026-01-05", inicio: "08:00", motivo: "Me corrijo a mí mismo" } })).ok).toBe(false);
+    const h = await J.guardarHorarioJornada({ data: { personaId: "enf1", dias: { "1": "08:00", "2": "8:00", "3": "no" } } });
+    expect(h.ok && h.horario.dias).toEqual({ "1": "08:00", "2": "08:00" });
+    expect((await J.guardarConfigJornada({ data: { tolerancia: 15, umbralTardanzas: 0 } })).ok).toBe(false);
+    expect((await J.guardarConfigJornada({ data: { tolerancia: 10, umbralTardanzas: 4 } })).ok).toBe(true);
+    const aud = await sqlCrudo(`SELECT valor FROM registros WHERE coleccion = 'gb_audit' AND valor->>'accion' = 'Corrigió jornada'`);
+    expect(aud.length).toBeGreaterThan(0);
+    // Deja las reglas como venían
+    await J.guardarConfigJornada({ data: { tolerancia: 15, umbralTardanzas: 3 } });
+  });
+});

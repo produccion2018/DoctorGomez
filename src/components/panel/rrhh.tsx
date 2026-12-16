@@ -7,10 +7,11 @@
 import { useMemo, useRef, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import {
-  AlertTriangle, BadgeCheck, Banknote, Briefcase, Calculator, CalendarDays, Check, ChevronDown, Download, FileSpreadsheet, Gift, IdCard, Landmark, Lock,
+  AlertTriangle, BadgeCheck, Banknote, CalendarClock, Briefcase, Calculator, CalendarDays, Check, ChevronDown, Download, FileSpreadsheet, Gift, IdCard, Landmark, Lock,
   Mail, Pencil, Phone, PiggyBank, Printer, RotateCcw, Search, Settings2, ShieldCheck, Trash2, UserCog, UserMinus, UserPlus, Users, Wallet, Loader2, Upload, ClipboardCheck,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { ControlJornada } from "./jornada";
 import { confirmar as preguntar } from "@/components/confirmar";
 import { useDato, nuevoId, nombrePropio, KEY_ENFERMERIA, KEY_AGENDA, ADMIN_IDS, claveNombre, eliminarPersonalDefinitivo, areaDe, guardarEnColeccion, AREA_LAB, PERFILES_LAB, BACTERIOLOGO, TECNICO_LAB, ESTADOS_CRED_LAB, COMPETENCIAS_TECNICO, VERIF_REQUERIDAS, KEY_SUCURSALES, sucursalesDe, type Sucursal, type PerfilLab, type ClaveVerif, type Agendas, type Personal, type SessionUser } from "@/lib/auth-local";
 import { clavePersona, nivelPersona, type Permisos } from "@/lib/permisos";
@@ -466,7 +467,7 @@ const esc = (t: unknown) => String(t ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&
 const nominaVigente = (n: Nomina) => n.lineas.length > 0;
 
 /* ---------- Pestaña principal ---------- */
-type Vista = "personal" | "nomina" | "prestaciones" | "parametros";
+type Vista = "personal" | "jornada" | "nomina" | "prestaciones" | "parametros";
 
 export function RRHHTab({ user, log, soloLectura = false }: { user: SessionUser; log: LogFn; soloLectura?: boolean }) {
   const [vista, setVista] = useState<Vista>("personal");
@@ -487,7 +488,7 @@ export function RRHHTab({ user, log, soloLectura = false }: { user: SessionUser;
   const totMes = nominaMes && nominaVigente(nominaMes) ? nominaMes.lineas.reduce((a, l) => { const c = calcular(l, nominaMes.parametros); return { neto: a.neto + c.neto, costo: a.costo + c.costo }; }, { neto: 0, costo: 0 }) : null;
   const porVencer = activos.filter((e) => e.fechaFinContrato && diasHasta(e.fechaFinContrato) <= 30);
 
-  const tabs: [Vista, string, typeof Users][] = [["personal", "Personal", Users], ["nomina", "Nómina y pagos", Banknote], ["prestaciones", "Prestaciones y liquidaciones", PiggyBank], ["parametros", "Parámetros legales", Settings2]];
+  const tabs: [Vista, string, typeof Users][] = [["personal", "Personal", Users], ["jornada", "Control de jornada", CalendarClock], ["nomina", "Nómina y pagos", Banknote], ["prestaciones", "Prestaciones y liquidaciones", PiggyBank], ["parametros", "Parámetros legales", Settings2]];
 
   return (
     <div className="space-y-6">
@@ -507,6 +508,7 @@ export function RRHHTab({ user, log, soloLectura = false }: { user: SessionUser;
       </div>
 
       {vista === "personal" && <PersonalRRHH empleados={empleados} setEmpleados={setEmpleados} user={user} log={log} soloLectura={soloLectura} param={param} />}
+      {vista === "jornada" && <ControlJornada user={user} log={log} soloLectura={soloLectura} festivos={festivosCO} />}
       {vista === "nomina" && <NominaVista empleados={empleados} nominas={nominas} setNominas={setNominas} param={param} user={user} log={log} soloLectura={soloLectura} egreso={egreso} />}
       {vista === "prestaciones" && <PrestacionesVista empleados={empleados} nominas={nominas} prestaciones={prestaciones} setPrestaciones={setPrestaciones} param={param} user={user} log={log} soloLectura={soloLectura} egreso={egreso} />}
       {vista === "parametros" && <Parametros param={param} guardar={(p) => { setParams((l) => [...l.filter((x) => x.id !== "vigente"), p]); log("Parámetros de nómina actualizados", `${p.anio} · SMMLV ${dinero(p.smmlv)} · auxilio ${dinero(p.auxilio)} · UVT ${dinero(p.uvt ?? 0)}`); toast.success("Parámetros guardados. Se usan en las nóminas nuevas."); }} user={user} soloLectura={soloLectura} />}

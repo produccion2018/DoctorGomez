@@ -11,7 +11,7 @@ import { medicamentoPorNombre, MEDICAMENTOS as MEDICAMENTOS_CAT, type Medicament
 import { toast } from "sonner";
 import { confirmar as preguntar } from "@/components/confirmar";
 import { Button } from "@/components/ui/button";
-import { LAB_CERRADO, ADMINS, hora12, profesionalesAgenda, useDato, ahoraClinica, yaPaso, GRACIA_CITA_MIN, KEY_DERIVACIONES, type Derivacion, KEY_PADRON, ANTECEDENTES, type PacienteClinica, type AntecedentesHC, type CirugiaHC, nuevoId, KEY_AGENDA, KEY_ESTUDIOS, KEY_DOCUMENTOS, CATEGORIAS_DOC, subirDocumento, abrirDocumento, codigoReceta, codigoRecetaUnico, tokenVerificacion, exportarPaciente, borrarDocumento, type DocumentoPaciente, nombrePropio, KEY_CONTROLES, clasificarPresion, KEY_RECETAS, KEY_FIRMAS, KEY_LAB, type Receta, type ItemReceta, type PedidoLab, KEY_MEDICACION, KEY_EVOLUCIONES, KEY_TRIAGE, KEY_NOTAS_ENF, type NotaEnfermeria, type Triage, type NivelTriage, type Evolucion, type Medicamento, type Estudio, type Control, isoDe, type Agendas, type SessionUser } from "@/lib/auth-local";
+import { LAB_CERRADO, ADMINS, esDirectivo, esMedicoTitular, hora12, profesionalesAgenda, useDato, ahoraClinica, yaPaso, GRACIA_CITA_MIN, KEY_DERIVACIONES, type Derivacion, KEY_PADRON, ANTECEDENTES, type PacienteClinica, type AntecedentesHC, type CirugiaHC, nuevoId, KEY_AGENDA, KEY_ESTUDIOS, KEY_DOCUMENTOS, CATEGORIAS_DOC, subirDocumento, abrirDocumento, codigoReceta, codigoRecetaUnico, tokenVerificacion, exportarPaciente, borrarDocumento, type DocumentoPaciente, nombrePropio, KEY_CONTROLES, clasificarPresion, KEY_RECETAS, KEY_FIRMAS, KEY_LAB, type Receta, type ItemReceta, type PedidoLab, KEY_MEDICACION, KEY_EVOLUCIONES, KEY_TRIAGE, KEY_NOTAS_ENF, type NotaEnfermeria, type Triage, type NivelTriage, type Evolucion, type Medicamento, type Estudio, type Control, isoDe, type Agendas, type SessionUser } from "@/lib/auth-local";
 import { listaAlergias, ACCIONES_ENF, AccionEnf, Avatar, BuscadorMedicamento, COLOR_NOTA, Campo, ChipsSignos, Cie, EstadoNota, GrillaSignos, Kpi, LogFn, Modal, NOMBRES_ESPECIALIDADES, PacienteHC, SIN_ESPECIALIDAD, Seccion, type Tab, TONO_HC, TextoPredictivo, Turno, Vacio, calcularImc, datosMedico, diaLocal, dxDe, edadDe, especialidadDe, estadoPanel, sugerirEspecialidad, fechaCorta, fechaDe, fechaHora, fueraDeRango, horaDeIso, htmlReceta, imprimirHtml, iniciales, inp, limpiarTextoNota, nombreCorto, norm, num, puede, usePacientesClinica, useVerMas } from "./comun";
 import { VentanaRegistroEnf, VentanaSignos } from "./enfermeria";
 import { EstudiosHC, MonitoreoMdpaPanel } from "./estudios";
@@ -997,7 +997,7 @@ export function FichaHC({
     else if (r.estado === "no-confiable") toast.warning(`Este registro tiene un sello que no se puede garantizar (${r.alg ?? "sin clave secreta"}). Está protegido contra cambios en el sistema, pero su firma no es verificable.`);
     else toast("Registro firmado antes de que existiera el sello electrónico: está protegido contra cambios, pero no tiene sello para verificar.");
   };
-  const puedeAclarar = (e: Evolucion) => !soloLectura && (e.doctor === user.nombre || user.rol === "medico");
+  const puedeAclarar = (e: Evolucion) => !soloLectura && (e.doctor === user.nombre || esMedicoTitular(user));
   const guardarAclaracion = () => {
     if (!aclarando || !aclarando.texto.trim()) return;
     const a = { id: nuevoId(), fecha: new Date().toISOString(), por: user.nombre, texto: aclarando.texto.trim() };
@@ -1222,7 +1222,7 @@ export function FichaHC({
               {pendiente?.especialidad && <p className="mt-0.5 text-xs font-semibold text-emerald-800 dark:text-emerald-200">{pendiente.especialidad}{pendiente.profesional ? ` · derivado a ${pendiente.profesional}` : ""}</p>}
               {pendiente && <div className="mt-2"><GrillaSignos s={pendiente.signos} compacta /></div>}
             </div>
-            {!soloLectura && <Button className="rounded-xl" onClick={() => setNueva(true)}><NotebookPen className="size-4" /> Iniciar evolución</Button>}
+            {!soloLectura && !esDirectivo(user) && <Button className="rounded-xl" onClick={() => setNueva(true)}><NotebookPen className="size-4" /> Iniciar evolución</Button>}
           </div>
           {enfHoy.length > 0 && (
             <ul className="mt-3 space-y-1.5 border-t border-emerald-200/70 pt-3 dark:border-emerald-500/20">
@@ -1239,7 +1239,7 @@ export function FichaHC({
         </div>
       )}
 
-      {nueva && !soloLectura && <FormEvolucion p={p} user={user} onGuardar={(ev) => { onGuardar(ev); if (ev.ordenes?.length || ev.recetaId) setDocsEv(ev); }} onCancelar={() => setNueva(false)} tallaPrevia={talla} triage={pendiente} />}
+      {nueva && !soloLectura && !esDirectivo(user) && <FormEvolucion p={p} user={user} onGuardar={(ev) => { onGuardar(ev); if (ev.ordenes?.length || ev.recetaId) setDocsEv(ev); }} onCancelar={() => setNueva(false)} tallaPrevia={talla} triage={pendiente} />}
       {docsEv && (
         <Modal titulo="Órdenes y receta generadas" onCerrar={() => setDocsEv(null)}>
           <p className="mb-4 text-sm text-muted-foreground">Quedaron guardadas en la evolución de hoy. Imprima o guarde en PDF cada documento.</p>
@@ -1551,7 +1551,7 @@ function DiagnosticosPaciente({ p, evols, user, soloLectura, onGuardar }: { p: P
   const [servicio, setServicio] = useState(() => profesionalesAgenda(agendas).find((x) => x.id === user.id)?.especialidad ?? "");
   const [dx, setDx] = useState<Cie[]>([]);
   const [obs, setObs] = useState("");
-  const puede = !soloLectura && user.rol === "medico";
+  const puede = !soloLectura && esMedicoTitular(user);
   const todos = evols.flatMap((e) => dxDe(e).map((d, k) => ({ d, e, k })));
   const unicos = Array.from(new Map(todos.map((x) => [x.d.codigo || norm(x.d.descripcion), x])).values());
   const guardar = () => {
@@ -1635,7 +1635,7 @@ function MedicacionPaciente({ p, user, soloLectura, log }: { p: PacienteHC; user
   const vacio: FormMed = { nombre: "", principio: "", presentacion: "", concentracion: "", dosis: "", frecuencia: "", via: "", duracion: "", inicio: isoDe(new Date()), fin: "", observaciones: "", especialidad: espUser };
   const [f, setF] = useState<FormMed>(vacio);
   const [cat, setCat] = useState<MedCatalogo | null>(null);
-  const puede = !soloLectura && user.rol === "medico";
+  const puede = !soloLectura && esMedicoTitular(user);
   const meds = todos.filter((m) => m.pacienteId === p.id || m.pacienteId === p.portalId).sort((a, b) => Number(b.activo) - Number(a.activo) || (b.registradoEl ?? "").localeCompare(a.registradoEl ?? ""));
   const activos = meds.filter((m) => m.activo);
   const set = (k: keyof FormMed) => (v: string) => setF((x) => ({ ...x, [k]: v }));

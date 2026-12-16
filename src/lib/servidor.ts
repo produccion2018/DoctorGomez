@@ -18,7 +18,8 @@ const PRIVADOS = ["gb_firmas", "gb_automatizaciones", "gb_automatizaciones_hecha
 const PRIVADOS_MEDICOS = ["gb_permisos", "gb_interop", "gb_facturacion", "gb_tarifas"] as const;
 /** Datos que solo los médicos administradores pueden modificar. */
 const SOLO_MEDICOS = ["gb_sitio", "gb_agenda", "gb_sucursales"] as const;
-const ADMINS_IDS = ["alonso", "alberto"];
+/** Titulares: los dos médicos y la Ing. Elaine (no se archivan ni se borran desde Personal). */
+const ADMINS_IDS = ["alonso", "alberto", "elaine"];
 
 import { permiteColeccion, nivelPersona, AREA_DIRECCION, AREAS_MEDICAS, tipoDocumentoSeguro, type Permisos } from "./permisos";
 const permiteModulo = (p: Permisos, area: string, modulo: string, accion: "ver" | "editar", personaId?: string) => {
@@ -376,7 +377,7 @@ export const restablecer2faServidor = createServerFn({ method: "POST" })
     const sql = await (await modulo()).db();
     const f = (await sql`SELECT nombre, rol FROM usuarios WHERE id = ${data.id}`) as { nombre: string; rol: string }[];
     if (!f[0]) return { ok: false, error: "Usuario no encontrado." };
-    if (f[0].rol === "medico" && u.rol !== "medico") return { ok: false, error: "La verificación de un médico solo la restablece el otro médico." };
+    if (f[0].rol === "medico" && u.rol !== "medico") return { ok: false, error: "La verificación de un titular solo la restablece otro titular (los médicos o la ingeniera)." };
     await sql`UPDATE usuarios SET totp = NULL, totp_ok = false, respaldo = NULL WHERE id = ${data.id}`;
     await sql`DELETE FROM sesiones WHERE usuario_id = ${data.id}`;
     await a.auditar(u.nombre, "Restableció la verificación en dos pasos", f[0].nombre);
@@ -596,7 +597,7 @@ export const eliminarPersonalServidor = createServerFn({ method: "POST" })
     } catch (e) {
       return { ok: false, error: (e as Error).message };
     }
-    if (ADMINS_IDS.includes(data.id)) return { ok: false, error: "Los médicos administradores no se pueden eliminar." };
+    if (ADMINS_IDS.includes(data.id)) return { ok: false, error: "Los titulares (médicos e ingeniera) no se pueden eliminar." };
     const sql = await db();
     const f = (await sql`SELECT nombre, area, documento, archivado FROM usuarios WHERE id = ${data.id} AND rol <> 'medico'`) as { nombre: string; area: string | null; documento: string | null; archivado: string | null }[];
     if (!f[0]) return { ok: false, error: "Esa persona ya no está en el sistema." };

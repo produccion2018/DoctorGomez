@@ -4,11 +4,11 @@ import { Electro, InstalarApp } from "@/components/site/PublicLayout";
 import fondoRinonesPanel from "@/assets/fondo-rinones.jpg";
 import fondoCorazonPanel from "@/assets/fondo-corazon.jpg";
 import type { LucideIcon } from "lucide-react";
-import { Landmark, Globe, Activity, PenLine, Zap, X, Menu, Bot, CalendarDays, Check, ChevronDown, ClipboardList, Clock, Droplets, ExternalLink, FileText, FlaskConical, HeartPulse, KeyRound, LayoutDashboard, LogIn, LogOut, Plus, Receipt, Search, ShieldCheck, Syringe, TrendingUp, Users, CheckCircle2, MessagesSquare, Wallet, MapPin, UserCog, ConciergeBell, Boxes, Stethoscope } from "lucide-react";
+import { Landmark, Globe, Activity, PenLine, Zap, X, Menu, Bot, CalendarDays, Check, ChevronDown, ClipboardList, Clock, Droplets, ExternalLink, FileText, FlaskConical, HeartPulse, KeyRound, LayoutDashboard, LogIn, LogOut, Plus, Receipt, Search, ShieldCheck, Syringe, TrendingUp, Users, CheckCircle2, MessagesSquare, Wallet, MapPin, UserCog, ConciergeBell, Boxes, Stethoscope, BadgeCheck } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { ThemeToggle } from "@/components/theme-provider";
-import { EVT_SESION_PERDIDA, falta2fa, auditar, cerrarSesion, leerAuditoria, sesionActual, sincronizarPersonal, validarSesion, refrescarTodo, hora12, useDato, leerDato, agendaDe, horariosDelDia, proximosDias, resumenAgenda, KEY_AUT, KEY_SUCURSALES, sucursalesDe, sucursalesDePersona, type Sucursal, ahoraClinica, yaPaso, GRACIA_CITA_MIN, nombrePropio, limpiarDoc, KEY_TRIAGE, KEY_NOTAS_ENF, type NotaEnfermeria, type Triage, type NivelTriage, isoDe, type Autorizacion, type Evento, type SessionUser } from "@/lib/auth-local";
+import { EVT_SESION_PERDIDA, esDirectivo, esTitular, falta2fa, auditar, cerrarSesion, leerAuditoria, sesionActual, sincronizarPersonal, validarSesion, refrescarTodo, hora12, useDato, leerDato, agendaDe, horariosDelDia, proximosDias, resumenAgenda, KEY_AUT, KEY_SUCURSALES, sucursalesDe, sucursalesDePersona, type Sucursal, ahoraClinica, yaPaso, GRACIA_CITA_MIN, nombrePropio, limpiarDoc, KEY_TRIAGE, KEY_NOTAS_ENF, type NotaEnfermeria, type Triage, type NivelTriage, isoDe, type Autorizacion, type Evento, type SessionUser } from "@/lib/auth-local";
 import { DOCTORS, ESPECIALIDADES, fotoDoctor, iconoEspecialidad } from "@/data/clinic";
 import logoClinica from "@/assets/logo.png";
 import logoClinicaHD from "@/assets/logo-hd.webp";
@@ -17,6 +17,7 @@ import { HorariosTab, TurnosLectura, TurnosTab } from "@/components/panel/agenda
 import { activarEscrituraAsistida, Avatar, CANALES, COLOR_NOTA, Campo, Estado, FocoTurnos, KEY_MENSAJES, LogFn, Mensaje, Modal, Mov, Seccion, SedeCtx, SedeVista, Tab, Tono, Turno, Vacio, VistaFact, VistaFin, FotoPerfil, abrirIA, cruceCita, diaLocal, esAreaMedica, fechaCorta, fechaLarga, fotoDe, iniciales, inp, leerVistos, nombreCorto, nombrePanelDe, norm, puede, puedeVerCanal, uid, useAgendasSede, usePacientesClinica } from "@/components/panel/comun";
 import { ComunicacionTab } from "@/components/panel/comunicacion";
 import { RRHHTab } from "@/components/panel/rrhh";
+import { JornadaBoton } from "@/components/panel/jornada";
 import { InventarioTab } from "@/components/panel/inventario";
 import { EquiposTab } from "@/components/panel/equipos";
 import { TriageTab } from "@/components/panel/enfermeria";
@@ -389,7 +390,6 @@ function Panel() {
   const triagesEspera = leerDato<Triage[]>(KEY_TRIAGE, []).filter((t) => !t.evolucionId && diaLocal(t.fecha) === isoDe(new Date())).length;
   const badges: Partial<Record<Tab, number>> = { comunicacion: noLeidos, turnos: pendientes, pacientes: pedidosPacientes, auditoria: eventosHoy, ...(esEnf ? {} : { triage: triagesEspera }) };
   const fechaLarga = ahora.toLocaleDateString("es-CO", { weekday: "long", day: "numeric", month: "long" });
-  const hora = ahora.toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit" });
 
   const irHorarios = (id: string) => {
     setHorarioSel(id);
@@ -459,8 +459,8 @@ function Panel() {
           <div className="relative min-w-0 flex-1 leading-tight">
             <p className="font-display text-[13px] font-bold leading-snug">{corto}</p>
             <p className="mt-0.5 flex items-center gap-1.5 truncate text-[11px] text-white/80">
-              {user.id === "alonso" ? <HeartPulse className="size-3 shrink-0" /> : <Droplets className="size-3 shrink-0" />}
-              {esEnf ? `${areaUsuario} · ${esAreaMedica(areaUsuario) ? "Médico" : "Equipo"}` : `${user.id === "alonso" ? "Cardiología" : user.id === "alberto" ? "Nefrología" : "Clínica"} · Administrador`}
+              {user.id === "alonso" ? <HeartPulse className="size-3 shrink-0" /> : esDirectivo(user) ? <BadgeCheck className="size-3 shrink-0" /> : <Droplets className="size-3 shrink-0" />}
+              {esEnf ? `${areaUsuario} · ${esAreaMedica(areaUsuario) ? "Médico" : "Equipo"}` : esDirectivo(user) ? "Dirección · Administradora" : `${user.id === "alonso" ? "Cardiología" : user.id === "alberto" ? "Nefrología" : "Clínica"} · Administrador`}
             </p>
           </div>
         </div>
@@ -546,17 +546,9 @@ function Panel() {
           ))}
         </nav>
 
-        {/* Pie: hora y accesos */}
+        {/* Pie: jornada y accesos */}
         <div className="relative space-y-2.5 border-t border-white/10 p-3">
-          <div className="flex items-center justify-between rounded-xl bg-white/[0.06] px-3 py-2.5 ring-1 ring-white/10 [@media(max-height:720px)]:hidden">
-            <div className="leading-tight">
-              <p className="font-display text-lg font-semibold tabular-nums">{hora}</p>
-              <p className="text-[11px] text-white/55 first-letter:uppercase">{fechaLarga}</p>
-            </div>
-            <span className="flex items-center gap-1.5 rounded-full bg-emerald-400/15 px-2 py-1 text-[11px] font-semibold text-emerald-300">
-              <span className="size-1.5 rounded-full bg-emerald-400" /> En línea
-            </span>
-          </div>
+          {!esTitular(user) && <JornadaBoton user={user} />}
           <button onClick={() => setSeguridad(true)} className="mb-2 flex w-full items-center justify-center gap-1.5 rounded-xl bg-white/[0.06] py-2 text-xs font-medium text-white/80 ring-1 ring-white/10 transition hover:bg-white/10 hover:text-white">
             <ShieldCheck className="size-3.5" /> Mi seguridad
           </button>

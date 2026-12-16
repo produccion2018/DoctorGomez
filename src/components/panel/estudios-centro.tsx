@@ -8,7 +8,7 @@ import type { LucideIcon } from "lucide-react";
 import { Activity, HeartPulse, ScanLine, FileText, Gauge, Home, Bone, Scan, Magnet, Layers, ChevronRight, Search, Plus, Upload, Eye, PenLine, Printer, History, ClipboardList, Check, X, ZoomIn, ZoomOut, RotateCw, Maximize2, AlertTriangle, LineChart, ShieldCheck, Globe, Ban, ArrowLeft, Save, FilePlus2, Siren, UserPlus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { useDato, nuevoId, guardarEnColeccion, subirDocumento, abrirDocumento, KEY_FIRMAS, KEY_PADRON, type PacienteClinica, type SessionUser } from "@/lib/auth-local";
+import { esMedicoTitular, useDato, nuevoId, guardarEnColeccion, subirDocumento, abrirDocumento, KEY_FIRMAS, KEY_PADRON, type PacienteClinica, type SessionUser } from "@/lib/auth-local";
 import { verDocumentoServidor } from "@/lib/servidor";
 import { KEY_MDPA, type MonitoreoMdpa } from "@/lib/mdpa";
 import { vigente, KEY_ESTUDIOS_DX, KEY_ESTUDIOS_PLANTILLAS, TIPOS_ESTUDIO_DX, PLANTILLAS, PRIORIDADES_ESTUDIO, estadoEstudio, codigoInforme, textoInforme, numCampo, esMapa, camposMapa, camposPresurometria, FORMULA_DESCENSO, type EstudioDx, type TipoEstudioDx, type EstadoEstudio, type CampoInforme, type PlantillaPersonal } from "@/lib/estudios";
@@ -236,7 +236,7 @@ function BuscadorPacientes({ tipo, pacientes, fichaDe, estudios, onElegir, onNue
 function NuevoEstudio({ tipo, paciente, pacientes, fichaDe, estudios, user, onMapa, onCreado }: { tipo: TipoEstudioDx; paciente: PacienteHC | null; pacientes: PacienteHC[]; fichaDe: (id: string) => PacienteClinica | undefined; estudios: EstudioDx[]; user: SessionUser; onMapa: (p: PacienteHC) => void; onCreado: (id: string) => void }) {
   const [p, setP] = useState<PacienteHC | null>(paciente);
   const [fecha, setFecha] = useState(hoy());
-  const [solicita, setSolicita] = useState(user.rol === "medico" ? user.nombre : "");
+  const [solicita, setSolicita] = useState(esMedicoTitular(user) ? user.nombre : "");
   const [indicacion, setIndicacion] = useState("");
   const [prioridad, setPrioridad] = useState<(typeof PRIORIDADES_ESTUDIO)[number]>("Rutina");
   const pl = PLANTILLAS[tipo];
@@ -287,7 +287,7 @@ function Expediente({ e, todos, user, log, soloLectura, turnos, abrirEnHistoria,
   const alergias = listaAlergias([f?.alergias, f?.hc?.alergiaMedicamentos, f?.hc?.alergiaAlimentos, f?.hc?.alergiaOtras].filter(Boolean).join(", "));
   const antecedentes = [...(f?.antecedentes ?? []), f?.hc?.patologicos, f?.hc?.personales].filter(Boolean).join(" · ");
   const previos = todos.filter((x) => x.tipo === e.tipo && x.pacienteId === e.pacienteId && x.id !== e.id && !x.anulado).sort((a, b) => b.fecha.localeCompare(a.fecha));
-  const clinico = user.rol === "medico" || (user.area ?? "").includes("(médicos)") || ["Medicina General", "Medicina Interna", "Endocrinología", "Neumología", "Neurología", "Pediatría"].includes(user.area ?? "");
+  const clinico = esMedicoTitular(user) || (user.area ?? "").includes("(médicos)") || ["Medicina General", "Medicina Interna", "Endocrinología", "Neumología", "Neurología", "Pediatría"].includes(user.area ?? "");
   const [comparar, setComparar] = useState<string | null>(null);
   const [subiendo, setSubiendo] = useState(false);
   const est = estadoEstudio(e);

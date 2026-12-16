@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { crearVideollamada, enviarVideollamadaCorreo } from "@/lib/servidor";
 import { confirmar as preguntar } from "@/components/confirmar";
 import { Button } from "@/components/ui/button";
-import { ADMINS, ADMIN_IDS, profesionalesAgenda, especialidadesDe, claveNombre, type RangoDia, sesionActual, guardarYConfirmar, hora12, bloquesDe, horasDeBloque, servicioEn, type BloqueAgenda, useDato, leerDato, agendaDe, horariosDelDia, rangoDia, atiendeEl, proximosDias, resumenAgenda, NOMBRES_DIA, KEY_AGENDA, ahoraClinica, yaPaso, GRACIA_CITA_MIN, KEY_PAPELERA, type ItemPapelera, nombrePropio, limpiarDoc, KEY_ENFERMERIA, type Personal, areaDe, isoDe, type AgendaDoctor, type Agendas, type SessionUser } from "@/lib/auth-local";
+import { ADMINS, ADMIN_IDS, esTitular, profesionalesAgenda, especialidadesDe, claveNombre, type RangoDia, sesionActual, guardarYConfirmar, hora12, bloquesDe, horasDeBloque, servicioEn, type BloqueAgenda, useDato, leerDato, agendaDe, horariosDelDia, rangoDia, atiendeEl, proximosDias, resumenAgenda, NOMBRES_DIA, KEY_AGENDA, ahoraClinica, yaPaso, GRACIA_CITA_MIN, KEY_PAPELERA, type ItemPapelera, nombrePropio, limpiarDoc, KEY_ENFERMERIA, type Personal, areaDe, isoDe, type AgendaDoctor, type Agendas, type SessionUser } from "@/lib/auth-local";
 import { DOCTORS, ESPECIALIDADES } from "@/data/clinic";
 import { KEY_ESTUDIOS_DX, vigente, type EstudioDx } from "@/lib/estudios";
 import { Avatar, Campo, ESTADOS, ESTADO_CLASE, ESTADO_DOT, Estadito, Estado, FocoTurnos, Interruptor, LogFn, Modal, NOMBRES_ESPECIALIDADES, Seccion, SedeCtx, Turno, Vacio, abrirIA, cruceCita, esAreaMedica, esProcedimiento, fechaCorta, fechaHora, fechaISO, fotoDe, hoy, iniciales, inp, maniana, nombreCorto, norm, num, uid, useAgendasSede, usePacientesClinica, waDe } from "./comun";
@@ -954,7 +954,7 @@ export function HorariosTab({ user, log, puedeEditarOtros, inicial = null }: { u
   const { lista: sedesAg, principal: principalAg } = useContext(SedeCtx);
   const [agendas, setAgendas] = useDato<Agendas>(KEY_AGENDA, {});
   const [personal, setPersonal] = useDato<Personal[]>(KEY_ENFERMERIA, []);
-  const esAdmin = ADMIN_IDS.includes(user.id);
+  const esAdmin = ADMIN_IDS.includes(user.id) || esTitular(user);
   // Profesionales con agenda + médicos del equipo (Permisos y accesos) que todavía no tienen horarios
   const todosConAgenda = profesionalesAgenda(agendas);
   // Un perfil por persona: si la misma persona quedó cargada dos veces (una por especialidad), se muestra una sola vez
@@ -966,7 +966,7 @@ export function HorariosTab({ user, log, puedeEditarOtros, inicial = null }: { u
       .filter((p) => p.activo && esAreaMedica(areaDe(p)) && !conAgenda.some((c) => c.id === p.id || claveNombre(c.nombre) === claveNombre(p.nombre)))
       .map((p) => { const e = areaDe(p).replace(" (médicos)", ""); return { id: p.id, nombre: p.nombre, especialidad: e, especialidades: [e], admin: false }; }),
   ];
-  const [sel, setSel] = useState<string>(inicial ?? (esAdmin ? user.id : ADMINS[0]!.id));
+  const [sel, setSel] = useState<string>(inicial ?? (ADMIN_IDS.includes(user.id) ? user.id : ADMINS[0]!.id));
   const [nuevo, setNuevo] = useState({ nombre: "", especialidad: "" });
   const [espSel, setEspSel] = useState<string>("");
   const [nuevaEsp, setNuevaEsp] = useState("");

@@ -5,7 +5,7 @@ import { Play, Pause, SkipBack, SkipForward, Sparkles, Volume2, Loader2, ListChe
 import { toast } from "sonner";
 import { confirmar as preguntar } from "@/components/confirmar";
 import { Button } from "@/components/ui/button";
-import { ADMINS, estadoSeguridad, iniciar2fa, confirmar2fa, desactivar2fa, guardarEmail, restablecer2fa, cambiarClave, cerrarSesion, hora12, modoServidor, useDato, nuevoId, NOMBRES_DIA, KEY_SUCURSALES, sucursalesDe, type Sucursal, nombrePropio, KEY_PADRON, KEY_FIRMAS, KEY_INTEROP, type Interop, type PacienteClinica, KEY_EVOLUCIONES, KEY_ENFERMERIA, tieneClave, borrarClave, eliminarPersonalDefinitivo, leerDato, KEY_AGENDA, ADMIN_IDS, claveNombre, type Agendas, KEY_TRIAGE, KEY_NOTAS_ENF, type Personal, areaDe, linkInvitacion, nuevoTokenInvitacion, invitarEquipoPorCorreo, type Evolucion, isoDe, type Evento, type SessionUser, KEY_SITIO, sitioDe, resumenHorarioClinica, COLORES_PISTA, type DatosSitio, type DiaClinica } from "@/lib/auth-local";
+import { ADMINS, TITULARES, estadoSeguridad, iniciar2fa, confirmar2fa, desactivar2fa, guardarEmail, restablecer2fa, cambiarClave, cerrarSesion, hora12, modoServidor, useDato, nuevoId, NOMBRES_DIA, KEY_SUCURSALES, sucursalesDe, type Sucursal, nombrePropio, KEY_PADRON, KEY_FIRMAS, KEY_INTEROP, type Interop, type PacienteClinica, KEY_EVOLUCIONES, KEY_ENFERMERIA, tieneClave, borrarClave, eliminarPersonalDefinitivo, leerDato, KEY_AGENDA, ADMIN_IDS, claveNombre, type Agendas, KEY_TRIAGE, KEY_NOTAS_ENF, type Personal, areaDe, linkInvitacion, nuevoTokenInvitacion, invitarEquipoPorCorreo, type Evolucion, isoDe, type Evento, type SessionUser, KEY_SITIO, sitioDe, resumenHorarioClinica, COLORES_PISTA, type DatosSitio, type DiaClinica } from "@/lib/auth-local";
 import { MODULOS, SEED_PERMISOS, nivelDe, nivelPersona, clavePersona, mk, type Nivel, type Permisos } from "@/lib/permisos";
 import { AREAS, Area, Avatar, Campo, ESPECIALIDADES_MED, Interruptor, Kpi, LogFn, MIPRES_URL, Modal, NIVELES, Seccion, Turno, Vacio, descargarExcel, diaLocal, edadDe, fechaCorta, fechaDe, fechaHora, fechaLarga, horaDeIso, iniciales, inp, nombreCorto, norm, puede, rangoTxt, usePacientesClinica, useVerMas } from "./comun";
 
@@ -49,15 +49,15 @@ export function PermisosTab({ permisos, setPermisos, log, user }: { permisos: Pe
 
   return (
     <div className="space-y-6">
-      {user.rol === "medico" && ADMINS.some((a) => a.id !== user.id) && (
+      {user.rol === "medico" && TITULARES.some((a) => a.id !== user.id) && (
         <div className="pn-card pn-up flex flex-wrap items-center gap-4 p-5">
           <span className="grid size-11 shrink-0 place-items-center rounded-2xl bg-[#EEF2FB] text-[#1E3A8A] dark:bg-white/10 dark:text-sky-200"><Smartphone className="size-5" /></span>
           <div className="min-w-0 flex-1">
-            <p className="font-semibold">Verificación en dos pasos del otro médico</p>
-            <p className="text-xs text-muted-foreground">Si el otro médico perdió o cambió el celular y no tiene códigos de respaldo, restablézcala aquí. La próxima vez que entre verá el código QR para configurarla de nuevo.</p>
+            <p className="font-semibold">Verificación en dos pasos de los otros titulares</p>
+            <p className="text-xs text-muted-foreground">Si otro titular perdió o cambió el celular y no tiene códigos de respaldo, restablézcala aquí. La próxima vez que entre verá el código QR para configurarla de nuevo.</p>
           </div>
           <div className="flex flex-wrap gap-2">
-            {ADMINS.filter((a) => a.id !== user.id).map((a) => (
+            {TITULARES.filter((a) => a.id !== user.id).map((a) => (
               <button
                 key={a.id}
                 type="button"
@@ -91,7 +91,7 @@ export function PermisosTab({ permisos, setPermisos, log, user }: { permisos: Pe
         <Kpi icon={Bot} label="Con acceso a IA" value={String(AREAS.filter((a) => nivelDe(permisos, a.nombre, "Asistente IA") !== "ninguno").length)} hint="Departamentos que pueden consultar" tono="verde" delay={0.15} />
       </div>
 
-      <Seccion icon={KeyRound} titulo="Permisos por departamento" sub="Los administradores (Dr. Carlos Alonso y Dr. Carlos Alberto Gómez Bolaño) tienen acceso total." delay={0.2}
+      <Seccion icon={KeyRound} titulo="Permisos por departamento" sub="Los titulares (Dr. Carlos Alonso, Dr. Carlos Alberto e Ing. Elaine Lucía Gómez Bolaño) tienen acceso total." delay={0.2}
         acciones={
           <div className="relative">
             <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -1918,7 +1918,7 @@ export function MiSeguridad({ user, onCerrar }: { user: SessionUser; onCerrar: (
 function RestablecerOtro({ user }: { user: SessionUser }) {
   const [equipo] = useDato<Personal[]>(KEY_ENFERMERIA, []);
   const opciones = [
-    ...(user.rol === "medico" ? ADMINS.filter((a) => a.id !== user.id).map((a) => ({ id: a.id, nombre: a.nombre })) : []),
+    ...(user.rol === "medico" ? TITULARES.filter((a) => a.id !== user.id).map((a) => ({ id: a.id, nombre: a.nombre })) : []),
     ...equipo.filter((p) => p.activo).map((p) => ({ id: p.id, nombre: `${p.nombre} · ${areaDe(p)}` })),
   ];
   const [id, setId] = useState("");

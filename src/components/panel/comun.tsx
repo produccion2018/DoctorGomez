@@ -245,7 +245,7 @@ export function nombreCorto(nombre: string) {
 }
 export function iniciales(nombre: string) {
   return nombre
-    .replace(/^Dr\.\s*/, "")
+    .replace(/^(Dra?|Ing)\.\s*/, "")
     .split(" ")
     .filter(Boolean)
     .slice(0, 2)

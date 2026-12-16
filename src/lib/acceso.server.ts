@@ -10,10 +10,11 @@ const DIAS_SESION = 14;
 /** Una sesión sin actividad durante este tiempo se cierra sola (aunque no haya llegado a los 14 días). */
 const HORAS_INACTIVIDAD = 12;
 
-/** Los dos únicos administradores. */
+/** Los tres titulares (administradores con acceso total): los dos médicos y la Ing. Elaine (no atiende pacientes). */
 const ADMINS = [
   { id: "alonso", nombre: "Dr. Carlos Alonso Gómez Bolaño" },
   { id: "alberto", nombre: "Dr. Carlos Alberto Gómez Bolaño" },
+  { id: "elaine", nombre: "Ing. Elaine Lucía Gómez Bolaño" },
 ];
 
 /** Datos que cualquiera puede leer (se muestran en la web pública). */

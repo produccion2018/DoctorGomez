@@ -15,6 +15,7 @@ import {
   ShieldCheck,
   Smartphone,
   Stethoscope,
+  BadgeCheck,
   Syringe,
   Wallet,
   IdCard,
@@ -24,7 +25,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import heroDoctors from "@/assets/hero-doctors.jpg";
 import { pedirRecupero, recuperar2fa, usarRecupero, verificar2fa } from "@/lib/auth-local";
-import { ADMINS, aceptarInvitacion, areaDe, crearClave, iniciarBackend, ingresar, ingresarConDocumento, leerInvitacion, listarEnfermeras, sesionActual, tieneClave, validarSesion, type Enfermera, type Personal, type Rol } from "@/lib/auth-local";
+import { ADMINS, DIRECTIVOS, aceptarInvitacion, areaDe, crearClave, iniciarBackend, ingresar, ingresarConDocumento, leerInvitacion, listarEnfermeras, sesionActual, tieneClave, validarSesion, type Enfermera, type Personal, type Rol } from "@/lib/auth-local";
 
 import logoClinica from "@/assets/logo.png";
 import { Electro, InstalarApp } from "@/components/site/PublicLayout";
@@ -444,7 +445,7 @@ function LoginNormal() {
           ) : (
           <form onSubmit={onSubmit} className="mt-8 space-y-6">
             <div className="lg-up grid grid-cols-2 gap-1 rounded-2xl bg-secondary p-1" style={{ animationDelay: ".1s" }} role="tablist">
-              {([["medico", "Médicos", Stethoscope], ["enfermeria", "Equipo", Syringe]] as const).map(([r, l, Ic]) => (
+              {([["medico", "Dirección", Stethoscope], ["enfermeria", "Equipo", Syringe]] as const).map(([r, l, Ic]) => (
                 <button
                   key={r}
                   type="button"
@@ -470,7 +471,7 @@ function LoginNormal() {
               </div>
             )}
             <div className="lg-up grid gap-3" style={{ animationDelay: ".15s" }}>
-              {(rol === "medico" ? ADMINS.map((a) => ({ id: a.id, nombre: a.nombre, sub: "Médico · Administrador" })) : enfermeras.map((e) => ({ id: e.id, nombre: e.nombre, sub: tieneClave(e.id) ? areaDe(e) : `${areaDe(e)} · primer ingreso` }))).map((a) => {
+              {(rol === "medico" ? [...ADMINS.map((a) => ({ id: a.id, nombre: a.nombre, sub: "Médico · Administrador" })), ...DIRECTIVOS.map((a) => ({ id: a.id, nombre: a.nombre, sub: `${a.cargo} · Administradora` }))] : enfermeras.map((e) => ({ id: e.id, nombre: e.nombre, sub: tieneClave(e.id) ? areaDe(e) : `${areaDe(e)} · primer ingreso` }))).map((a) => {
                 const activo = a.id === adminId;
                 return (
                   <button
@@ -483,7 +484,7 @@ function LoginNormal() {
                     }`}
                   >
                     <span className={`flex size-12 shrink-0 items-center justify-center rounded-xl transition-colors ${activo ? "gradient-deep text-deep-foreground" : "bg-secondary text-primary"}`}>
-                      {rol === "medico" ? <Stethoscope className="size-5" /> : <Syringe className="size-5" />}
+                      {rol === "medico" ? (DIRECTIVOS.some((d) => d.id === a.id) ? <BadgeCheck className="size-5" /> : <Stethoscope className="size-5" />) : <Syringe className="size-5" />}
                     </span>
                     <span className="leading-tight">
                       <span className="block font-semibold">{a.nombre}</span>
@@ -501,7 +502,7 @@ function LoginNormal() {
                     <li>3. Le envía el <b>link de invitación</b> por WhatsApp.</li>
                     <li>4. La persona abre el link, crea su contraseña y entra.</li>
                   </ol>
-                  <button type="button" onClick={() => cambiarRol("medico")} className="mt-4 text-sm font-semibold text-primary hover:underline">Ingresar como médico</button>
+                  <button type="button" onClick={() => cambiarRol("medico")} className="mt-4 text-sm font-semibold text-primary hover:underline">Ingresar como médico o dirección</button>
                 </div>
               )}
             </div>
