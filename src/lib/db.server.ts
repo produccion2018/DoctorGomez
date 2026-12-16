@@ -191,6 +191,7 @@ export async function db(): Promise<Sql> {
         accion text NOT NULL,
         detalle text NOT NULL DEFAULT ''
       )`;
+      await esquemaNomina(sql);
     })().catch((e) => {
       esquemaListo = null;
       throw e;
@@ -201,6 +202,125 @@ export async function db(): Promise<Sql> {
 }
 
 /* ---------- Contraseñas (scrypt con sal) ---------- */
+/** Crea una función o un disparador solo si falta. Dos arranques a la vez pueden chocar en el catálogo: eso no es un error. */
+async function siFalta(sql: Sql, existe: () => Promise<unknown[]>, crear: () => Promise<unknown>) {
+  try {
+    if ((await existe()).length) return;
+    await crear();
+  } catch (e) {
+    const msg = String((e as { code?: string })?.code ?? "") + " " + String((e as Error)?.message ?? "");
+    if (!/23505|42723|42710|already exists|duplicate key/.test(msg)) throw e;
+  }
+}
+
+/**
+ * Autorización de pagos de nómina (16/12/2026). Todo es aditivo: no toca tablas ni datos existentes.
+ * - nomina_aprobaciones: cada autorización de un titular (solo se agregan filas; no se modifican ni se borran).
+ * - nomina_auditoria: cada intento, aprobación, rechazo, cambio y pago (solo se agregan filas).
+ * - nomina_desafios: códigos de un solo uso (se guarda la huella, nunca el código).
+ * - nomina_contactos: correo y celular de verificación de cada titular (solo los cambia el propio titular).
+ * - Disparador en «registros»: una nómina no puede quedar «Aprobada» ni «Pagada» sin una autorización registrada.
+ * Para revertir: scripts/revertir-autorizacion-nomina.sql
+ */
+async function esquemaNomina(sql: Sql) {
+  await sql`CREATE TABLE IF NOT EXISTS nomina_aprobaciones (
+    id text PRIMARY KEY,
+    nomina_id text NOT NULL,
+    periodo text NOT NULL,
+    huella text NOT NULL,
+    total_neto numeric NOT NULL,
+    total_costo numeric NOT NULL,
+    aprobador_id text NOT NULL CHECK (aprobador_id IN ('alonso', 'alberto', 'elaine')),
+    aprobador text NOT NULL,
+    canal text NOT NULL CHECK (canal IN ('app', 'correo', 'sms')),
+    desafio_id text NOT NULL UNIQUE,
+    fecha timestamptz NOT NULL DEFAULT now(),
+    ip text,
+    dispositivo text,
+    sesion text
+  )`;
+  await sql`CREATE TABLE IF NOT EXISTS nomina_auditoria (
+    id bigserial PRIMARY KEY,
+    fecha timestamptz NOT NULL DEFAULT now(),
+    nomina_id text,
+    periodo text,
+    evento text NOT NULL,
+    resultado text NOT NULL,
+    usuario_id text,
+    usuario text,
+    ip text,
+    dispositivo text,
+    sesion text,
+    total numeric,
+    huella text,
+    detalle text NOT NULL DEFAULT ''
+  )`;
+  await sql`CREATE INDEX IF NOT EXISTS nomina_auditoria_nomina ON nomina_auditoria (nomina_id, id)`;
+  await sql`CREATE TABLE IF NOT EXISTS nomina_desafios (
+    id text PRIMARY KEY,
+    tipo text NOT NULL,
+    usuario_id text NOT NULL,
+    nomina_id text,
+    huella text,
+    canal text NOT NULL,
+    destino text,
+    codigo text,
+    expira timestamptz NOT NULL,
+    intentos int NOT NULL DEFAULT 0,
+    usado timestamptz,
+    creado timestamptz NOT NULL DEFAULT now()
+  )`;
+  await sql`CREATE TABLE IF NOT EXISTS nomina_contactos (
+    usuario_id text PRIMARY KEY CHECK (usuario_id IN ('alonso', 'alberto', 'elaine')),
+    email text,
+    celular text,
+    actualizado timestamptz NOT NULL DEFAULT now()
+  )`;
+  await siFalta(
+    sql,
+    () => sql`SELECT 1 FROM pg_proc WHERE proname = 'nomina_solo_agregar'`,
+    () => sql`CREATE FUNCTION nomina_solo_agregar() RETURNS trigger LANGUAGE plpgsql AS $f$
+      BEGIN RAISE EXCEPTION USING MESSAGE = 'Registro de nómina inalterable: no se modifica ni se borra.', ERRCODE = 'P0001'; END $f$`,
+  );
+  for (const t of ["nomina_aprobaciones", "nomina_auditoria"] as const) {
+    await siFalta(
+      sql,
+      () => sql`SELECT 1 FROM pg_trigger WHERE tgname = ${t + "_inalterable"}`,
+      () => (t === "nomina_aprobaciones"
+        ? sql`CREATE TRIGGER nomina_aprobaciones_inalterable BEFORE UPDATE OR DELETE ON nomina_aprobaciones FOR EACH ROW EXECUTE FUNCTION nomina_solo_agregar()`
+        : sql`CREATE TRIGGER nomina_auditoria_inalterable BEFORE UPDATE OR DELETE ON nomina_auditoria FOR EACH ROW EXECUTE FUNCTION nomina_solo_agregar()`),
+    );
+  }
+  await siFalta(
+    sql,
+    () => sql`SELECT 1 FROM pg_proc WHERE proname = 'nomina_exigir_aprobacion'`,
+    () => sql`CREATE FUNCTION nomina_exigir_aprobacion() RETURNS trigger LANGUAGE plpgsql AS $f$
+      BEGIN
+        IF TG_OP = 'DELETE' THEN
+          IF OLD.coleccion = 'gb_nomina' AND OLD.valor ? 'aprobacion' AND (OLD.valor->>'estado') IN ('Aprobada', 'Pagada') THEN
+            RAISE EXCEPTION USING MESSAGE = 'Una nómina autorizada o pagada no se borra.', ERRCODE = 'P0001';
+          END IF;
+          RETURN OLD;
+        END IF;
+        IF NEW.coleccion = 'gb_nomina' AND (NEW.valor->>'estado') IN ('Aprobada', 'Pagada') AND (TG_OP = 'INSERT' OR NEW.valor IS DISTINCT FROM OLD.valor) THEN
+          IF NOT EXISTS (
+            SELECT 1 FROM nomina_aprobaciones a
+            WHERE a.id = NEW.valor->'aprobacion'->>'id' AND a.nomina_id = NEW.id
+              AND a.huella = NEW.valor->'aprobacion'->>'huella' AND a.aprobador_id = NEW.valor->'aprobacion'->>'porId'
+          ) THEN
+            RAISE EXCEPTION USING MESSAGE = 'Una nómina solo queda aprobada o pagada con la autorización de un titular.', ERRCODE = 'P0001';
+          END IF;
+        END IF;
+        RETURN NEW;
+      END $f$`,
+  );
+  await siFalta(
+    sql,
+    () => sql`SELECT 1 FROM pg_trigger WHERE tgname = 'nomina_exigir_aprobacion'`,
+    () => sql`CREATE TRIGGER nomina_exigir_aprobacion BEFORE INSERT OR UPDATE OR DELETE ON registros FOR EACH ROW EXECUTE FUNCTION nomina_exigir_aprobacion()`,
+  );
+}
+
 export function hashClave(clave: string): string {
   const sal = randomBytes(16).toString("hex");
   const h = scryptSync(clave, sal, 64).toString("hex");

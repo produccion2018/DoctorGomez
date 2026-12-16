@@ -4,17 +4,23 @@
  * Los valores legales (salario mínimo, auxilio de transporte, UVT, horas, recargos) están en «Parámetros»
  * para actualizarlos cada año sin tocar el código.
  */
-import { useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import {
   AlertTriangle, BadgeCheck, Banknote, CalendarClock, Briefcase, Calculator, CalendarDays, Check, ChevronDown, Download, FileSpreadsheet, Gift, IdCard, Landmark, Lock,
   Mail, Pencil, Phone, PiggyBank, Printer, RotateCcw, Search, Settings2, ShieldCheck, Trash2, UserCog, UserMinus, UserPlus, Users, Wallet, Loader2, Upload, ClipboardCheck,
+  Send, ShieldAlert, KeyRound, XCircle, Ban, History, Smartphone,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ControlJornada } from "./jornada";
 import { confirmar as preguntar } from "@/components/confirmar";
 import { useDato, nuevoId, nombrePropio, KEY_ENFERMERIA, KEY_AGENDA, ADMIN_IDS, claveNombre, eliminarPersonalDefinitivo, areaDe, guardarEnColeccion, AREA_LAB, PERFILES_LAB, BACTERIOLOGO, TECNICO_LAB, ESTADOS_CRED_LAB, COMPETENCIAS_TECNICO, VERIF_REQUERIDAS, KEY_SUCURSALES, sucursalesDe, type Sucursal, type PerfilLab, type ClaveVerif, type Agendas, type Personal, type SessionUser } from "@/lib/auth-local";
 import { clavePersona, nivelPersona, type Permisos } from "@/lib/permisos";
+import { ESTADOS_EDITABLES, ETIQUETA_ESTADO, NOMBRE_CANAL, limpiarCodigo, type Aprobacion, type CanalVerificacion, type EstadoNomina, type EventoNomina } from "@/lib/nomina-autorizacion";
+import {
+  aprobarNominaServidor, autorizarArchivoBanco, cancelarNominaServidor, confirmarContactoTitular, estadoAutorizacionNomina, historialNomina, iniciarVerificacionNomina,
+  prepararContactoTitular, reabrirNominaServidor, rechazarNominaServidor, registrarPagoNomina, registrarPilaNomina, solicitarAutorizacionNomina,
+} from "@/lib/nomina-servidor";
 import { AREAS, Avatar, Campo, ESPECIALIDADES_MED, Kpi, Modal, Seccion, Vacio, descargarExcel, dinero, fechaCorta, imprimirHtml, inp, nombreCorto, norm, type LogFn, type Mov } from "./comun";
 
 /* ---------- Datos ---------- */
@@ -183,7 +189,7 @@ export type Novedades = {
 };
 const NOV_VACIA: Novedades = { dias: 30, incapacidad: 0, incapacidad50: 0, licenciaEps: 0, incapacidadLaboral: 0, licenciaRemunerada: 0, licencia: 0, vacaciones: 0, hed: 0, hen: 0, rn: 0, dom: 0, rnd: 0, hedd: 0, hend: 0, bonificacion: 0, otrosDevengos: 0, retencion: 0, prestamos: 0, otrasDeducciones: 0 };
 
-export type PagoLinea = { fecha: string; metodo: string; referencia?: string; por: string };
+export type PagoLinea = { fecha: string; metodo: string; referencia?: string; por: string; porId?: string; autorizacion?: string };
 export type LineaNomina = Novedades & {
   empleadoId: string; nombre: string; documento: string; cargo: string; tipoContrato: string; salario: number; salarioIntegral?: boolean; tiempoParcial?: boolean;
   etapaAprendiz?: EtapaAprendiz; teletrabajo?: boolean; riesgoArl: number; banco?: string; tipoCuenta?: string; cuentaPago?: string; dependientes?: boolean; deduccionesRenta?: number;
@@ -194,7 +200,8 @@ export type LineaNomina = Novedades & {
 export type Nomina = {
   id: string;
   periodo: string; // YYYY-MM
-  estado: "Borrador" | "Aprobada" | "Pagada";
+  /** Lo cambia solo el servidor: En preparación → Pendiente → En verificación → Aprobada (por un titular) → Pagada; o Rechazada / Cancelada. */
+  estado: EstadoNomina;
   parametros: ParamNomina;
   lineas: LineaNomina[];
   creado: string;
@@ -205,6 +212,13 @@ export type Nomina = {
   pagadoEl?: string;
   /** Pago de la planilla PILA (aportes a seguridad social y parafiscales). */
   pila?: { fecha: string; planilla?: string; por: string; valor: number };
+  /** Autorización de pago (las escribe solo el servidor). */
+  solicitud?: { por: string; fecha: string; totalNeto: number };
+  verificacion?: { por: string; desde: string; expira: string; canal: CanalVerificacion };
+  aprobacion?: Aprobacion;
+  rechazo?: { por: string; fecha: string; motivo: string };
+  cancelacion?: { por: string; fecha: string; motivo: string };
+  historial?: EventoNomina[];
 };
 
 export type TipoPrestacion = "Prima de servicios" | "Cesantías" | "Intereses de cesantías" | "Vacaciones" | "Dotación" | "Liquidación de contrato";
@@ -494,7 +508,7 @@ export function RRHHTab({ user, log, soloLectura = false }: { user: SessionUser;
     <div className="space-y-6">
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <Kpi icon={Users} label="Personal activo" value={String(activos.length)} hint={`${activos.filter((e) => !esContratista(e.tipoContrato)).length} con contrato laboral · ${activos.filter((e) => esContratista(e.tipoContrato)).length} contratistas`} tono="azul" />
-        <Kpi icon={Wallet} label={`Nómina de ${nombreMes(mesActual()).split(" ")[0]?.toLowerCase()}`} value={totMes ? dinero(totMes.neto) : "Sin preparar"} hint={nominaMes ? `${nominaMes.estado} · neto a pagar` : "Prepárela en Nómina y pagos"} tono="verde" onClick={() => setVista("nomina")} />
+        <Kpi icon={Wallet} label={`Nómina de ${nombreMes(mesActual()).split(" ")[0]?.toLowerCase()}`} value={totMes ? dinero(totMes.neto) : "Sin preparar"} hint={nominaMes ? `${ETIQUETA_ESTADO[nominaMes.estado] ?? nominaMes.estado} · neto a pagar` : "Prepárela en Nómina y pagos"} tono="verde" onClick={() => setVista("nomina")} />
         <Kpi icon={Calculator} label="Costo total del mes" value={totMes ? dinero(totMes.costo) : "—"} hint="Salarios + aportes + provisiones" tono="violeta" />
         <Kpi icon={AlertTriangle} label="Contratos por vencer" value={String(porVencer.length)} hint="En los próximos 30 días" tono={porVencer.length ? "ambar" : "azul"} onClick={() => setVista("personal")} />
       </div>
@@ -1207,11 +1221,16 @@ function NominaVista({ empleados, nominas, setNominas, param, user, log, soloLec
   const [abierta, setAbierta] = useState<string | null>(null);
   const [pagando, setPagando] = useState<{ ids: string[]; metodo: string; referencia: string; fecha: string } | null>(null);
   const [pila, setPila] = useState<{ planilla: string; fecha: string } | null>(null);
+  const [motivo, setMotivo] = useState<{ tipo: "reabrir" | "cancelar"; texto: string } | null>(null);
+  const [ocupado, setOcupado] = useState(false);
   const nomina = nominas.find((n) => n.periodo === periodo);
   const laborales = empleados.filter((e) => e.estado === "Activo" && !esContratista(e.tipoContrato) && e.fechaIngreso <= `${periodo}-31`);
   const contratistas = empleados.filter((e) => e.estado === "Activo" && esContratista(e.tipoContrato));
-  const editable = !soloLectura && nomina?.estado === "Borrador";
-  const puedeReabrir = !soloLectura && (user.rol === "medico" || user.area === "Dirección general");
+  const estado: EstadoNomina = nomina?.estado ?? "Borrador";
+  /** Solo se edita en preparación o después de un rechazo; enviada a autorización queda bloqueada (lo controla el servidor). */
+  const editable = !soloLectura && !!nomina && ESTADOS_EDITABLES.includes(estado);
+  const hayPagos = !!nomina?.lineas.some((l) => l.pago);
+  const puedeReabrir = !soloLectura && (user.rol === "medico" || user.area === "Dirección general" || !hayPagos);
   const paramPeriodo = paramDe(param, periodo);
 
   const lineaDe = (e: Empleado, nov: Novedades = NOV_VACIA): LineaNomina => {
@@ -1258,38 +1277,63 @@ function NominaVista({ empleados, nominas, setNominas, param, user, log, soloLec
     toast.success("Novedades guardadas.");
     setAbierta(null);
   };
-  const aprobar = async () => {
-    if (!(await preguntar({ titulo: `¿Aprobar la nómina de ${nombreMes(periodo)}?`, texto: `Neto a pagar ${dinero(tot.neto)} a ${calc.length} personas. Queda bloqueada para cambios y lista para pagar.`, aceptar: "Aprobar" }))) return;
-    cambiar((n) => ({ ...n, estado: "Aprobada", aprobadoPor: user.nombre, aprobadoEl: new Date().toISOString() }));
-    log("Nómina aprobada", `${nombreMes(periodo)} · neto ${dinero(tot.neto)}`);
+  /** Guarda en pantalla la nómina tal como quedó en el servidor. */
+  const aplicar = (json: string) => {
+    const n = JSON.parse(json) as Nomina;
+    setNominas((l) => (l.some((x) => x.id === n.id) ? l.map((x) => (x.id === n.id ? n : x)) : [...l, n]));
+    return n;
   };
-  const confirmarPago = () => {
+  const solicitar = async () => {
+    if (!nomina) return;
+    if (!(await preguntar({ tono: "info", titulo: `¿Enviar la nómina de ${nombreMes(periodo)} a autorización?`, texto: `Neto a pagar ${dinero(tot.neto)} a ${calc.length} personas. Queda bloqueada y solo la puede autorizar uno de los titulares, con su contraseña y un segundo factor.`, aceptar: "Enviar a autorización" }))) return;
+    setOcupado(true);
+    const r = await solicitarAutorizacionNomina({ data: { id: nomina.id } }).catch((e: Error) => ({ ok: false as const, error: e.message }));
+    setOcupado(false);
+    if (!r.ok) return void toast.error(r.error);
+    aplicar(r.nomina);
+    log("Nómina enviada a autorización", `${nombreMes(periodo)} · neto ${dinero(tot.neto)}`);
+    toast.success("Nómina enviada a autorización. Quedó bloqueada hasta que un titular la apruebe o la rechace.");
+  };
+  const confirmarPago = async () => {
     if (!pagando || !nomina) return;
     const ids = new Set(pagando.ids);
-    const pago: PagoLinea = JSON.parse(JSON.stringify({ fecha: pagando.fecha, metodo: pagando.metodo, referencia: pagando.referencia.trim() || undefined, por: user.nombre })) as PagoLinea;
-    const lineas = nomina.lineas.map((l) => (ids.has(l.empleadoId) && !l.pago ? { ...l, pago } : l));
-    const todas = lineas.every((l) => l.pago);
     const valor = calc.filter(({ l }) => ids.has(l.empleadoId) && !l.pago).reduce((a, { c }) => a + c.neto, 0);
-    cambiar((n) => ({ ...n, lineas, ...(todas ? { estado: "Pagada" as const, pagadoPor: user.nombre, pagadoEl: new Date().toISOString() } : {}) }));
-    const netoTotal = lineas.reduce((a, l) => a + calcular(l, nomina.parametros).neto, 0);
-    egreso(`nomina-${periodo}`, `Nómina ${nombreMes(periodo)}${todas ? "" : " (pagos parciales)"}`, lineas.filter((l) => l.pago).reduce((a, l) => a + calcular(l, nomina.parametros).neto, 0) || netoTotal, pagando.fecha);
+    setOcupado(true);
+    const r = await registrarPagoNomina({ data: { id: nomina.id, empleadoIds: pagando.ids, fecha: pagando.fecha, metodo: pagando.metodo, ...(pagando.referencia.trim() ? { referencia: pagando.referencia.trim() } : {}) } }).catch((e: Error) => ({ ok: false as const, error: e.message }));
+    setOcupado(false);
+    if (!r.ok) return void toast.error(r.error);
+    const n = aplicar(r.nomina);
+    const todas = n.lineas.every((l) => l.pago);
+    egreso(`nomina-${periodo}`, `Nómina ${nombreMes(periodo)}${todas ? "" : " (pagos parciales)"}`, n.lineas.filter((l) => l.pago).reduce((a, l) => a + calcular(l, n.parametros).neto, 0), pagando.fecha);
     log("Pago de nómina", `${nombreMes(periodo)} · ${ids.size} persona(s) · ${dinero(valor)} · ${pagando.metodo}${pagando.referencia ? ` · ref. ${pagando.referencia}` : ""}`);
     toast.success(todas ? "Nómina pagada completa. Quedó registrada como egreso en Finanzas." : "Pago registrado.");
     setPagando(null);
   };
-  const confirmarPila = () => {
+  const confirmarPila = async () => {
     if (!pila || !nomina) return;
-    cambiar((n) => ({ ...n, pila: JSON.parse(JSON.stringify({ fecha: pila.fecha, planilla: pila.planilla.trim() || undefined, por: user.nombre, valor: pilaTotal })) }));
+    setOcupado(true);
+    const r = await registrarPilaNomina({ data: { id: nomina.id, fecha: pila.fecha, ...(pila.planilla.trim() ? { planilla: pila.planilla.trim() } : {}), valor: pilaTotal } }).catch((e: Error) => ({ ok: false as const, error: e.message }));
+    setOcupado(false);
+    if (!r.ok) return void toast.error(r.error);
+    aplicar(r.nomina);
     egreso(`pila-${periodo}`, `Seguridad social y parafiscales (PILA) ${nombreMes(periodo)}`, pilaTotal, pila.fecha);
     log("Planilla PILA pagada", `${nombreMes(periodo)} · ${dinero(pilaTotal)}${pila.planilla ? ` · planilla ${pila.planilla}` : ""}`);
     toast.success("PILA registrada como pagada y como egreso en Finanzas.");
     setPila(null);
   };
-  const reabrir = async () => {
-    if (nomina?.lineas.some((l) => l.pago) && !(await preguntar({ tono: "aviso", titulo: "Esta nómina ya tiene pagos registrados", texto: "Al reabrirla se conservan los pagos hechos. Corrija solo lo necesario.", aceptar: "Entiendo" }))) return;
-    if (!(await preguntar({ tono: "aviso", titulo: "¿Reabrir la nómina?", texto: "Vuelve a borrador para corregir novedades. Queda registrado en la auditoría.", aceptar: "Reabrir" }))) return;
-    cambiar(({ aprobadoPor: _a, aprobadoEl: _b, pagadoPor: _c, pagadoEl: _d, ...n }) => ({ ...n, estado: "Borrador" }));
-    log("Nómina reabierta", nombreMes(periodo));
+  const confirmarMotivo = async () => {
+    if (!motivo || !nomina) return;
+    const texto = motivo.texto.trim();
+    if (texto.length < 4) return void toast.error("Escriba el motivo.");
+    setOcupado(true);
+    const fn = motivo.tipo === "reabrir" ? reabrirNominaServidor : cancelarNominaServidor;
+    const r = await fn({ data: { id: nomina.id, motivo: texto } }).catch((e: Error) => ({ ok: false as const, error: e.message }));
+    setOcupado(false);
+    if (!r.ok) return void toast.error(r.error);
+    aplicar(r.nomina);
+    log(motivo.tipo === "reabrir" ? "Nómina reabierta" : "Nómina cancelada", `${nombreMes(periodo)} · ${texto}`);
+    toast.success(motivo.tipo === "reabrir" ? (nomina.aprobacion ? "Nómina reabierta. La autorización anterior quedó sin efecto: hay que pedirla de nuevo." : "Nómina reabierta para corregir.") : "Nómina cancelada.");
+    setMotivo(null);
   };
   const excel = () => {
     if (!nomina) return;
@@ -1330,8 +1374,11 @@ function NominaVista({ empleados, nominas, setNominas, param, user, log, soloLec
     ]);
     log("Nómina exportada a Excel", nombreMes(periodo));
   };
-  const archivoBanco = () => {
+  const archivoBanco = async () => {
     if (!nomina) return;
+    // El servidor confirma que hay una autorización vigente de un titular y deja constancia
+    const r = await autorizarArchivoBanco({ data: { id: nomina.id } }).catch((e: Error) => ({ ok: false as const, error: e.message }));
+    if (!r.ok) return void toast.error(r.error);
     const pend = calc.filter(({ l }) => !l.pago);
     const sinCuenta = pend.filter(({ l }) => !l.cuentaPago);
     void descargarExcel(`Dispersion nomina ${periodo}`, [{ nombre: "Pagos", filas: pend.map(({ l, c }) => ({ "Tipo de documento": l.documento.split(" ")[0] ?? "CC", Documento: l.documento.split(" ").slice(1).join(" "), Nombre: l.nombre, Banco: l.banco ?? "", "Tipo de cuenta": l.tipoCuenta ?? "", "Número de cuenta": l.cuentaPago ?? "", Valor: c.neto, Concepto: `Nomina ${periodo}` })) }]);
@@ -1341,7 +1388,7 @@ function NominaVista({ empleados, nominas, setNominas, param, user, log, soloLec
 
   return (
     <div className="space-y-6">
-      <Seccion icon={Banknote} titulo={`Nómina de ${nombreMes(periodo)}`} sub={nomina ? `${nomina.estado}${nomina.aprobadoPor ? ` · aprobada por ${nombreCorto(nomina.aprobadoPor)}` : ""}${nomina.pagadoEl ? ` · pagada el ${fechaCorta(nomina.pagadoEl.slice(0, 10))}` : ""}` : "Liquidación mensual del personal con contrato laboral"}
+      <Seccion icon={Banknote} titulo={`Nómina de ${nombreMes(periodo)}`} sub={nomina ? `${ETIQUETA_ESTADO[estado]}${nomina.aprobadoPor && ["Aprobada", "Pagada"].includes(estado) ? ` · autorizada por ${nombreCorto(nomina.aprobadoPor)}` : ""}${nomina.pagadoEl ? ` · pagada el ${fechaCorta(nomina.pagadoEl.slice(0, 10))}` : ""}` : "Liquidación mensual del personal con contrato laboral"}
         acciones={<input type="month" value={periodo} onChange={(e) => { if (e.target.value) { setPeriodo(e.target.value); setAbierta(null); } }} className={inp + " h-10 w-44"} aria-label="Mes de la nómina" />}>
         {Number(periodo.slice(0, 4)) > (nomina?.parametros.anio ?? param.anio) && (
           <p className="mb-4 flex items-start gap-2 rounded-xl bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900 ring-1 ring-amber-200 dark:bg-amber-500/10 dark:text-amber-200 dark:ring-amber-500/25">
@@ -1355,18 +1402,17 @@ function NominaVista({ empleados, nominas, setNominas, param, user, log, soloLec
         ) : (
           <>
             <div className="mb-4 flex flex-wrap items-center gap-2">
-              <span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ring-1 ${nomina.estado === "Pagada" ? "bg-emerald-50 text-emerald-700 ring-emerald-200 dark:bg-emerald-500/10 dark:text-emerald-300" : nomina.estado === "Aprobada" ? "bg-sky-50 text-sky-700 ring-sky-200 dark:bg-sky-500/10 dark:text-sky-300" : "bg-amber-50 text-amber-800 ring-amber-200 dark:bg-amber-500/10 dark:text-amber-200"}`}>
-                {nomina.estado === "Borrador" ? <Pencil className="size-3" /> : nomina.estado === "Aprobada" ? <Lock className="size-3" /> : <BadgeCheck className="size-3" />} {nomina.estado}
-              </span>
-              {nomina.estado !== "Borrador" && <span className="text-xs text-muted-foreground">Pagado {dinero(netoPagado)} de {dinero(tot.neto)} · {pagados.length}/{calc.length} personas</span>}
+              <EstadoNominaBadge estado={estado} />
+              {(estado === "Aprobada" || estado === "Pagada" || hayPagos) && <span className="text-xs text-muted-foreground">Pagado {dinero(netoPagado)} de {dinero(tot.neto)} · {pagados.length}/{calc.length} personas</span>}
               <span className="ml-auto flex flex-wrap gap-2">
                 {editable && <Button size="sm" variant="outline" className="rounded-lg" onClick={actualizarPersonal}><RotateCcw className="size-3.5" /> Actualizar personal y salarios</Button>}
                 <Button size="sm" variant="outline" className="rounded-lg" onClick={excel}><FileSpreadsheet className="size-3.5" /> Excel</Button>
                 <Button size="sm" variant="outline" className="rounded-lg" onClick={() => imprimirResumen(nomina, calc, tot)}><Printer className="size-3.5" /> Resumen</Button>
-                {editable && <Button size="sm" className="rounded-lg" onClick={() => void aprobar()}><Lock className="size-3.5" /> Aprobar</Button>}
-                {!soloLectura && nomina.estado === "Aprobada" && <Button size="sm" variant="outline" className="rounded-lg" onClick={archivoBanco}><Landmark className="size-3.5" /> Archivo para el banco</Button>}
+                {editable && <Button size="sm" className="rounded-lg" disabled={ocupado} onClick={() => void solicitar()}><Send className="size-3.5" /> Enviar a autorización</Button>}
+                {!soloLectura && nomina.estado === "Aprobada" && <Button size="sm" variant="outline" className="rounded-lg" onClick={() => void archivoBanco()}><Landmark className="size-3.5" /> Archivo para el banco</Button>}
                 {!soloLectura && nomina.estado === "Aprobada" && <Button size="sm" className="rounded-lg bg-emerald-600 hover:bg-emerald-700" onClick={() => setPagando({ ids: calc.filter(({ l }) => !l.pago).map(({ l }) => l.empleadoId), metodo: "Transferencia", referencia: "", fecha: isoHoy() })}><BadgeCheck className="size-3.5" /> Pagar todo lo pendiente</Button>}
-                {puedeReabrir && nomina.estado !== "Borrador" && <Button size="sm" variant="ghost" className="rounded-lg" onClick={() => void reabrir()}><RotateCcw className="size-3.5" /> Reabrir</Button>}
+                {puedeReabrir && estado !== "Borrador" && <Button size="sm" variant="ghost" className="rounded-lg" onClick={() => setMotivo({ tipo: "reabrir", texto: "" })}><RotateCcw className="size-3.5" /> Reabrir</Button>}
+                {!soloLectura && !hayPagos && estado !== "Pagada" && estado !== "Cancelada" && <Button size="sm" variant="ghost" className="rounded-lg text-muted-foreground" onClick={() => setMotivo({ tipo: "cancelar", texto: "" })}><Ban className="size-3.5" /> Cancelar nómina</Button>}
               </span>
             </div>
 
@@ -1390,9 +1436,11 @@ function NominaVista({ empleados, nominas, setNominas, param, user, log, soloLec
         )}
       </Seccion>
 
+      {nomina && <AutorizacionNomina nomina={nomina} totalNeto={tot.neto} totalCosto={tot.costo} personas={calc.length} soloLectura={soloLectura} alCambiar={aplicar} />}
+
       {nomina && calc.length > 0 && (
         <Seccion icon={ShieldCheck} titulo="Seguridad social y parafiscales (PILA)" sub="Lo que se paga en la planilla PILA de este mes, por subsistema y por entidad"
-          acciones={!soloLectura && nomina.estado !== "Borrador" ? (nomina.pila ? <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700 ring-1 ring-emerald-200 dark:bg-emerald-500/10 dark:text-emerald-300"><BadgeCheck className="size-3.5" /> Pagada el {fechaCorta(nomina.pila.fecha)}{nomina.pila.planilla ? ` · planilla ${nomina.pila.planilla}` : ""}</span> : <Button size="sm" className="rounded-lg" onClick={() => setPila({ planilla: "", fecha: isoHoy() })}><Check className="size-3.5" /> Registrar pago de PILA</Button>) : undefined}>
+          acciones={!soloLectura && (estado === "Aprobada" || estado === "Pagada") ? (nomina.pila ? <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700 ring-1 ring-emerald-200 dark:bg-emerald-500/10 dark:text-emerald-300"><BadgeCheck className="size-3.5" /> Pagada el {fechaCorta(nomina.pila.fecha)}{nomina.pila.planilla ? ` · planilla ${nomina.pila.planilla}` : ""}</span> : <Button size="sm" className="rounded-lg" onClick={() => setPila({ planilla: "", fecha: isoHoy() })}><Check className="size-3.5" /> Registrar pago de PILA</Button>) : undefined}>
           <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-7">
             {[["Salud", pilaTot.salud], ["Pensión", pilaTot.pension], ["ARL", pilaTot.arl], ["Caja de compensación", pilaTot.caja], ["ICBF", pilaTot.icbf], ["SENA", pilaTot.sena], ["Total PILA", pilaTotal]].map(([k, v]) => (
               <div key={String(k)} className={`rounded-xl p-3 ring-1 ${k === "Total PILA" ? "bg-[rgba(var(--acc),.08)] ring-[rgba(var(--acc),.25)]" : "bg-card ring-border/70 dark:ring-white/10"}`}><p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{k}</p><p className="mt-0.5 font-semibold tabular-nums">{dinero(Number(v))}</p></div>
@@ -1439,8 +1487,8 @@ function NominaVista({ empleados, nominas, setNominas, param, user, log, soloLec
               <Campo label="Fecha del pago"><input type="date" value={pagando.fecha} onChange={(e) => setPagando({ ...pagando, fecha: e.target.value })} className={inp} /></Campo>
             </div>
             <Campo label="Referencia o comprobante (opcional)"><input value={pagando.referencia} onChange={(e) => setPagando({ ...pagando, referencia: e.target.value })} placeholder="N.º de transferencia o lote" className={inp} /></Campo>
-            <p className="text-[11px] text-muted-foreground">Queda registrado en la nómina, en la auditoría y como egreso en Finanzas.</p>
-            <div className="flex justify-end gap-2"><Button variant="ghost" className="rounded-xl" onClick={() => setPagando(null)}>Cancelar</Button><Button className="rounded-xl bg-emerald-600 hover:bg-emerald-700" onClick={confirmarPago}><BadgeCheck className="size-4" /> Confirmar pago</Button></div>
+            <p className="text-[11px] text-muted-foreground">El servidor comprueba que la nómina tenga la autorización vigente de un titular. Queda registrado en la nómina, en la auditoría y como egreso en Finanzas.</p>
+            <div className="flex justify-end gap-2"><Button variant="ghost" className="rounded-xl" onClick={() => setPagando(null)}>Cancelar</Button><Button className="rounded-xl bg-emerald-600 hover:bg-emerald-700" disabled={ocupado} onClick={() => void confirmarPago()}>{ocupado ? <Loader2 className="size-4 animate-spin" /> : <BadgeCheck className="size-4" />} Confirmar pago</Button></div>
           </div>
         </Modal>
       )}
@@ -1452,11 +1500,283 @@ function NominaVista({ empleados, nominas, setNominas, param, user, log, soloLec
               <Campo label="N.º de planilla"><input value={pila.planilla} onChange={(e) => setPila({ ...pila, planilla: e.target.value })} className={inp} /></Campo>
               <Campo label="Fecha de pago"><input type="date" value={pila.fecha} onChange={(e) => setPila({ ...pila, fecha: e.target.value })} className={inp} /></Campo>
             </div>
-            <div className="flex justify-end gap-2"><Button variant="ghost" className="rounded-xl" onClick={() => setPila(null)}>Cancelar</Button><Button className="rounded-xl" onClick={confirmarPila}><Check className="size-4" /> Registrar</Button></div>
+            <div className="flex justify-end gap-2"><Button variant="ghost" className="rounded-xl" onClick={() => setPila(null)}>Cancelar</Button><Button className="rounded-xl" disabled={ocupado} onClick={() => void confirmarPila()}><Check className="size-4" /> Registrar</Button></div>
+          </div>
+        </Modal>
+      )}
+      {motivo && nomina && (
+        <Modal titulo={motivo.tipo === "reabrir" ? `Reabrir la nómina de ${nombreMes(periodo)}` : `Cancelar la nómina de ${nombreMes(periodo)}`} onCerrar={() => setMotivo(null)} ancho="max-w-md">
+          <div className="space-y-4">
+            <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900 ring-1 ring-amber-200 dark:bg-amber-500/10 dark:text-amber-200 dark:ring-amber-500/25">
+              {motivo.tipo === "reabrir"
+                ? (nomina.aprobacion ? "Vuelve a «En preparación» y la autorización del titular queda sin efecto. Para pagar, hay que enviarla de nuevo a autorización." : "Vuelve a «En preparación» para corregirla.") + (hayPagos ? " Los pagos ya registrados se conservan y esas líneas no se pueden cambiar." : "")
+                : "La nómina queda cancelada y no se puede pagar. Si hace falta, se puede reabrir después."}
+            </p>
+            <Campo label="Motivo (queda en la auditoría)"><textarea value={motivo.texto} onChange={(e) => setMotivo({ ...motivo, texto: e.target.value })} rows={3} maxLength={300} className={inp + " h-auto py-2"} /></Campo>
+            <div className="flex justify-end gap-2"><Button variant="ghost" className="rounded-xl" onClick={() => setMotivo(null)}>Volver</Button><Button className="rounded-xl" disabled={ocupado} onClick={() => void confirmarMotivo()}>{motivo.tipo === "reabrir" ? <RotateCcw className="size-4" /> : <Ban className="size-4" />} {motivo.tipo === "reabrir" ? "Reabrir" : "Cancelar nómina"}</Button></div>
           </div>
         </Modal>
       )}
     </div>
+  );
+}
+
+/* ---------- Autorización de pago de nómina (solo los tres titulares) ---------- */
+const TONO_ESTADO: Record<EstadoNomina, string> = {
+  Borrador: "bg-amber-50 text-amber-800 ring-amber-200 dark:bg-amber-500/10 dark:text-amber-200",
+  Pendiente: "bg-violet-50 text-violet-700 ring-violet-200 dark:bg-violet-500/10 dark:text-violet-300",
+  "En verificación": "bg-violet-50 text-violet-700 ring-violet-200 dark:bg-violet-500/10 dark:text-violet-300",
+  Aprobada: "bg-sky-50 text-sky-700 ring-sky-200 dark:bg-sky-500/10 dark:text-sky-300",
+  Pagada: "bg-emerald-50 text-emerald-700 ring-emerald-200 dark:bg-emerald-500/10 dark:text-emerald-300",
+  Rechazada: "bg-red-50 text-red-700 ring-red-200 dark:bg-red-500/10 dark:text-red-300",
+  Cancelada: "bg-secondary text-muted-foreground ring-border",
+};
+const ICONO_ESTADO: Record<EstadoNomina, typeof Lock> = { Borrador: Pencil, Pendiente: Lock, "En verificación": KeyRound, Aprobada: ShieldCheck, Pagada: BadgeCheck, Rechazada: XCircle, Cancelada: Ban };
+
+function EstadoNominaBadge({ estado }: { estado: EstadoNomina }) {
+  const Icono = ICONO_ESTADO[estado] ?? Pencil;
+  return <span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ring-1 ${TONO_ESTADO[estado] ?? TONO_ESTADO.Borrador}`}><Icono className="size-3" /> {ETIQUETA_ESTADO[estado] ?? estado}</span>;
+}
+
+const PASOS_AUTORIZACION: { estados: EstadoNomina[]; l: string }[] = [
+  { estados: ["Borrador", "Rechazada"], l: "En preparación" },
+  { estados: ["Pendiente"], l: "Pendiente de autorización" },
+  { estados: ["En verificación"], l: "En proceso de verificación" },
+  { estados: ["Aprobada"], l: "Aprobada por propietario" },
+  { estados: ["Pagada"], l: "Pago ejecutado" },
+];
+type CanalInfo = { disponible: boolean; motivo?: string; destino?: string | null };
+type InfoAutorizacion = { esTitular: boolean; puedePreparar: boolean; canales?: Record<CanalVerificacion, CanalInfo>; contacto?: { email: string | null; celular: string | null } };
+type HistorialNomina = Extract<Awaited<ReturnType<typeof historialNomina>>, { ok: true }>;
+type Verificacion = { paso: "clave" | "codigo"; password: string; canal: CanalVerificacion; codigo: string; confirmo: boolean; ticket?: string; destino?: string | null; expira?: string; resumen?: { periodo: string; personas: number; totalNeto: number; totalCosto: number } };
+type CambioContacto = { tipo: "correo" | "sms"; destino: string; password: string; codigoApp: string; ticket?: string; enviadoA?: string | null; codigo: string };
+
+function AutorizacionNomina({ nomina, totalNeto, totalCosto, personas, soloLectura, alCambiar }: { nomina: Nomina; totalNeto: number; totalCosto: number; personas: number; soloLectura: boolean; alCambiar: (json: string) => Nomina }) {
+  const [info, setInfo] = useState<InfoAutorizacion | null>(null);
+  const [aviso, setAviso] = useState<string | null>(null);
+  const [hist, setHist] = useState<HistorialNomina | null>(null);
+  const [verHist, setVerHist] = useState(false);
+  const [ver, setVer] = useState<Verificacion | null>(null);
+  const [rechazo, setRechazo] = useState<string | null>(null);
+  const [contacto, setContacto] = useState<CambioContacto | null>(null);
+  const [ocupado, setOcupado] = useState(false);
+  const estado: EstadoNomina = nomina.estado ?? "Borrador";
+  const paso = PASOS_AUTORIZACION.findIndex((p) => p.estados.includes(estado));
+  const porAutorizar = estado === "Pendiente" || estado === "En verificación";
+
+  const cargarInfo = useCallback(async () => {
+    const r = await estadoAutorizacionNomina().catch((e: Error) => ({ ok: false as const, error: e.message }));
+    if (r.ok) { setInfo(r); setAviso(null); } else setAviso(r.error);
+  }, []);
+  const cargarHist = useCallback(async () => {
+    const r = await historialNomina({ data: { id: nomina.id } }).catch(() => null);
+    if (r?.ok) setHist(r);
+  }, [nomina.id]);
+  useEffect(() => { void cargarInfo(); }, [cargarInfo]);
+  useEffect(() => { void cargarHist(); }, [cargarHist, estado, nomina.historial?.length]);
+
+  const canales = info?.canales;
+  const primerCanal = (["app", "correo", "sms"] as CanalVerificacion[]).find((c) => canales?.[c]?.disponible) ?? "app";
+
+  const pedirCodigo = async () => {
+    if (!ver) return;
+    if (!ver.password) return void toast.error("Escriba su contraseña.");
+    setOcupado(true);
+    const r = await iniciarVerificacionNomina({ data: { id: nomina.id, password: ver.password, canal: ver.canal } }).catch((e: Error) => ({ ok: false as const, error: e.message }));
+    setOcupado(false);
+    if (!r.ok) { void cargarHist(); return void toast.error(r.error); }
+    setVer({ ...ver, password: "", paso: "codigo", ticket: r.ticket, destino: r.destino ?? null, expira: r.expira, resumen: r.resumen, codigo: "", confirmo: false });
+    if (r.canal !== "app") toast.success(`Le enviamos un código a ${r.destino ?? "su contacto de verificación"}. Vence en 5 minutos.`);
+  };
+  const autorizar = async () => {
+    if (!ver?.ticket || !ver.resumen) return;
+    const codigo = ver.canal === "app" ? ver.codigo.replace(/\D/g, "") : limpiarCodigo(ver.codigo);
+    if (codigo.length !== 6) return void toast.error("El código tiene 6 caracteres.");
+    if (!ver.confirmo) return void toast.error("Marque la confirmación de que revisó el resumen.");
+    setOcupado(true);
+    const r = await aprobarNominaServidor({ data: { id: nomina.id, ticket: ver.ticket, codigo, confirmo: true, totalVisto: ver.resumen.totalNeto } }).catch((e: Error) => ({ ok: false as const, error: e.message }));
+    setOcupado(false);
+    void cargarHist();
+    if (!r.ok) return void toast.error(r.error);
+    alCambiar(r.nomina);
+    setVer(null);
+    toast.success("Pago de nómina autorizado. Recursos Humanos ya puede ejecutar los pagos.");
+  };
+  const rechazar = async () => {
+    const motivo = (rechazo ?? "").trim();
+    if (motivo.length < 4) return void toast.error("Escriba el motivo del rechazo.");
+    setOcupado(true);
+    const r = await rechazarNominaServidor({ data: { id: nomina.id, motivo } }).catch((e: Error) => ({ ok: false as const, error: e.message }));
+    setOcupado(false);
+    if (!r.ok) return void toast.error(r.error);
+    alCambiar(r.nomina);
+    setRechazo(null);
+    toast.success("Nómina rechazada. Recursos Humanos la corrige y la vuelve a enviar.");
+  };
+  const enviarCodigoContacto = async () => {
+    if (!contacto) return;
+    setOcupado(true);
+    const r = await prepararContactoTitular({ data: { tipo: contacto.tipo, destino: contacto.destino.trim(), password: contacto.password, codigoApp: contacto.codigoApp.replace(/\D/g, "") } }).catch((e: Error) => ({ ok: false as const, error: e.message }));
+    setOcupado(false);
+    if (!r.ok) return void toast.error(r.error);
+    setContacto({ ...contacto, password: "", codigoApp: "", ticket: r.ticket, enviadoA: r.destino, codigo: "" });
+  };
+  const confirmarContacto = async () => {
+    if (!contacto?.ticket) return;
+    setOcupado(true);
+    const r = await confirmarContactoTitular({ data: { ticket: contacto.ticket, codigo: limpiarCodigo(contacto.codigo) } }).catch((e: Error) => ({ ok: false as const, error: e.message }));
+    setOcupado(false);
+    if (!r.ok) return void toast.error(r.error);
+    setContacto(null);
+    toast.success(contacto.tipo === "correo" ? "Correo de verificación registrado." : "Celular de verificación registrado.");
+    void cargarInfo();
+  };
+
+  const eventos = hist?.eventos ?? [];
+  const aprobaciones = hist?.aprobaciones ?? [];
+  const fechaHora = (iso: string) => new Date(iso).toLocaleString("es-CO", { dateStyle: "medium", timeStyle: "short" });
+
+  return (
+    <Seccion icon={ShieldCheck} titulo="Autorización de pago de nómina" sub="Solo los tres titulares autorizan el pago, con su contraseña y un segundo factor. Sin esa autorización no se registra ningún pago.">
+      <ol className="mb-4 grid gap-2 sm:grid-cols-5">
+        {PASOS_AUTORIZACION.map((p, i) => {
+          const hecho = paso > i || estado === "Pagada";
+          const actual = paso === i && estado !== "Cancelada";
+          return (
+            <li key={p.l} className={`flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold ring-1 ${actual ? "bg-[rgba(var(--acc),.10)] text-foreground ring-[rgba(var(--acc),.35)]" : hecho ? "bg-emerald-50 text-emerald-700 ring-emerald-200 dark:bg-emerald-500/10 dark:text-emerald-300" : "bg-card text-muted-foreground ring-border/70 dark:ring-white/10"}`}>
+              <span className={`grid size-5 shrink-0 place-items-center rounded-full text-[10px] ${hecho ? "bg-emerald-600 text-white" : actual ? "bg-[rgb(var(--acc))] text-white" : "bg-secondary"}`}>{hecho ? <Check className="size-3" /> : i + 1}</span>
+              {p.l}
+            </li>
+          );
+        })}
+      </ol>
+
+      <div className="space-y-3 text-sm">
+        <div className="flex flex-wrap items-center gap-2"><EstadoNominaBadge estado={estado} />
+          {nomina.solicitud && porAutorizar && <span className="text-xs text-muted-foreground">Enviada por {nombreCorto(nomina.solicitud.por)} el {fechaHora(nomina.solicitud.fecha)}</span>}
+          {nomina.aprobacion && (estado === "Aprobada" || estado === "Pagada") && <span className="text-xs text-muted-foreground">Autorizada por <b className="text-foreground">{nomina.aprobacion.por}</b> el {fechaHora(nomina.aprobacion.fecha)} · {NOMBRE_CANAL[nomina.aprobacion.canal]} · {dinero(nomina.aprobacion.totalNeto)}</span>}
+        </div>
+        {estado === "Rechazada" && nomina.rechazo && <p className="rounded-xl bg-red-50 px-3.5 py-2.5 text-xs text-red-800 ring-1 ring-red-200 dark:bg-red-500/10 dark:text-red-200 dark:ring-red-500/25"><b>Rechazada por {nomina.rechazo.por}</b> el {fechaHora(nomina.rechazo.fecha)}: {nomina.rechazo.motivo}. Corrija lo indicado y vuelva a enviarla a autorización.</p>}
+        {estado === "Cancelada" && nomina.cancelacion && <p className="rounded-xl bg-secondary/60 px-3.5 py-2.5 text-xs text-muted-foreground ring-1 ring-border">Cancelada por {nomina.cancelacion.por} el {fechaHora(nomina.cancelacion.fecha)}: {nomina.cancelacion.motivo}.</p>}
+        {(estado === "Aprobada" || estado === "Pagada") && !nomina.aprobacion && <p className="flex items-start gap-2 rounded-xl bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900 ring-1 ring-amber-200 dark:bg-amber-500/10 dark:text-amber-200 dark:ring-amber-500/25"><AlertTriangle className="mt-0.5 size-4 shrink-0" /> Esta nómina se aprobó antes de que existiera la autorización de los titulares. Para registrar pagos nuevos hay que reabrirla y enviarla a autorización.</p>}
+        {estado === "Borrador" && <p className="text-xs text-muted-foreground">Recursos Humanos carga las novedades y toca «Enviar a autorización». Desde ese momento la nómina queda bloqueada: cualquier cambio posterior anula la autorización y hay que pedirla de nuevo.</p>}
+
+        {aviso && <p className="flex items-start gap-2 rounded-xl bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900 ring-1 ring-amber-200 dark:bg-amber-500/10 dark:text-amber-200 dark:ring-amber-500/25"><AlertTriangle className="mt-0.5 size-4 shrink-0" /> {aviso}</p>}
+
+        {info?.esTitular ? (
+          <div className="rounded-2xl bg-card p-4 ring-1 ring-border/70 dark:ring-white/10">
+            <p className="flex items-center gap-2 font-semibold"><ShieldCheck className="size-4 text-[rgb(var(--acc))]" /> Usted es titular: puede autorizar o rechazar el pago</p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              {porAutorizar && !soloLectura && <Button size="sm" className="rounded-lg" onClick={() => setVer({ paso: "clave", password: "", canal: primerCanal, codigo: "", confirmo: false })}><KeyRound className="size-3.5" /> Revisar y autorizar</Button>}
+              {porAutorizar && !soloLectura && <Button size="sm" variant="outline" className="rounded-lg" onClick={() => setRechazo("")}><XCircle className="size-3.5" /> Rechazar</Button>}
+              {!porAutorizar && <span className="text-xs text-muted-foreground">No hay nada para autorizar en este momento.</span>}
+            </div>
+            <div className="mt-4 grid gap-2 text-xs sm:grid-cols-3">
+              {(["app", "correo", "sms"] as CanalVerificacion[]).map((c) => {
+                const x = canales?.[c];
+                return (
+                  <div key={c} className="rounded-xl bg-secondary/40 p-3 dark:bg-white/5">
+                    <p className="flex items-center gap-1.5 font-semibold">{c === "app" ? <Smartphone className="size-3.5" /> : c === "correo" ? <Mail className="size-3.5" /> : <Phone className="size-3.5" />} {NOMBRE_CANAL[c]}</p>
+                    <p className={`mt-1 ${x?.disponible ? "text-emerald-700 dark:text-emerald-300" : "text-muted-foreground"}`}>{x?.disponible ? `Disponible${x.destino ? ` · ${x.destino}` : ""}` : (x?.motivo ?? "No disponible")}</p>
+                    {c !== "app" && !soloLectura && <button type="button" className="mt-1.5 text-[11px] font-semibold text-[rgb(var(--acc))] hover:underline" onClick={() => setContacto({ tipo: c, destino: "", password: "", codigoApp: "", codigo: "" })}>{c === "correo" ? (info.contacto?.email ? "Cambiar correo" : "Registrar correo") : info.contacto?.celular ? "Cambiar celular" : "Registrar celular"}</button>}
+                  </div>
+                );
+              })}
+            </div>
+            <p className="mt-2 text-[11px] text-muted-foreground">Solo usted puede registrar o cambiar su correo y su celular de verificación, con su contraseña y el código de su app. Ningún empleado ni administrador puede cambiarlos.</p>
+          </div>
+        ) : info ? (
+          <p className="flex items-start gap-2 rounded-xl bg-secondary/50 px-3.5 py-2.5 text-xs text-muted-foreground dark:bg-white/5"><Lock className="mt-0.5 size-4 shrink-0" /> Solo pueden autorizar el pago el Dr. Carlos Alberto Gómez Bolaño, el Dr. Carlos Alonso Gómez Bolaño y la Ing. Elaine Lucía Gómez Bolaño, cada uno con su propia sesión, su contraseña y un segundo factor. {info.puedePreparar ? "Usted prepara la nómina y la envía a autorización." : ""}</p>
+        ) : null}
+
+        <div>
+          <button type="button" className="inline-flex items-center gap-1.5 text-xs font-semibold text-muted-foreground hover:text-foreground" onClick={() => setVerHist(!verHist)}><History className="size-3.5" /> Historial de autorizaciones ({aprobaciones.length}) y auditoría ({eventos.length}) <ChevronDown className={`size-3.5 transition ${verHist ? "rotate-180" : ""}`} /></button>
+          {verHist && (
+            <div className="mt-3 space-y-3 text-xs">
+              {aprobaciones.length > 0 && (
+                <ul className="divide-y divide-border/60 rounded-xl ring-1 ring-border/70 dark:divide-white/10 dark:ring-white/10">
+                  {aprobaciones.map((x) => (
+                    <li key={x.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2"><ShieldCheck className="size-3.5 text-emerald-600" /><b>{x.aprobador}</b><span>{fechaHora(x.fecha)}</span><span className="text-muted-foreground">{NOMBRE_CANAL[x.canal as CanalVerificacion] ?? x.canal}</span><span className="tabular-nums">{dinero(x.totalNeto)}</span><span className="text-muted-foreground">IP {x.ip ?? "—"}</span><span className="min-w-0 truncate text-muted-foreground" title={x.dispositivo ?? ""}>{x.dispositivo ?? ""}</span></li>
+                  ))}
+                </ul>
+              )}
+              <ul className="max-h-72 divide-y divide-border/60 overflow-auto rounded-xl ring-1 ring-border/70 dark:divide-white/10 dark:ring-white/10">
+                {eventos.length === 0 && <li className="px-3 py-2 text-muted-foreground">Todavía no hay movimientos registrados.</li>}
+                {eventos.map((e, i) => (
+                  <li key={`${e.fecha}-${i}`} className="flex flex-wrap items-center gap-x-3 gap-y-0.5 px-3 py-2">
+                    <span className={`inline-flex size-2 rounded-full ${e.resultado === "ok" ? "bg-emerald-500" : e.resultado === "rechazado" ? "bg-red-500" : "bg-amber-500"}`} title={e.resultado} />
+                    <span className="tabular-nums text-muted-foreground">{fechaHora(e.fecha)}</span><b>{e.evento}</b><span>{e.usuario ?? ""}</span>{e.detalle && <span className="text-muted-foreground">{e.detalle}</span>}{e.ip && <span className="text-muted-foreground">IP {e.ip}</span>}
+                  </li>
+                ))}
+              </ul>
+              <p className="text-[11px] text-muted-foreground">Este registro no se puede modificar ni borrar, ni siquiera desde la base de datos del panel.</p>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {ver && (
+        <Modal titulo={`Autorizar el pago de la nómina de ${nombreMes(nomina.periodo)}`} onCerrar={() => setVer(null)} ancho="max-w-lg">
+          <div className="space-y-4">
+            <div className="grid grid-cols-2 gap-2.5 text-sm">
+              <div className="rounded-xl bg-emerald-50 p-3 ring-1 ring-emerald-200 dark:bg-emerald-500/10 dark:ring-emerald-500/25"><p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Neto a pagar</p><p className="font-display text-lg font-semibold tabular-nums">{dinero(ver.resumen?.totalNeto ?? totalNeto)}</p></div>
+              <div className="rounded-xl bg-card p-3 ring-1 ring-border/70 dark:ring-white/10"><p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Costo total</p><p className="font-display text-lg font-semibold tabular-nums">{dinero(ver.resumen?.totalCosto ?? totalCosto)}</p></div>
+              <p className="col-span-2 text-xs text-muted-foreground">{ver.resumen?.personas ?? personas} personas · período {nombreMes(nomina.periodo)}{nomina.solicitud ? ` · preparada y enviada por ${nomina.solicitud.por}` : ""}. Revise el detalle por persona en la lista de la nómina antes de autorizar.</p>
+            </div>
+            {ver.paso === "clave" ? (
+              <>
+                <Campo label="Su contraseña"><input type="password" autoComplete="current-password" value={ver.password} onChange={(e) => setVer({ ...ver, password: e.target.value })} className={inp} /></Campo>
+                <Campo label="Segundo factor">
+                  <select value={ver.canal} onChange={(e) => setVer({ ...ver, canal: e.target.value as CanalVerificacion })} className={inp}>
+                    {(["app", "correo", "sms"] as CanalVerificacion[]).map((c) => <option key={c} value={c} disabled={!canales?.[c]?.disponible}>{NOMBRE_CANAL[c]}{canales?.[c]?.disponible ? (canales[c].destino ? ` · ${canales[c].destino}` : "") : " · no disponible"}</option>)}
+                  </select>
+                </Campo>
+                {!canales?.[ver.canal]?.disponible && <p className="text-xs text-amber-800 dark:text-amber-200">{canales?.[ver.canal]?.motivo ?? "Ese canal no está disponible."}</p>}
+                <div className="flex justify-end gap-2"><Button variant="ghost" className="rounded-xl" onClick={() => setVer(null)}>Cancelar</Button><Button className="rounded-xl" disabled={ocupado || !canales?.[ver.canal]?.disponible} onClick={() => void pedirCodigo()}>{ocupado ? <Loader2 className="size-4 animate-spin" /> : <KeyRound className="size-4" />} {ver.canal === "app" ? "Continuar" : "Enviar código"}</Button></div>
+              </>
+            ) : (
+              <>
+                {ver.resumen && Math.round(ver.resumen.totalNeto) !== Math.round(totalNeto) && <p className="flex items-start gap-2 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-900 ring-1 ring-amber-200 dark:bg-amber-500/10 dark:text-amber-200"><ShieldAlert className="mt-0.5 size-4 shrink-0" /> El total guardado en el servidor ({dinero(ver.resumen.totalNeto)}) es distinto del que ve en pantalla ({dinero(totalNeto)}). Recargue la página y revise antes de autorizar.</p>}
+                <Campo label={ver.canal === "app" ? "Código de 6 dígitos de su app de autenticación" : `Código de 6 caracteres enviado a ${ver.destino ?? "su contacto"}`}>
+                  <input value={ver.codigo} onChange={(e) => setVer({ ...ver, codigo: e.target.value.toUpperCase().slice(0, 8) })} inputMode={ver.canal === "app" ? "numeric" : "text"} autoComplete="one-time-code" className={inp + " text-center font-mono text-lg tracking-[0.4em]"} />
+                </Campo>
+                {ver.expira && <p className="text-[11px] text-muted-foreground">Vence a las {new Date(ver.expira).toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit" })}. Tiene 5 intentos.</p>}
+                <label className="flex items-start gap-2 rounded-xl bg-secondary/40 p-3 text-xs dark:bg-white/5"><input type="checkbox" className="mt-0.5" checked={ver.confirmo} onChange={(e) => setVer({ ...ver, confirmo: e.target.checked })} /> <span>Revisé el resumen y autorizo el pago de <b>{dinero(ver.resumen?.totalNeto ?? totalNeto)}</b> a {ver.resumen?.personas ?? personas} personas por la nómina de {nombreMes(nomina.periodo)}.</span></label>
+                <div className="flex justify-end gap-2"><Button variant="ghost" className="rounded-xl" onClick={() => setVer(null)}>Cancelar</Button><Button className="rounded-xl bg-emerald-600 hover:bg-emerald-700" disabled={ocupado || !ver.confirmo} onClick={() => void autorizar()}>{ocupado ? <Loader2 className="size-4 animate-spin" /> : <ShieldCheck className="size-4" />} Autorizar pago</Button></div>
+              </>
+            )}
+          </div>
+        </Modal>
+      )}
+      {rechazo !== null && (
+        <Modal titulo={`Rechazar la nómina de ${nombreMes(nomina.periodo)}`} onCerrar={() => setRechazo(null)} ancho="max-w-md">
+          <div className="space-y-4">
+            <Campo label="Motivo (lo ve Recursos Humanos y queda en la auditoría)"><textarea value={rechazo} onChange={(e) => setRechazo(e.target.value)} rows={3} maxLength={300} className={inp + " h-auto py-2"} /></Campo>
+            <div className="flex justify-end gap-2"><Button variant="ghost" className="rounded-xl" onClick={() => setRechazo(null)}>Volver</Button><Button variant="destructive" className="rounded-xl" disabled={ocupado} onClick={() => void rechazar()}><XCircle className="size-4" /> Rechazar</Button></div>
+          </div>
+        </Modal>
+      )}
+      {contacto && (
+        <Modal titulo={contacto.tipo === "correo" ? "Correo de verificación" : "Celular de verificación"} onCerrar={() => setContacto(null)} ancho="max-w-md">
+          <div className="space-y-4">
+            {!contacto.ticket ? (
+              <>
+                <Campo label={contacto.tipo === "correo" ? "Correo nuevo" : "Celular nuevo (con indicativo, por ejemplo +57 300 123 4567)"}><input type={contacto.tipo === "correo" ? "email" : "tel"} value={contacto.destino} onChange={(e) => setContacto({ ...contacto, destino: e.target.value })} className={inp} /></Campo>
+                <Campo label="Su contraseña"><input type="password" autoComplete="current-password" value={contacto.password} onChange={(e) => setContacto({ ...contacto, password: e.target.value })} className={inp} /></Campo>
+                <Campo label="Código de su app de autenticación"><input value={contacto.codigoApp} onChange={(e) => setContacto({ ...contacto, codigoApp: e.target.value })} inputMode="numeric" autoComplete="one-time-code" className={inp} /></Campo>
+                <p className="text-[11px] text-muted-foreground">Le enviamos un código al dato nuevo para confirmar que es suyo.</p>
+                <div className="flex justify-end gap-2"><Button variant="ghost" className="rounded-xl" onClick={() => setContacto(null)}>Cancelar</Button><Button className="rounded-xl" disabled={ocupado} onClick={() => void enviarCodigoContacto()}><Send className="size-4" /> Enviar código</Button></div>
+              </>
+            ) : (
+              <>
+                <Campo label={`Código enviado a ${contacto.enviadoA ?? "su contacto nuevo"}`}><input value={contacto.codigo} onChange={(e) => setContacto({ ...contacto, codigo: e.target.value.toUpperCase().slice(0, 8) })} autoComplete="one-time-code" className={inp + " text-center font-mono text-lg tracking-[0.4em]"} /></Campo>
+                <div className="flex justify-end gap-2"><Button variant="ghost" className="rounded-xl" onClick={() => setContacto(null)}>Cancelar</Button><Button className="rounded-xl" disabled={ocupado} onClick={() => void confirmarContacto()}><Check className="size-4" /> Confirmar</Button></div>
+              </>
+            )}
+          </div>
+        </Modal>
+      )}
+    </Seccion>
   );
 }
 
@@ -1730,7 +2050,7 @@ const fila = (k: string, v: number) => (v ? `<tr><td>${esc(k)}</td><td class="n"
 
 function imprimirComprobante(n: Nomina, l: LineaNomina, c: ReturnType<typeof calcular>) {
   imprimirHtml(`<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Comprobante de pago · ${esc(l.nombre)}</title>${ESTILO}</head><body>
-  <h1>HEGO · Centro de especialidades médicas</h1><p class="m">Comprobante de pago de nómina · ${esc(nombreMes(n.periodo))} · ${n.estado}</p>
+  <h1>HEGO · Centro de especialidades médicas</h1><p class="m">Comprobante de pago de nómina · ${esc(nombreMes(n.periodo))} · ${esc(ETIQUETA_ESTADO[n.estado] ?? n.estado)}</p>
   <p><b>${esc(l.nombre)}</b> · ${esc(l.documento)}<br>${esc(l.cargo)} · ${esc(l.tipoContrato)} · Salario ${dinero(l.salario)} · ${c.trabajados} días trabajados · IBC ${dinero(c.ibc)}</p>
   <div class="cols"><table><tr><th>Devengado</th><th class="n">Valor</th></tr>${fila("Salario del período", c.salarioPeriodo)}${fila("Incapacidad enfermedad general", c.incapacidad)}${fila("Incapacidad laboral", c.incapacidadLaboral)}${fila("Licencia de maternidad o paternidad", c.licenciaEps)}${fila("Licencias remuneradas", c.licenciaRemunerada)}${fila("Vacaciones", c.vacaciones)}${fila("Horas extra y recargos", c.extras)}${fila("Otros pagos salariales", l.otrosDevengos)}${fila(c.conectividad ? "Auxilio de conectividad" : "Auxilio de transporte", c.auxilio)}${fila("Bonificación no salarial", l.bonificacion)}<tr class="t"><td>Total devengado</td><td class="n">${dinero(c.devengado)}</td></tr></table>
   <table><tr><th>Deducciones</th><th class="n">Valor</th></tr>${fila("Salud (4 %)", c.salud)}${fila("Pensión (4 %)", c.pension)}${fila("Fondo de solidaridad pensional", c.solidaridad)}${fila("Retención en la fuente", c.retencion)}${fila("Préstamos o libranzas", l.prestamos)}${fila("Otras deducciones", l.otrasDeducciones)}<tr class="t"><td>Total deducciones</td><td class="n">${dinero(c.deducciones)}</td></tr></table></div>
@@ -1742,7 +2062,7 @@ function imprimirComprobante(n: Nomina, l: LineaNomina, c: ReturnType<typeof cal
 
 function imprimirResumen(n: Nomina, calc: { l: LineaNomina; c: ReturnType<typeof calcular> }[], tot: { devengado: number; deducciones: number; neto: number; aportes: number; prov: number; costo: number }) {
   imprimirHtml(`<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Nómina ${esc(nombreMes(n.periodo))}</title>${ESTILO}</head><body>
-  <h1>HEGO · Nómina de ${esc(nombreMes(n.periodo))}</h1><p class="m">${n.estado}${n.aprobadoPor ? ` · aprobada por ${esc(n.aprobadoPor)}` : ""} · SMMLV ${dinero(n.parametros.smmlv)} · auxilio ${dinero(n.parametros.auxilio)} · recargo dominical ${Math.round(n.parametros.recargoDominical * 100)} %</p>
+  <h1>HEGO · Nómina de ${esc(nombreMes(n.periodo))}</h1><p class="m">${esc(ETIQUETA_ESTADO[n.estado] ?? n.estado)}${n.aprobadoPor ? ` · autorizada por ${esc(n.aprobadoPor)}` : ""} · SMMLV ${dinero(n.parametros.smmlv)} · auxilio ${dinero(n.parametros.auxilio)} · recargo dominical ${Math.round(n.parametros.recargoDominical * 100)} %</p>
   <table><tr><th>Persona</th><th>Cargo</th><th class="n">Devengado</th><th class="n">Deducciones</th><th class="n">Neto</th><th class="n">Costo empresa</th><th>Pago</th></tr>
   ${calc.map(({ l, c }) => `<tr><td>${esc(l.nombre)}<br><span class="m">${esc(l.documento)}</span></td><td>${esc(l.cargo)}</td><td class="n">${dinero(c.devengado)}</td><td class="n">${dinero(c.deducciones)}</td><td class="n">${dinero(c.neto)}</td><td class="n">${dinero(c.costo)}</td><td>${l.pago ? `${fechaCorta(l.pago.fecha)} · ${esc(l.pago.metodo)}` : "Pendiente"}</td></tr>`).join("")}
   <tr class="t"><td colspan="2">Totales (${calc.length})</td><td class="n">${dinero(tot.devengado)}</td><td class="n">${dinero(tot.deducciones)}</td><td class="n">${dinero(tot.neto)}</td><td class="n">${dinero(tot.costo)}</td><td></td></tr></table>

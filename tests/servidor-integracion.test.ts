@@ -44,6 +44,7 @@ vi.mock("@tanstack/react-start/server", () => ({
   setCookie: (k: string, v: string) => h.jar.set(k, v),
   deleteCookie: (k: string) => h.jar.delete(k),
   getRequestIP: () => h.estado.ip,
+  getRequestHeader: (n: string) => (n.toLowerCase() === "user-agent" ? "Navegador de prueba" : undefined),
 }));
 
 type S = typeof import("../src/lib/servidor");
@@ -1888,5 +1889,290 @@ describe("alertas de llegada tarde", () => {
     expect((await J.alertasJornadaRecientes()).ok).toBe(false);
     await entrarComo("alonso");
     await J.guardarDelegadosJornada({ data: { ids: [] } });
+  });
+});
+
+describe("autorización de pagos de nómina (solo titulares, datos ficticios)", () => {
+  let N: typeof import("../src/lib/nomina-servidor");
+  let R: typeof import("../src/components/panel/rrhh");
+  const correos: { to: string[]; text: string }[] = [];
+  const entorno = { RESEND_API_KEY: process.env.RESEND_API_KEY, RESEND_FROM: process.env.RESEND_FROM };
+  const linea = (id: string, nombre: string, documento: string, salario: number) => ({
+    dias: 30, incapacidad: 0, licencia: 0, vacaciones: 0, hed: 0, hen: 0, rn: 0, dom: 0, hedd: 0, hend: 0, bonificacion: 0, otrosDevengos: 0, retencion: 0, prestamos: 0, otrasDeducciones: 0,
+    empleadoId: id, nombre, documento, cargo: "Auxiliar ficticio", tipoContrato: "Término indefinido", salario, riesgoArl: 1, banco: "Banco Ficticio", tipoCuenta: "Ahorros", cuentaPago: `000-FICTICIA-${id}`,
+  });
+  const nomina = (id: string, periodo: string, lineas: ReturnType<typeof linea>[], extra: Record<string, unknown> = {}) => ({ id, periodo, estado: "Borrador", parametros: R.PARAM_BASE, lineas, creado: "2026-12-01", creadoPor: "Raúl Nómina", ...extra });
+  const guardar = (n: Record<string, unknown>) => S.aplicarCambios({ data: { coleccion: "gb_nomina", upserts: [JSON.stringify(n)], borrar: [] } });
+  const leerN = async (id: string) => (await sqlCrudo(`SELECT valor FROM registros WHERE coleccion = 'gb_nomina' AND id = $1`, [id]))[0]?.valor as Record<string, unknown> & { estado: string; lineas: { pago?: unknown }[] };
+  const totalNeto = (ls: ReturnType<typeof linea>[]) => ls.reduce((s, l) => s + R.calcular(l as never, R.PARAM_BASE).neto, 0);
+  const eventos = (id: string) => sqlCrudo(`SELECT evento, resultado, usuario_id, ip, dispositivo FROM nomina_auditoria WHERE nomina_id = $1 ORDER BY id`, [id]);
+
+  /** Pide el código por correo (envío simulado SOLO en la prueba, con fetch interceptado) y devuelve el ticket y el código recibido. */
+  async function pedirCodigo(id: string, clave = "Clave-Medico-123") {
+    const r = await N.iniciarVerificacionNomina({ data: { id, password: clave, canal: "correo" } });
+    if (!r.ok) throw new Error(r.error);
+    const cod = /: ([A-Z0-9]{6})\n/.exec(correos.at(-1)!.text)![1]!;
+    return { ticket: r.ticket, codigo: cod, total: r.resumen.totalNeto };
+  }
+
+  beforeAll(async () => {
+    N = await import("../src/lib/nomina-servidor");
+    R = await import("../src/components/panel/rrhh");
+    await crearUsuario("rrhhn", "Raúl Nómina", "personal", "Recursos Humanos");
+    await crearUsuario("dirn", "Diana Directora", "personal", "Dirección general");
+    await sqlCrudo(`UPDATE usuarios SET totp_ok = true WHERE id = 'dirn'`);
+    await crearUsuario("recepn", "Rita Recepción", "personal", "Recepción");
+    await sqlCrudo(`UPDATE usuarios SET hash = $1, totp_ok = true, totp = NULL WHERE id = 'alonso'`, [D.hashClave("Clave-Medico-123")]);
+    await sqlCrudo(`UPDATE usuarios SET hash = $1, totp_ok = true, totp = NULL WHERE id = 'alberto'`, [D.hashClave("Clave-Alberto-123")]);
+    await sqlCrudo(`INSERT INTO nomina_contactos (usuario_id, email) VALUES ('alonso', 'titular.uno@clinica-ficticia.example'), ('alberto', 'titular.dos@clinica-ficticia.example') ON CONFLICT (usuario_id) DO UPDATE SET email = EXCLUDED.email`);
+  });
+  beforeEach(() => {
+    process.env.RESEND_API_KEY = "re_prueba_ficticia";
+    process.env.RESEND_FROM = "HEGO <seguridad@clinica-ficticia.example>";
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (_u, init) => {
+      const b = JSON.parse(String((init as RequestInit).body)) as { to: string[]; text: string };
+      correos.push(b);
+      return new Response("{}", { status: 200 });
+    });
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    for (const [k, v] of Object.entries(entorno)) v === undefined ? delete process.env[k] : (process.env[k] = v);
+  });
+
+  it("por la vía general nadie marca una nómina como aprobada o pagada, y la base tampoco lo acepta", async () => {
+    await entrarComo("rrhhn");
+    const ls = [linea("e1", "Ana Ficticia", "CC 1001", 2000000)];
+    expect((await guardar(nomina("nom-2031-01", "2031-01", ls, { estado: "Aprobada", aprobadoPor: "Raúl", aprobacion: { id: "falsa", porId: "alonso", huella: "x" } }))).ok).toBe(true);
+    const g = await leerN("nom-2031-01");
+    expect(g.estado).toBe("Borrador");
+    expect(g["aprobacion"]).toBeUndefined();
+    expect((await guardar({ ...g, estado: "Pagada", lineas: [{ ...ls[0], pago: { fecha: "2031-01-30", metodo: "Transferencia", por: "Raúl" } }] })).ok).toBe(true);
+    const g2 = await leerN("nom-2031-01");
+    expect(g2.estado).toBe("Borrador");
+    expect(g2.lineas[0]!.pago).toBeUndefined();
+    // Ni escribiendo directo en la base: sin una autorización registrada, no queda aprobada
+    await expect(sqlCrudo(`UPDATE registros SET valor = jsonb_set(valor, '{estado}', '"Aprobada"') WHERE coleccion = 'gb_nomina' AND id = 'nom-2031-01'`)).rejects.toThrow(/autorización de un titular/);
+    // Y sin autorización no se registra ningún pago
+    expect((await N.registrarPagoNomina({ data: { id: "nom-2031-01", empleadoIds: ["e1"], fecha: "2031-01-30", metodo: "Transferencia" } })).ok).toBe(false);
+  });
+
+  it("un empleado de RR. HH. prepara y envía, pero no puede autorizar", async () => {
+    await entrarComo("rrhhn");
+    const ls = [linea("e1", "Ana Ficticia", "CC 1001", 2000000), linea("e2", "Beto Ficticio", "CC 1002", 2500000)];
+    await guardar(nomina("nom-2031-02", "2031-02", ls));
+    const s = await N.solicitarAutorizacionNomina({ data: { id: "nom-2031-02" } });
+    expect(s.ok).toBe(true);
+    expect((await leerN("nom-2031-02")).estado).toBe("Pendiente");
+    // Enviada: queda bloqueada para cambios
+    const cambio = await guardar({ ...(await leerN("nom-2031-02")), lineas: [{ ...ls[0], salario: 9000000 }, ls[1]] });
+    expect(cambio.ok).toBe(false);
+    const ini = await N.iniciarVerificacionNomina({ data: { id: "nom-2031-02", password: "Clave-Prueba-123", canal: "correo" } });
+    expect(ini.ok).toBe(false);
+    expect((await N.aprobarNominaServidor({ data: { id: "nom-2031-02", ticket: "x", codigo: "ABC234", confirmo: true, totalVisto: totalNeto(ls) } })).ok).toBe(false);
+    expect((await N.rechazarNominaServidor({ data: { id: "nom-2031-02", motivo: "Me rechazo sola" } })).ok).toBe(false);
+    const ev = await eventos("nom-2031-02");
+    expect(ev.some((e) => e.evento === "Intento de autorizar sin ser titular" && e.resultado === "rechazado" && e.usuario_id === "rrhhn")).toBe(true);
+    expect(correos.length).toBe(0); // no se mandó ningún código
+  });
+
+  it("un administrador (Dirección general) no puede autorizar, ni aunque le pongan rol de administrador", async () => {
+    await entrarComo("dirn");
+    expect((await N.iniciarVerificacionNomina({ data: { id: "nom-2031-02", password: "Clave-Prueba-123", canal: "correo" } })).ok).toBe(false);
+    await sqlCrudo(`UPDATE usuarios SET rol = 'medico' WHERE id = 'dirn'`);
+    try {
+      await entrarComo("dirn");
+      expect((await N.iniciarVerificacionNomina({ data: { id: "nom-2031-02", password: "Clave-Prueba-123", canal: "correo" } })).ok).toBe(false);
+      expect((await N.estadoAutorizacionNomina()).ok && (await N.estadoAutorizacionNomina() as { esTitular: boolean }).esTitular).toBe(false);
+    } finally {
+      await sqlCrudo(`UPDATE usuarios SET rol = 'personal' WHERE id = 'dirn'`);
+    }
+    // La base solo acepta autorizaciones de los tres titulares
+    await expect(sqlCrudo(`INSERT INTO nomina_aprobaciones (id, nomina_id, periodo, huella, total_neto, total_costo, aprobador_id, aprobador, canal, desafio_id) VALUES ('apr-falsa','nom-2031-02','2031-02','x',1,1,'dirn','Diana','correo','d-falso')`)).rejects.toThrow();
+    // Y nadie cambia el contacto de verificación de un titular
+    expect((await N.prepararContactoTitular({ data: { tipo: "correo", destino: "otra@ficticio.example", password: "Clave-Prueba-123", codigoApp: "123456" } })).ok).toBe(false);
+  });
+
+  it("sin el segundo factor correcto, un titular no aprueba (contraseña, código, intentos, canal sin configurar)", async () => {
+    await entrarComo("alonso");
+    expect((await N.iniciarVerificacionNomina({ data: { id: "nom-2031-02", password: "mala-clave", canal: "correo" } })).ok).toBe(false);
+    // App de autenticación sin configurar: no disponible
+    expect((await N.iniciarVerificacionNomina({ data: { id: "nom-2031-02", password: "Clave-Medico-123", canal: "app" } })).ok).toBe(false);
+    // Remitente de pruebas de Resend: el correo no cuenta como canal real
+    process.env.RESEND_FROM = "onboarding@resend.dev";
+    const sinDominio = await N.iniciarVerificacionNomina({ data: { id: "nom-2031-02", password: "Clave-Medico-123", canal: "correo" } });
+    expect(sinDominio.ok).toBe(false);
+    if (!sinDominio.ok) expect(sinDominio.error).toMatch(/dominio/);
+    // SMS sin proveedor
+    expect((await N.iniciarVerificacionNomina({ data: { id: "nom-2031-02", password: "Clave-Medico-123", canal: "sms" } })).ok).toBe(false);
+    process.env.RESEND_FROM = "HEGO <seguridad@clinica-ficticia.example>";
+    await sqlCrudo(`DELETE FROM intentos WHERE clave = 'nomina:alonso'`);
+    const { ticket, codigo } = await pedirCodigo("nom-2031-02");
+    expect(codigo).toMatch(/^[A-Z0-9]{6}$/);
+    expect(correos.at(-1)!.to).toEqual(["titular.uno@clinica-ficticia.example"]);
+    // El código no queda guardado en texto plano
+    expect(JSON.stringify(await sqlCrudo(`SELECT * FROM nomina_desafios`))).not.toContain(codigo);
+    // Sin código o con código equivocado: no
+    expect((await N.aprobarNominaServidor({ data: { id: "nom-2031-02", ticket, codigo: "", confirmo: true, totalVisto: 0 } })).ok).toBe(false);
+    for (let i = 0; i < 4; i++) expect((await N.aprobarNominaServidor({ data: { id: "nom-2031-02", ticket, codigo: "ZZZZZ2", confirmo: true, totalVisto: 0 } })).ok).toBe(false);
+    // 5 fallos: bloqueo temporal, aunque después ponga el correcto
+    const tarde = await N.aprobarNominaServidor({ data: { id: "nom-2031-02", ticket, codigo, confirmo: true, totalVisto: 0 } });
+    expect(tarde.ok).toBe(false);
+    expect((await leerN("nom-2031-02")).estado).not.toBe("Aprobada");
+    await sqlCrudo(`DELETE FROM intentos WHERE clave = 'nomina:alonso'`);
+    // Un código vencido tampoco sirve
+    const otro = await pedirCodigo("nom-2031-02");
+    await sqlCrudo(`UPDATE nomina_desafios SET expira = now() - interval '1 minute' WHERE usado IS NULL`);
+    expect((await N.aprobarNominaServidor({ data: { id: "nom-2031-02", ticket: otro.ticket, codigo: otro.codigo, confirmo: true, totalVisto: otro.total } })).ok).toBe(false);
+    expect((await eventos("nom-2031-02")).filter((e) => e.evento === "Código incorrecto al autorizar").length).toBeGreaterThanOrEqual(4);
+  });
+
+  it("freno a pedidos masivos de códigos", async () => {
+    await entrarComo("alberto");
+    let frenado = false;
+    for (let i = 0; i < 7; i++) {
+      const r = await N.iniciarVerificacionNomina({ data: { id: "nom-2031-02", password: "Clave-Alberto-123", canal: "correo" } });
+      if (!r.ok && /demasiados códigos/i.test(r.error)) frenado = true;
+    }
+    expect(frenado).toBe(true);
+    expect(correos.filter((c) => c.to[0] === "titular.dos@clinica-ficticia.example").length).toBeLessThanOrEqual(5);
+  });
+
+  it("el titular con contraseña y código aprueba; queda registrado con IP, dispositivo y sesión, y recién ahí se paga", async () => {
+    await sqlCrudo(`DELETE FROM intentos WHERE clave LIKE 'nomina:%'`);
+    await entrarComo("alonso");
+    const { ticket, codigo, total } = await pedirCodigo("nom-2031-02");
+    expect(total).toBe(totalNeto([linea("e1", "Ana Ficticia", "CC 1001", 2000000), linea("e2", "Beto Ficticio", "CC 1002", 2500000)]));
+    expect((await leerN("nom-2031-02")).estado).toBe("En verificación");
+    // Sin confirmación expresa, o con otro total, no
+    expect((await N.aprobarNominaServidor({ data: { id: "nom-2031-02", ticket, codigo, confirmo: false, totalVisto: total } })).ok).toBe(false);
+    expect((await N.aprobarNominaServidor({ data: { id: "nom-2031-02", ticket, codigo, confirmo: true, totalVisto: total + 1 } })).ok).toBe(false);
+    const ok = await N.aprobarNominaServidor({ data: { id: "nom-2031-02", ticket, codigo: codigo.toLowerCase(), confirmo: true, totalVisto: total } });
+    expect(ok.ok).toBe(true);
+    const n = await leerN("nom-2031-02");
+    expect(n.estado).toBe("Aprobada");
+    const ap = (await sqlCrudo(`SELECT * FROM nomina_aprobaciones WHERE nomina_id = 'nom-2031-02'`))[0]!;
+    expect(ap.aprobador_id).toBe("alonso");
+    expect(ap.aprobador).toBe("Dr. Carlos Alonso Gómez Bolaño");
+    expect(Number(ap.total_neto)).toBe(total);
+    expect(ap.ip).toBe(h.estado.ip);
+    expect(ap.dispositivo).toBe("Navegador de prueba");
+    expect(String(ap.sesion)).toMatch(/^[a-f0-9]{16}$/);
+    expect((n["aprobacion"] as { id: string }).id).toBe(ap.id);
+    // El mismo código no se reutiliza
+    expect((await N.aprobarNominaServidor({ data: { id: "nom-2031-02", ticket, codigo, confirmo: true, totalVisto: total } })).ok).toBe(false);
+    // La autorización y la auditoría no se modifican ni se borran (ni siquiera en la base)
+    await expect(sqlCrudo(`UPDATE nomina_aprobaciones SET aprobador_id = 'alberto' WHERE id = $1`, [ap.id])).rejects.toThrow(/inalterable/);
+    await expect(sqlCrudo(`DELETE FROM nomina_aprobaciones WHERE id = $1`, [ap.id])).rejects.toThrow(/inalterable/);
+    await expect(sqlCrudo(`DELETE FROM nomina_auditoria WHERE nomina_id = 'nom-2031-02'`)).rejects.toThrow(/inalterable/);
+    await expect(sqlCrudo(`DELETE FROM registros WHERE coleccion = 'gb_nomina' AND id = 'nom-2031-02'`)).rejects.toThrow(/no se borra/);
+    // Paso 4: recién ahora RR. HH. registra el pago
+    await entrarComo("recepn");
+    expect((await N.registrarPagoNomina({ data: { id: "nom-2031-02", empleadoIds: ["e1"], fecha: "2031-02-28", metodo: "Transferencia" } })).ok).toBe(false);
+    await entrarComo("rrhhn");
+    const p1 = await N.registrarPagoNomina({ data: { id: "nom-2031-02", empleadoIds: ["e1"], fecha: "2031-02-28", metodo: "Transferencia", referencia: "REF-FICTICIA" } });
+    expect(p1.ok).toBe(true);
+    expect((await leerN("nom-2031-02")).estado).toBe("Aprobada");
+    expect((await N.registrarPagoNomina({ data: { id: "nom-2031-02", empleadoIds: ["e2"], fecha: "2031-02-28", metodo: "Transferencia" } })).ok).toBe(true);
+    const fin = await leerN("nom-2031-02");
+    expect(fin.estado).toBe("Pagada");
+    expect((fin.lineas[0]!.pago as { autorizacion: string }).autorizacion).toBe(ap.id);
+    const ev = (await eventos("nom-2031-02")).map((e) => e.evento);
+    for (const x of ["Solicitud de autorización", "Aprobada por titular", "Pago ejecutado (parcial)", "Pago ejecutado (completo)"]) expect(ev).toContain(x);
+    const h1 = await N.historialNomina({ data: { id: "nom-2031-02" } });
+    expect(h1.ok && h1.aprobaciones.length).toBe(1);
+  });
+
+  it("si la nómina cambia después de la solicitud, la autorización anterior deja de valer", async () => {
+    await sqlCrudo(`DELETE FROM intentos WHERE clave LIKE 'nomina:%'`);
+    await entrarComo("rrhhn");
+    const ls = [linea("e1", "Ana Ficticia", "CC 1001", 2000000)];
+    await guardar(nomina("nom-2031-03", "2031-03", ls));
+    expect((await N.solicitarAutorizacionNomina({ data: { id: "nom-2031-03" } })).ok).toBe(true);
+    await entrarComo("alonso");
+    const { ticket, codigo, total } = await pedirCodigo("nom-2031-03");
+    expect((await N.aprobarNominaServidor({ data: { id: "nom-2031-03", ticket, codigo, confirmo: true, totalVisto: total } })).ok).toBe(true);
+    // Alguien cambia la cuenta bancaria directo en la base: el pago se frena
+    await sqlCrudo(`UPDATE registros SET valor = jsonb_set(valor, '{lineas,0,cuentaPago}', '"999-OTRA-CUENTA"') WHERE coleccion = 'gb_nomina' AND id = 'nom-2031-03'`);
+    await entrarComo("rrhhn");
+    const pago = await N.registrarPagoNomina({ data: { id: "nom-2031-03", empleadoIds: ["e1"], fecha: "2031-03-30", metodo: "Transferencia" } });
+    expect(pago.ok).toBe(false);
+    if (!pago.ok) expect(pago.error).toMatch(/cambió/);
+    expect((await N.autorizarArchivoBanco({ data: { id: "nom-2031-03" } })).ok).toBe(false);
+    // Por la vía normal, corregir obliga a reabrir: la autorización se pierde y hay que empezar de nuevo
+    expect((await N.reabrirNominaServidor({ data: { id: "nom-2031-03", motivo: "Corregir cuenta" } })).ok).toBe(true);
+    const n = await leerN("nom-2031-03");
+    expect(n.estado).toBe("Borrador");
+    expect(n["aprobacion"]).toBeUndefined();
+    expect((await N.registrarPagoNomina({ data: { id: "nom-2031-03", empleadoIds: ["e1"], fecha: "2031-03-30", metodo: "Transferencia" } })).ok).toBe(false);
+    expect((await eventos("nom-2031-03")).some((e) => e.evento === "Autorización invalidada (reabierta)")).toBe(true);
+    // Cambio después de pedir el código y antes de aprobar: tampoco
+    expect((await guardar({ ...n, lineas: [{ ...ls[0], cuentaPago: "000-FICTICIA-e1" }] })).ok).toBe(true);
+    expect((await N.solicitarAutorizacionNomina({ data: { id: "nom-2031-03" } })).ok).toBe(true);
+    await entrarComo("alonso");
+    const v = await pedirCodigo("nom-2031-03");
+    await sqlCrudo(`UPDATE registros SET valor = jsonb_set(valor, '{lineas,0,salario}', '9000000') WHERE coleccion = 'gb_nomina' AND id = 'nom-2031-03'`);
+    const r = await N.aprobarNominaServidor({ data: { id: "nom-2031-03", ticket: v.ticket, codigo: v.codigo, confirmo: true, totalVisto: v.total } });
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error).toMatch(/cambió/);
+  });
+
+  it("un titular no autoriza su propio pago; lo tiene que hacer otro", async () => {
+    await sqlCrudo(`DELETE FROM intentos WHERE clave LIKE 'nomina:%'`);
+    await entrarComo("rrhhn");
+    await guardar(nomina("nom-2031-04", "2031-04", [linea("e9", "Carlos Alonso Gómez Bolaño", "CC 9999", 5000000)]));
+    expect((await N.solicitarAutorizacionNomina({ data: { id: "nom-2031-04" } })).ok).toBe(true);
+    await entrarComo("alonso");
+    const r = await N.iniciarVerificacionNomina({ data: { id: "nom-2031-04", password: "Clave-Medico-123", canal: "correo" } });
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error).toMatch(/otro titular/);
+    await entrarComo("alberto");
+    const v = await pedirCodigo("nom-2031-04", "Clave-Alberto-123").catch(() => null);
+    // (alberto quedó frenado por los pedidos masivos de la prueba anterior: se limpia el freno y vuelve a pedir)
+    if (!v) {
+      await sqlCrudo(`DELETE FROM intentos WHERE clave LIKE 'nomina:envios:alberto'`);
+    }
+    const w = v ?? (await pedirCodigo("nom-2031-04", "Clave-Alberto-123"));
+    expect((await N.aprobarNominaServidor({ data: { id: "nom-2031-04", ticket: w.ticket, codigo: w.codigo, confirmo: true, totalVisto: w.total } })).ok).toBe(true);
+  });
+
+  it("también funciona con la app de autenticación del titular (sin reutilizar el código)", async () => {
+    const secreto = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+    await sqlCrudo(`DELETE FROM intentos WHERE clave LIKE 'nomina:%'`);
+    await sqlCrudo(`UPDATE usuarios SET totp = $1, totp_paso = 0 WHERE id = 'alonso'`, [secreto]);
+    await entrarComo("rrhhn");
+    const ls = [linea("e1", "Ana Ficticia", "CC 1001", 2000000)];
+    await guardar(nomina("nom-2031-05", "2031-05", ls));
+    expect((await N.solicitarAutorizacionNomina({ data: { id: "nom-2031-05" } })).ok).toBe(true);
+    await entrarComo("alonso");
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(59_000);
+    try {
+      const r = await N.iniciarVerificacionNomina({ data: { id: "nom-2031-05", password: "Clave-Medico-123", canal: "app" } });
+      expect(r.ok).toBe(true);
+      if (!r.ok) return;
+      const ok = await N.aprobarNominaServidor({ data: { id: "nom-2031-05", ticket: r.ticket, codigo: "287082", confirmo: true, totalVisto: r.resumen.totalNeto } });
+      expect(ok.ok).toBe(true);
+    } finally {
+      vi.useRealTimers();
+      await sqlCrudo(`UPDATE usuarios SET totp = NULL WHERE id = 'alonso'`);
+    }
+    expect((await sqlCrudo(`SELECT canal FROM nomina_aprobaciones WHERE nomina_id = 'nom-2031-05'`))[0]?.canal).toBe("app");
+  });
+
+  it("rechazar y cancelar: solo los titulares rechazan; una nómina con pagos no se cancela ni se borra", async () => {
+    await sqlCrudo(`DELETE FROM intentos WHERE clave LIKE 'nomina:%'`);
+    await entrarComo("rrhhn");
+    await guardar(nomina("nom-2031-06", "2031-06", [linea("e1", "Ana Ficticia", "CC 1001", 2000000)]));
+    expect((await N.solicitarAutorizacionNomina({ data: { id: "nom-2031-06" } })).ok).toBe(true);
+    await entrarComo("alberto");
+    expect((await N.rechazarNominaServidor({ data: { id: "nom-2031-06", motivo: "" } })).ok).toBe(false);
+    expect((await N.rechazarNominaServidor({ data: { id: "nom-2031-06", motivo: "Falta la novedad de horas extra" } })).ok).toBe(true);
+    expect((await leerN("nom-2031-06")).estado).toBe("Rechazada");
+    await entrarComo("rrhhn");
+    expect((await N.cancelarNominaServidor({ data: { id: "nom-2031-06", motivo: "Se liquida con la próxima" } })).ok).toBe(true);
+    expect((await leerN("nom-2031-06")).estado).toBe("Cancelada");
+    expect((await N.cancelarNominaServidor({ data: { id: "nom-2031-02", motivo: "Intento sobre una pagada" } })).ok).toBe(false);
+    expect((await S.aplicarCambios({ data: { coleccion: "gb_nomina", upserts: [], borrar: ["nom-2031-02"] } })).ok).toBe(false);
   });
 });

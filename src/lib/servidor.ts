@@ -1217,6 +1217,11 @@ export const aplicarCambios = createServerFn({ method: "POST" })
         const r = await reglasLegajos(c, q, filas);
         if (!r.ok) return r;
       }
+      // Nómina: se prepara por acá, pero el estado, la autorización de un titular y los pagos los maneja solo el servidor (nomina-servidor.ts)
+      if (data.coleccion === "gb_nomina") {
+        const r = await (await import("./nomina-servidor")).reglasNominaGeneral(q, filas, data.borrar);
+        if (!r.ok) return r;
+      }
       if (data.coleccion === "gb_estudios_dx") {
         const fe = await fijarFichaEquipo(c, filas);
         if (fe) return { ok: false, error: fe };
