@@ -112,7 +112,7 @@ export function CampanaPanel({ turnos, user, irA, abrirPac }: { turnos: Turno[];
           setAbierta((v) => !v);
         }}
         aria-label="Notificaciones"
-        className={`relative flex size-10 items-center justify-center rounded-xl ring-1 transition-all ${abierta ? "bg-white text-[var(--deep)] ring-white" : "bg-white/10 text-white ring-white/25 hover:bg-white/20"}`}
+        className={`relative flex size-11 items-center justify-center rounded-xl ring-1 transition-all ${abierta ? "bg-white text-[var(--deep)] ring-white" : "bg-white/10 text-white ring-white/25 hover:bg-white/20"}`}
       >
         <Bell className={`size-5 ${nuevas.length ? "origin-top animate-[pn-wave_1.6s_ease-in-out_2]" : ""}`} />
         {nuevas.length > 0 && (

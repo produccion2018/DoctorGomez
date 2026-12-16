@@ -444,9 +444,9 @@ function Panel() {
           <span aria-hidden className="pointer-events-none absolute -bottom-8 -left-4 size-16 rounded-full bg-rose-400/30 blur-xl" />
           <span className="relative shrink-0">
             {foto ? (
-              <span className="block rounded-[19px] bg-gradient-to-br from-white via-sky-100 to-cyan-300 p-[3px] shadow-[0_10px_24px_-10px_rgba(0,0,0,.65)]"><FotoPerfil src={foto} nombre={user.nombre} className="size-14 rounded-2xl" /></span>
+              <span className="block rounded-[16px] bg-gradient-to-br from-white via-sky-100 to-cyan-300 p-[3px] shadow-[0_10px_24px_-10px_rgba(0,0,0,.65)]"><FotoPerfil src={foto} nombre={user.nombre} className="size-12 rounded-[13px]" /></span>
             ) : (
-              <span className="flex size-14 items-center justify-center rounded-2xl bg-white/20 text-sm font-bold ring-1 ring-white/30">{iniciales(user.nombre)}</span>
+              <span className="flex size-[54px] items-center justify-center rounded-2xl bg-white/20 text-sm font-bold ring-1 ring-white/30">{iniciales(user.nombre)}</span>
             )}
             <span className="pn-online absolute -bottom-0.5 -right-0.5 size-3.5 rounded-full bg-emerald-400 ring-2 ring-white" />
           </span>
@@ -723,7 +723,7 @@ function Panel() {
           <FondoEspecialidadMedico id={user.id} />
           <div className="relative flex flex-wrap items-center justify-between gap-6">
             <div className="flex items-center gap-4">
-              {foto && <span className="block shrink-0 rounded-[20px] bg-gradient-to-br from-white via-sky-100 to-cyan-300 p-1 shadow-[0_16px_36px_-12px_rgba(0,0,0,.7)]"><FotoPerfil src={foto} nombre={user.nombre} className="size-16 rounded-2xl sm:size-24" /></span>}
+              {foto && <span className="block shrink-0 rounded-[18px] bg-gradient-to-br from-white via-sky-100 to-cyan-300 p-[3px] shadow-[0_12px_28px_-12px_rgba(0,0,0,.7)]"><FotoPerfil src={foto} nombre={user.nombre} className="size-[58px] rounded-[15px] sm:size-[74px]" /></span>}
               <div>
                 <p className="text-sm text-deep-foreground/70 first-letter:uppercase">{fechaLarga}</p>
                 <h1 className="text-2xl font-semibold sm:text-3xl">
@@ -742,11 +742,11 @@ function Panel() {
                 </p>
               </div>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <ThemeToggle className="size-10 rounded-xl bg-white/10 text-white ring-1 ring-white/25 hover:bg-white/20 hover:text-white" />
+            <div className="flex flex-wrap items-center gap-2.5">
+              <ThemeToggle className="size-11 rounded-xl bg-white/10 text-white ring-1 ring-white/25 hover:bg-white/20 hover:text-white" />
               <InstalarApp nombre="el panel" oscuro className="h-11" />
               {!esEnf && <CampanaPanel turnos={turnos} user={user} irA={setTab} abrirPac={abrirPaciente} />}
-              {!esEnf && <Button onClick={() => abrirIA()} variant="outline" className="rounded-xl !border-white/25 !bg-white/10 text-deep-foreground hover:!bg-white/20 hover:text-deep-foreground">
+              {!esEnf && <Button onClick={() => abrirIA()} variant="outline" className="h-11 rounded-xl px-4 !border-white/25 !bg-white/10 text-deep-foreground hover:!bg-white/20 hover:text-deep-foreground">
                 <Bot className="size-4" /> Preguntar a la IA
               </Button>}
             </div>

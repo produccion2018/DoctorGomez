@@ -197,7 +197,7 @@ export function FotoPerfil({ src, nombre, className, ampliable = true }: { src: 
   if (!ampliable) return img;
   return (
     <>
-      <button type="button" onClick={(e) => { e.stopPropagation(); setAbierta(true); }} aria-label={`Ver foto de ${nombre}`} className="group/foto relative block shrink-0 cursor-zoom-in rounded-2xl outline-none transition-transform duration-300 hover:scale-105 focus-visible:ring-2 focus-visible:ring-white active:scale-95">
+      <button type="button" onClick={(e) => { e.stopPropagation(); setAbierta(true); }} aria-label={`Ver foto de ${nombre}`} className="group/foto relative block shrink-0 cursor-zoom-in rounded-[inherit] outline-none transition duration-300 hover:brightness-110 focus-visible:ring-2 focus-visible:ring-white active:scale-95">
         {img}
       </button>
       {abierta &&
