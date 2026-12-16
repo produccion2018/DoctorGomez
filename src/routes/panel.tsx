@@ -13,7 +13,7 @@ import { DOCTORS, ESPECIALIDADES, fotoDoctor, iconoEspecialidad } from "@/data/c
 import logoClinica from "@/assets/logo.png";
 import { SEED_PERMISOS, nivelPersona, type Permisos } from "@/lib/permisos";
 import { HorariosTab, TurnosLectura, TurnosTab } from "@/components/panel/agenda";
-import { activarEscrituraAsistida, Avatar, CANALES, COLOR_NOTA, Campo, Estado, FocoTurnos, KEY_MENSAJES, LogFn, Mensaje, Modal, Mov, Seccion, SedeCtx, SedeVista, Tab, Tono, Turno, Vacio, VistaFact, VistaFin, abrirIA, cruceCita, diaLocal, esAreaMedica, fechaCorta, fechaLarga, fotoDe, iniciales, inp, leerVistos, nombreCorto, nombrePanelDe, norm, puede, puedeVerCanal, uid, useAgendasSede, usePacientesClinica } from "@/components/panel/comun";
+import { activarEscrituraAsistida, Avatar, CANALES, COLOR_NOTA, Campo, Estado, FocoTurnos, KEY_MENSAJES, LogFn, Mensaje, Modal, Mov, Seccion, SedeCtx, SedeVista, Tab, Tono, Turno, Vacio, VistaFact, VistaFin, FotoPerfil, abrirIA, cruceCita, diaLocal, esAreaMedica, fechaCorta, fechaLarga, fotoDe, iniciales, inp, leerVistos, nombreCorto, nombrePanelDe, norm, puede, puedeVerCanal, uid, useAgendasSede, usePacientesClinica } from "@/components/panel/comun";
 import { ComunicacionTab } from "@/components/panel/comunicacion";
 import { RRHHTab } from "@/components/panel/rrhh";
 import { InventarioTab } from "@/components/panel/inventario";
@@ -423,8 +423,8 @@ function Panel() {
         <div className="flex items-center justify-between gap-3 px-4 py-4">
           <Link to="/" className="flex items-center gap-2.5">
             <span className="relative shrink-0">
-              <span aria-hidden className="absolute -inset-1 rounded-full bg-gradient-to-br from-sky-400 to-cyan-300 opacity-50 blur-md" />
-              <span className="relative flex size-14 items-center justify-center overflow-hidden rounded-full bg-white ring-2 ring-white/40">
+              <span aria-hidden className="absolute -inset-1.5 rounded-full bg-white/25 blur-md" />
+              <span className="relative flex size-20 items-center justify-center overflow-hidden rounded-full bg-white shadow-[0_0_0_3px_rgba(255,255,255,.95),0_12px_28px_-8px_rgba(0,0,0,.55)]">
                 <img src={logoClinica} alt="HEGO" className="size-full object-contain" />
               </span>
             </span>
@@ -444,9 +444,9 @@ function Panel() {
           <span aria-hidden className="pointer-events-none absolute -bottom-8 -left-4 size-16 rounded-full bg-rose-400/30 blur-xl" />
           <span className="relative shrink-0">
             {foto ? (
-              <img src={foto} alt={user.nombre} className="size-10 rounded-xl object-cover object-top ring-2 ring-white/40" />
+              <FotoPerfil src={foto} nombre={user.nombre} className="size-14 rounded-2xl ring-2 ring-white/60 shadow-lg" />
             ) : (
-              <span className="flex size-10 items-center justify-center rounded-xl bg-white/20 text-xs font-bold ring-1 ring-white/30">{iniciales(user.nombre)}</span>
+              <span className="flex size-14 items-center justify-center rounded-2xl bg-white/20 text-sm font-bold ring-1 ring-white/30">{iniciales(user.nombre)}</span>
             )}
             <span className="pn-online absolute -bottom-0.5 -right-0.5 size-3 rounded-full bg-emerald-400 ring-2 ring-blue-700" />
           </span>
@@ -679,7 +679,7 @@ function Panel() {
           <p className="truncate text-sm font-semibold">{titulo}</p>
           <p className="text-[11px] uppercase tracking-[0.2em] text-white/60">Gómez Bolaño · Panel</p>
         </div>
-        {foto ? <img src={foto} alt="" className="size-10 rounded-xl object-cover object-top ring-2 ring-white/25" /> : null}
+        {foto ? <FotoPerfil src={foto} nombre={user.nombre} className="size-11 rounded-xl ring-2 ring-white/50" /> : null}
       </div>
 
       {/* ───────── MENÚ LATERAL (celular) ───────── */}
@@ -723,7 +723,7 @@ function Panel() {
           <FondoEspecialidadMedico id={user.id} />
           <div className="relative flex flex-wrap items-center justify-between gap-6">
             <div className="flex items-center gap-4">
-              {foto && <img src={foto} alt="" className="hidden size-16 rounded-2xl object-cover object-top ring-2 ring-white/30 sm:block" />}
+              {foto && <FotoPerfil src={foto} nombre={user.nombre} className="size-16 rounded-2xl ring-[3px] ring-white/70 shadow-xl sm:size-24" />}
               <div>
                 <p className="text-sm text-deep-foreground/70 first-letter:uppercase">{fechaLarga}</p>
                 <h1 className="text-2xl font-semibold sm:text-3xl">
