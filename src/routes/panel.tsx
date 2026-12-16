@@ -419,21 +419,18 @@ function Panel() {
       <div aria-hidden className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_0%_0%,rgba(56,132,246,0.28),transparent_48%),radial-gradient(circle_at_100%_55%,rgba(244,63,94,0.12),transparent_42%),radial-gradient(circle_at_0%_100%,rgba(14,165,233,0.16),transparent_45%)]" />
 
       <div className="relative flex min-h-0 flex-1 flex-col">
-        {/* Logo */}
-        <div className="flex items-center justify-between gap-3 px-4 py-4">
-          <Link to="/" className="flex items-center gap-2.5">
-            <span className="relative shrink-0">
-              <span aria-hidden className="absolute -inset-1.5 rounded-full bg-white/25 blur-md" />
-              <span className="relative flex size-20 items-center justify-center overflow-hidden rounded-full bg-white shadow-[0_0_0_3px_rgba(255,255,255,.95),0_12px_28px_-8px_rgba(0,0,0,.55)]">
-                <img src={logoClinica} alt="HEGO" className="size-full object-contain" />
-              </span>
+        {/* Logo: circular y con texto chico, por eso va centrado y a buen tamaño para que se lea */}
+        <div className="relative flex flex-col items-center px-4 pb-3 pt-5">
+          <Link to="/" className="flex flex-col items-center gap-2 text-center">
+            <span className="flex size-32 shrink-0 items-center justify-center overflow-hidden rounded-full bg-white shadow-[0_0_0_3px_rgba(255,255,255,.95),0_14px_30px_-10px_rgba(0,0,0,.6)] [@media(max-height:700px)]:size-24">
+              <img src={logoClinica} alt="HEGO, Centro Médico de Especialidades" width={640} height={640} draggable={false} className="size-full object-contain" />
             </span>
             <span className="leading-tight">
               <span className="block font-display text-[15px] font-semibold tracking-tight">HEGO</span>
               <span className="block text-[11px] uppercase tracking-[0.18em] text-white/50">Especialidades médicas</span>
             </span>
           </Link>
-          <button onClick={() => setMenu(false)} aria-label="Cerrar menú" className="rounded-lg p-2 text-white/80 hover:bg-white/10 lg:hidden">
+          <button onClick={() => setMenu(false)} aria-label="Cerrar menú" className="absolute right-3 top-3 rounded-lg p-2 text-white/80 hover:bg-white/10 lg:hidden">
             <X className="size-5" />
           </button>
         </div>
