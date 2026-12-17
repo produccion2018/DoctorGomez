@@ -2265,3 +2265,64 @@ describe("Bandeja de solicitudes de laboratorio: archivo, revisión y registros 
     expect((await leerLab("lab-b3"))!.prueba).toBeUndefined();
   });
 });
+
+describe("mensajería: personal en línea y fuera de línea", () => {
+  beforeAll(async () => {
+    await crearUsuario("rec-pres", "Rita Recepción", "personal", "Recepción");
+  });
+
+  it("sin sesión no hay presencia", async () => {
+    h.jar.clear();
+    expect((await S.presenciaEquipo({ data: {} })).ok).toBe(false);
+  });
+
+  it("quien tiene el panel abierto figura en línea; al salir pasa a fuera de línea con su última vez", async () => {
+    await entrarComo("enf1");
+    expect((await S.presenciaEquipo({ data: {} })).ok).toBe(true);
+    await entrarComo("rec-pres");
+    const r = await S.presenciaEquipo({ data: {} });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const enf = r.personas.find((p) => p.id === "enf1");
+    expect(enf?.enLinea).toBe(true);
+    // Recepción ve a todo el equipo, aunque no maneje el listado de personal
+    expect(r.personas.some((p) => p.id === "alonso")).toBe(true);
+    // Solo datos de trabajo: nada de documento, correo, celular ni contraseña
+    expect(Object.keys(enf ?? {}).sort()).toEqual(["area", "enLinea", "id", "nombre", "rol", "ultimaVez"].sort());
+
+    await entrarComo("enf1");
+    await S.presenciaEquipo({ data: { estado: "fuera" } });
+    await entrarComo("rec-pres");
+    const r2 = await S.presenciaEquipo({ data: {} });
+    if (!r2.ok) throw new Error(r2.error);
+    const enf2 = r2.personas.find((p) => p.id === "enf1");
+    expect(enf2?.enLinea).toBe(false);
+    expect(enf2?.ultimaVez).toBeTruthy();
+  });
+
+  it("sin latido reciente (más de 90 s) figura fuera de línea", async () => {
+    await entrarComo("enf1");
+    await S.presenciaEquipo({ data: {} });
+    await sqlCrudo(`UPDATE registros SET actualizado = now() - interval '5 minutes' WHERE coleccion = 'gb_presencia' AND id = 'enf1'`);
+    await entrarComo("rec-pres");
+    const r = await S.presenciaEquipo({ data: {} });
+    if (!r.ok) throw new Error(r.error);
+    expect(r.personas.find((p) => p.id === "enf1")?.enLinea).toBe(false);
+    expect(r.personas.find((p) => p.id === "rec-pres")?.enLinea).toBe(true);
+  });
+
+  it("la presencia no se lee ni se edita por las vías generales", async () => {
+    await entrarComo("rec-pres");
+    expect((await S.leerColeccion({ data: { coleccion: "gb_presencia" } })).ok).toBe(false);
+    expect((await S.aplicarCambios({ data: { coleccion: "gb_presencia", upserts: [JSON.stringify({ id: "enf1", visto: new Date().toISOString() })], borrar: [] } })).ok).toBe(false);
+  });
+
+  it("el personal archivado no aparece en la fila del equipo", async () => {
+    await crearUsuario("arch-pres", "Ana Archivada", "personal", "Recepción");
+    await sqlCrudo(`UPDATE usuarios SET archivado = now() WHERE id = 'arch-pres'`);
+    await entrarComo("rec-pres");
+    const r = await S.presenciaEquipo({ data: {} });
+    if (!r.ok) throw new Error(r.error);
+    expect(r.personas.some((p) => p.id === "arch-pres")).toBe(false);
+  });
+});

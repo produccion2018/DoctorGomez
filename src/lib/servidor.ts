@@ -3389,3 +3389,56 @@ export const videoCerrar = createServerFn({ method: "POST" })
     await (await acceso()).auditar(q.nombre, "Teleconsulta cerrada", s.paciente ?? s.id);
     return { ok: true };
   });
+
+/* ===================================================================== */
+/* Presencia del equipo (Mensajería interna)                               */
+/* ===================================================================== */
+/** Persona del equipo para la fila de presencia del chat: solo nombre, área y si está conectada. */
+export type PresenciaPersona = { id: string; nombre: string; rol: string; area?: string; enLinea: boolean; ultimaVez?: string; nuncaIngreso?: boolean };
+/** Segundos sin latido para pasar a «fuera de línea» (el panel abierto late cada 30 s). */
+export const SEGUNDOS_EN_LINEA = 90;
+const COL_PRESENCIA = "gb_presencia";
+
+/**
+ * Latido del panel abierto y lista del equipo con su estado. Cualquier persona del equipo con sesión la usa.
+ * La hora la pone el servidor (no el navegador) y la colección no se puede leer ni editar por las vías generales.
+ */
+export const presenciaEquipo = createServerFn({ method: "POST" })
+  .validator((d: { estado?: "activo" | "fuera" }) => d)
+  .handler(async ({ data }): Promise<Resultado<{ ahora: string; personas: PresenciaPersona[] }>> => {
+    const { hayBase, db } = await modulo();
+    if (!hayBase()) return { ok: false, error: "La presencia del equipo necesita el servidor." };
+    const u = await (await acceso()).usuarioActual();
+    if (!u) return { ok: false, error: "Su sesión venció. Vuelva a ingresar." };
+    const sql = await db();
+    const fuera = data?.estado === "fuera";
+    await sql`INSERT INTO registros (coleccion, id, valor, actualizado) VALUES (${COL_PRESENCIA}, ${u.id}, jsonb_build_object('id', ${u.id}::text, 'visto', now(), 'fuera', ${fuera}::boolean), now())
+      ON CONFLICT (coleccion, id) DO UPDATE SET valor = EXCLUDED.valor, actualizado = now()`;
+    if (fuera) return { ok: true, ahora: new Date().toISOString(), personas: [] };
+    const filas = (await sql`
+      SELECT u.id, u.nombre, u.rol, u.area, (u.hash IS NOT NULL) AS con_clave, now() AS ahora,
+        p.actualizado AS latido, coalesce((p.valor->>'fuera')::boolean, false) AS fuera,
+        (SELECT max(s.visto) FROM sesiones s WHERE s.usuario_id = u.id) AS sesion
+      FROM usuarios u
+      LEFT JOIN registros p ON p.coleccion = ${COL_PRESENCIA} AND p.id = u.id
+      WHERE u.activo = true AND u.archivado IS NULL
+      ORDER BY u.nombre`) as { id: string; nombre: string; rol: string; area: string | null; con_clave: boolean; ahora: string | Date; latido: string | Date | null; fuera: boolean; sesion: string | Date | null }[];
+    const ahora = new Date(filas[0]?.ahora ?? Date.now());
+    const { nombrePropio } = await import("./auth-local");
+    const personas = filas.map((f): PresenciaPersona => {
+      const latido = f.latido ? new Date(f.latido) : null;
+      const sesion = f.sesion ? new Date(f.sesion) : null;
+      const ultima = [latido, sesion].filter((x): x is Date => !!x).sort((a, b) => b.getTime() - a.getTime())[0];
+      const enLinea = !!latido && !f.fuera && ahora.getTime() - latido.getTime() <= SEGUNDOS_EN_LINEA * 1000;
+      return {
+        id: f.id,
+        nombre: nombrePropio(f.nombre).trim(),
+        rol: f.rol,
+        ...(f.area ? { area: f.area } : {}),
+        enLinea,
+        ...(ultima ? { ultimaVez: ultima.toISOString() } : {}),
+        ...(!f.con_clave && !ultima ? { nuncaIngreso: true } : {}),
+      };
+    });
+    return { ok: true, ahora: ahora.toISOString(), personas };
+  });

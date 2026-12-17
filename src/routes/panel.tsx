@@ -15,7 +15,7 @@ import logoClinicaHD from "@/assets/logo-hd.webp";
 import { SEED_PERMISOS, nivelPersona, type Permisos } from "@/lib/permisos";
 import { HorariosTab, TurnosLectura, TurnosTab } from "@/components/panel/agenda";
 import { activarEscrituraAsistida, Avatar, CANALES, COLOR_NOTA, Campo, Estado, FocoTurnos, KEY_MENSAJES, LogFn, Mensaje, Modal, Mov, Seccion, SedeCtx, SedeVista, Tab, Tono, Turno, Vacio, VistaFact, VistaFin, FotoPerfil, abrirIA, cruceCita, diaLocal, esAreaMedica, fechaCorta, fechaLarga, fotoDe, iniciales, inp, leerVistos, nombreCorto, nombrePanelDe, norm, puede, puedeVerCanal, uid, useAgendasSede, usePacientesClinica } from "@/components/panel/comun";
-import { ComunicacionTab } from "@/components/panel/comunicacion";
+import { ComunicacionTab, useLatidoPresencia } from "@/components/panel/comunicacion";
 import { RRHHTab } from "@/components/panel/rrhh";
 import { JornadaBoton } from "@/components/panel/jornada";
 import { InventarioTab } from "@/components/panel/inventario";
@@ -333,6 +333,8 @@ function Panel() {
   }, []);
 
   const noLeidos = useNoLeidos(user);
+  // Presencia: mientras el panel está abierto la persona figura «en línea» en la Mensajería
+  useLatidoPresencia(obliga2fa ? null : user);
   const [horarioSel, setHorarioSel] = useState<string | null>(null);
   // Navegación pedida desde adentro de una sección (historia clínica → centro de estudios)
   const irSeccionRef = useRef<((t: Tab) => void) | null>(null);

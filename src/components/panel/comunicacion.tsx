@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type CSSProperties } from "react";
 import fondoRinonesPanel from "@/assets/fondo-rinones.jpg";
 import fondoCorazonPanel from "@/assets/fondo-corazon.jpg";
-import { Smile, Lock, Send, Trash2, UserRound, ChevronLeft, Pin, Palette } from "lucide-react";
+import { Smile, Lock, Send, Trash2, UserRound, ChevronLeft, ChevronDown, Pin, Palette, Users, AtSign, X, Inbox } from "lucide-react";
 import { confirmar as preguntar } from "@/components/confirmar";
 import { Button } from "@/components/ui/button";
-import { ADMINS, DIRECTIVOS, refrescoRapido, useDato, KEY_ENFERMERIA, type Personal, areaDe, type SessionUser } from "@/lib/auth-local";
+import { ADMINS, DIRECTIVOS, refrescoRapido, useDato, KEY_ENFERMERIA, type Personal, areaDe, type SessionUser, iniciarBackend } from "@/lib/auth-local";
+import { presenciaEquipo, type PresenciaPersona } from "@/lib/servidor";
 import { CANALES, KEY_MENSAJES, LogFn, Mensaje, fotoDe, iniciales, leerVistos, norm, puedeVerCanal, uid } from "./comun";
 
 const FONDOS_CHAT: { id: string; nombre: string; css: CSSProperties; oscuro?: boolean }[] = [
@@ -22,16 +23,180 @@ function esJefe(user: SessionUser) {
   return user.rol === "medico" || user.area === "Dirección general";
 }
 
+/* ---------- Presencia del equipo: quién tiene el panel abierto ahora ---------- */
+type EstadoPresencia = { personas: PresenciaPersona[]; desfase: number; cargado: boolean };
+let presencia: EstadoPresencia = { personas: [], desfase: 0, cargado: false };
+const oyentesPresencia = new Set<() => void>();
+async function latir(estado: "activo" | "fuera" = "activo") {
+  if (!(await iniciarBackend())) return;
+  const r = await presenciaEquipo({ data: { estado } }).catch(() => null);
+  if (!r?.ok || estado === "fuera") return;
+  presencia = { personas: r.personas, desfase: new Date(r.ahora).getTime() - Date.now(), cargado: true };
+  oyentesPresencia.forEach((f) => f());
+}
+/** Mientras el panel está abierto avisa al servidor cada 30 s que la persona está en línea. Va en el panel completo, no solo en el chat. */
+export function useLatidoPresencia(user: SessionUser | null) {
+  const id = user?.id;
+  useEffect(() => {
+    if (!id || typeof window === "undefined") return;
+    void latir();
+    const t = window.setInterval(() => void latir(), 30000);
+    const alVolver = () => document.visibilityState === "visible" && void latir();
+    const alSalir = () => void latir("fuera");
+    document.addEventListener("visibilitychange", alVolver);
+    window.addEventListener("pagehide", alSalir);
+    return () => {
+      window.clearInterval(t);
+      document.removeEventListener("visibilitychange", alVolver);
+      window.removeEventListener("pagehide", alSalir);
+      void latir("fuera");
+    };
+  }, [id]);
+}
+/** Estado del equipo para el chat (con el chat abierto se actualiza cada 15 s). */
+function usePresencia() {
+  const [, tick] = useState(0);
+  useEffect(() => {
+    const f = () => tick((x) => x + 1);
+    oyentesPresencia.add(f);
+    void latir();
+    const t = window.setInterval(() => void latir(), 15000);
+    return () => {
+      oyentesPresencia.delete(f);
+      window.clearInterval(t);
+    };
+  }, []);
+  return presencia;
+}
+/** «hace 5 min», «hace 2 h», «ayer 14:30»… con la hora del servidor. */
+function haceTxt(iso: string | undefined, desfase: number) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  const ahora = new Date(Date.now() + desfase);
+  const min = Math.max(0, Math.floor((ahora.getTime() - d.getTime()) / 60000));
+  if (min < 1) return "hace un momento";
+  if (min < 60) return `hace ${min} min`;
+  if (min < 12 * 60 && d.toDateString() === ahora.toDateString()) return `hace ${Math.floor(min / 60)} h`;
+  const hora = d.toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit" });
+  const ayer = new Date(ahora);
+  ayer.setDate(ahora.getDate() - 1);
+  if (d.toDateString() === ahora.toDateString()) return `hoy ${hora}`;
+  if (d.toDateString() === ayer.toDateString()) return `ayer ${hora}`;
+  return d.toLocaleDateString("es-CO", { day: "numeric", month: "short" });
+}
+const estadoTxt = (p: PresenciaPersona | undefined, desfase: number) =>
+  !p ? "Fuera de línea" : p.enLinea ? "En línea" : p.nuncaIngreso ? "Todavía no ingresó" : p.ultimaVez ? `Visto ${haceTxt(p.ultimaVez, desfase)}` : "Fuera de línea";
+const primerNombre = (n: string) => n.replace(/^(Dra?|Ing)\.\s*/, "").split(" ")[0] ?? n;
+type PersonaChat = { id: string; nombre: string; area: string };
+
+/** Avatar con el punto de estado (verde en línea, gris fuera de línea). */
+function AvatarEstado({ id, nombre, enLinea, size = "size-9" }: { id: string; nombre: string; enLinea: boolean; size?: string }) {
+  const foto = fotoDe(id);
+  return (
+    <span className={`relative inline-flex ${size} shrink-0`}>
+      {foto ? <img src={foto} alt="" className={`${size} rounded-full object-cover object-top`} /> : <span className={`flex ${size} items-center justify-center rounded-full bg-gradient-to-br from-indigo-500 to-violet-600 text-[11px] font-semibold text-white`}>{iniciales(nombre)}</span>}
+      <span className={`absolute -bottom-0.5 -right-0.5 size-3 rounded-full ring-2 ring-card ${enLinea ? "bg-emerald-500" : "bg-slate-400"}`} aria-hidden />
+    </span>
+  );
+}
+
+/** Fila del equipo dentro de cada chat: quién está en línea y quién no; desde aquí se abre un mensaje privado o se menciona a la persona. */
+function FilaEquipo({ personas, estadoDe, desfase, cargado, canalNombre, enPrivado, puedeMencionar, onPrivado, onMencionar }: {
+  personas: PersonaChat[]; estadoDe: (id: string) => PresenciaPersona | undefined; desfase: number; cargado: boolean; canalNombre: string;
+  enPrivado: boolean; puedeMencionar: boolean; onPrivado: (id: string) => void; onMencionar: (nombre: string) => void;
+}) {
+  const [abierta, setAbierta] = useState(() => (typeof window === "undefined" ? true : localStorage.getItem("gb_chat_fila_equipo") !== "0"));
+  const [elegido, setElegido] = useState<string | null>(null);
+  const [buscar, setBuscar] = useState("");
+  const enLinea = personas.filter((p) => estadoDe(p.id)?.enLinea).sort((a, b) => a.nombre.localeCompare(b.nombre));
+  const fuera = personas
+    .filter((p) => !estadoDe(p.id)?.enLinea)
+    .sort((a, b) => (estadoDe(b.id)?.ultimaVez ?? "").localeCompare(estadoDe(a.id)?.ultimaVez ?? "") || a.nombre.localeCompare(b.nombre));
+  const filtro = (l: PersonaChat[]) => l.filter((p) => norm(`${p.nombre} ${p.area}`).includes(norm(buscar)));
+  const sel = personas.find((p) => p.id === elegido);
+  const alternar = () => {
+    setAbierta((v) => {
+      localStorage.setItem("gb_chat_fila_equipo", v ? "0" : "1");
+      return !v;
+    });
+    setElegido(null);
+  };
+  const tocar = (p: PersonaChat) => {
+    if (enPrivado || !puedeMencionar) return onPrivado(p.id);
+    setElegido((x) => (x === p.id ? null : p.id));
+  };
+  if (!personas.length) return null;
+  const chip = (p: PersonaChat) => {
+    const e = estadoDe(p.id);
+    const on = !!e?.enLinea;
+    return (
+      <button key={p.id} type="button" onClick={() => tocar(p)} title={`${p.nombre} · ${p.area} · ${estadoTxt(e, desfase)}`}
+        className={`flex w-[4.75rem] shrink-0 flex-col items-center gap-1 rounded-2xl px-1 py-1.5 text-center transition hover:bg-secondary ${elegido === p.id ? "bg-secondary ring-1 ring-border" : ""} ${on ? "" : "opacity-75"}`}>
+        <AvatarEstado id={p.id} nombre={p.nombre} enLinea={on} size="size-10" />
+        <span className="w-full truncate text-[11px] font-semibold leading-tight">{primerNombre(p.nombre)}</span>
+        <span className={`w-full truncate text-[10px] leading-tight ${on ? "font-semibold text-emerald-600 dark:text-emerald-400" : "text-muted-foreground"}`}>{cargado ? estadoTxt(e, desfase) : p.area}</span>
+      </button>
+    );
+  };
+  return (
+    <div className="border-b border-border/60 bg-card/95 px-3 py-2">
+      <div className="flex items-center gap-2">
+        <button type="button" onClick={alternar} aria-expanded={abierta} className="flex min-w-0 items-center gap-2 rounded-xl px-2 py-1 text-xs font-semibold text-muted-foreground transition hover:bg-secondary hover:text-foreground">
+          <Users className="size-4 shrink-0" />
+          <span className="truncate">Equipo</span>
+          <span className="flex items-center gap-1 text-emerald-600 dark:text-emerald-400"><span className="size-2 rounded-full bg-emerald-500" /> {enLinea.length} en línea</span>
+          <span className="flex items-center gap-1"><span className="size-2 rounded-full bg-slate-400" /> {fuera.length} fuera de línea</span>
+          <ChevronDown className={`size-4 shrink-0 transition ${abierta ? "rotate-180" : ""}`} />
+        </button>
+        {abierta && personas.length > 8 && (
+          <input value={buscar} onChange={(e) => setBuscar(e.target.value)} placeholder="Buscar…" aria-label="Buscar persona del equipo"
+            className="ml-auto h-8 w-32 rounded-xl border border-input bg-background px-3 text-xs outline-none focus:border-[rgb(var(--acc))] sm:w-44" />
+        )}
+      </div>
+      {abierta && (
+        <div className="mt-1.5 flex items-stretch gap-1 overflow-x-auto pb-1">
+          {filtro(enLinea).length > 0 && <span className="flex shrink-0 items-center px-1 text-[10px] font-bold uppercase tracking-wider text-emerald-600 [writing-mode:vertical-rl] rotate-180 dark:text-emerald-400">En línea</span>}
+          {filtro(enLinea).map(chip)}
+          {filtro(fuera).length > 0 && <span className={`flex shrink-0 items-center px-1 text-[10px] font-bold uppercase tracking-wider text-muted-foreground [writing-mode:vertical-rl] rotate-180 ${filtro(enLinea).length ? "ml-1 border-l border-border/60 pl-2" : ""}`}>Fuera de línea</span>}
+          {filtro(fuera).map(chip)}
+          {!filtro(enLinea).length && !filtro(fuera).length && <p className="px-2 py-3 text-xs text-muted-foreground">Nadie coincide con «{buscar}».</p>}
+        </div>
+      )}
+      {abierta && sel && (
+        <div className="mt-1 flex flex-wrap items-center gap-2 rounded-2xl bg-secondary/70 px-3 py-2 text-xs animate-in fade-in slide-in-from-top-1 duration-200">
+          <span className="min-w-0 flex-1 truncate"><b>{sel.nombre}</b> · {sel.area} · {estadoTxt(estadoDe(sel.id), desfase)}</span>
+          <Button type="button" size="sm" className="h-8 rounded-xl" onClick={() => { onPrivado(sel.id); setElegido(null); }}>
+            {estadoDe(sel.id)?.enLinea ? <><UserRound className="size-3.5" /> Mensaje privado</> : <><Inbox className="size-3.5" /> Dejar mensaje privado</>}
+          </Button>
+          <Button type="button" size="sm" variant="outline" className="h-8 rounded-xl" onClick={() => { onMencionar(sel.nombre); setElegido(null); }}>
+            <AtSign className="size-3.5" /> Mencionar en {canalNombre}
+          </Button>
+          <button type="button" onClick={() => setElegido(null)} aria-label="Cerrar" className="rounded-lg p-1 text-muted-foreground hover:bg-card"><X className="size-4" /></button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function ComunicacionTab({ user, log }: { user: SessionUser; log: LogFn }) {
   const [msgs, setMsgs] = useDato<Mensaje[]>(KEY_MENSAJES, []);
   const canales = CANALES.filter((c) => puedeVerCanal(c, user));
   const [canal, setCanal] = useState(canales[0]!.id);
   const [equipo] = useDato<Personal[]>(KEY_ENFERMERIA, []);
-  // Personas para mensajes privados: los médicos y todo el personal activo (menos yo)
-  const personas = [
+  const pres = usePresencia();
+  const estadoDe = (id: string) => pres.personas.find((p) => p.id === id);
+  // Personas para mensajes privados: los médicos y todo el personal activo (menos yo).
+  // La lista del servidor completa al personal que esta persona no tiene en su equipo local (recepción, enfermería…).
+  const conocidos = [
     ...ADMINS.map((a) => ({ id: a.id, nombre: a.nombre, area: a.id === "alonso" ? "Cardiología" : "Nefrología" })),
     ...DIRECTIVOS.map((a) => ({ id: a.id, nombre: a.nombre, area: "Dirección" })),
-    ...equipo.filter((p) => p.activo).map((p) => ({ id: p.id, nombre: p.nombre, area: areaDe(p) })),
+    ...equipo.filter((p) => p.activo && !p.archivado).map((p) => ({ id: p.id, nombre: p.nombre, area: areaDe(p) })),
+  ];
+  const personas: PersonaChat[] = [
+    ...conocidos,
+    ...pres.personas
+      .filter((p) => !conocidos.some((c) => c.id === p.id))
+      .map((p) => ({ id: p.id, nombre: p.nombre, area: p.rol === "medico" ? "Médico" : (p.area ?? (p.rol === "enfermeria" ? "Enfermería" : "Personal")) })),
   ].filter((p) => p.id !== user.id);
   const ultimoDe = (id: string) => msgs.filter((m) => m.canal === id).reduce((a, m) => (m.fecha > a ? m.fecha : a), "");
   const directos = personas
@@ -46,6 +211,7 @@ export function ComunicacionTab({ user, log }: { user: SessionUser; log: LogFn }
   const [verCanales, setVerCanales] = useState(false);
   const [vistos, setVistos] = useState<Record<string, string>>(() => (typeof window === "undefined" ? {} : leerVistos(user.id)));
   const lista = useRef<HTMLDivElement>(null);
+  const caja = useRef<HTMLTextAreaElement>(null);
   const fondo = FONDOS_CHAT.find((f) => f.id === fondoId) ?? FONDOS_CHAT[0]!;
   const dm = directos.find((d) => d.canal === canal);
   const c: (typeof CANALES)[number] = dm
@@ -53,6 +219,16 @@ export function ComunicacionTab({ user, log }: { user: SessionUser; log: LogFn }
     : (canales.find((x) => x.id === canal) ?? canales[0]!);
   const jefe = esJefe(user);
   const puedeEscribir = !c.soloJefes || jefe;
+  const estadoDM = dm ? estadoDe(dm.id) : undefined;
+  const abrirPrivado = (id: string) => {
+    setCanal(canalDM(user.id, id));
+    setVerCanales(false);
+    requestAnimationFrame(() => caja.current?.focus());
+  };
+  const mencionar = (nombre: string) => {
+    setTexto((t) => `${t}${t && !/\s$/.test(t) ? " " : ""}@${nombre} `);
+    requestAnimationFrame(() => caja.current?.focus());
+  };
 
   useEffect(() => refrescoRapido(KEY_MENSAJES), []);
   const delCanal = useMemo(() => msgs.filter((m) => m.canal === c.id).sort((a, b) => a.fecha.localeCompare(b.fecha)), [msgs, c.id]);
@@ -136,14 +312,14 @@ export function ComunicacionTab({ user, log }: { user: SessionUser; log: LogFn }
           {directos.filter((d) => norm(d.nombre).includes(norm(buscar))).map((d) => {
             const on = d.canal === canal;
             const n = sinLeer(d.canal);
-            const foto = fotoDe(d.id);
+            const e = estadoDe(d.id);
             return (
               <button key={d.id} type="button" onClick={() => { setCanal(d.canal); setVerCanales(false); }}
                 className={`flex w-full items-center gap-3 rounded-2xl p-2 text-left transition-all ${on ? "bg-card shadow-md ring-1 ring-border" : "hover:bg-card/70"}`}>
-                {foto ? <img src={foto} alt="" className="size-9 shrink-0 rounded-full object-cover object-top" /> : <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-indigo-500 to-violet-600 text-[11px] font-semibold text-white">{iniciales(d.nombre)}</span>}
+                <AvatarEstado id={d.id} nombre={d.nombre} enLinea={!!e?.enLinea} />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm font-medium">{d.nombre}</span>
-                  <span className="block truncate text-[11px] text-muted-foreground">{d.area}</span>
+                  <span className={`block truncate text-[11px] ${e?.enLinea ? "font-semibold text-emerald-500" : "text-muted-foreground"}`}>{e?.enLinea ? `En línea · ${d.area}` : d.area}</span>
                 </span>
                 {n > 0 && <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-rose-500 px-1.5 text-[11px] font-bold text-white">{n}</span>}
               </button>
@@ -157,14 +333,21 @@ export function ComunicacionTab({ user, log }: { user: SessionUser; log: LogFn }
       <section className={`${verCanales ? "hidden" : "flex"} min-h-0 flex-col lg:flex`}>
         <header className="relative flex items-center gap-3 border-b border-border/60 bg-card px-4 py-3">
           <button type="button" onClick={() => setVerCanales(true)} className="rounded-xl p-2 text-muted-foreground hover:bg-secondary lg:hidden" aria-label="Ver canales"><ChevronLeft className="size-5" /></button>
-          {dm && fotoDe(dm.id) ? (
-            <img src={fotoDe(dm.id)!} alt="" className="size-10 rounded-full object-cover object-top" />
+          {dm ? (
+            <AvatarEstado id={dm.id} nombre={dm.nombre} enLinea={!!estadoDM?.enLinea} size="size-10" />
           ) : (
-            <span className={`flex size-10 items-center justify-center text-white ${dm ? "rounded-full text-xs font-semibold" : "rounded-xl"}`} style={{ background: `linear-gradient(140deg, ${c.color}, ${c.color}b3)` }}>{dm ? iniciales(dm.nombre) : <c.icon className="size-[18px]" />}</span>
+            <span className="flex size-10 items-center justify-center rounded-xl text-white" style={{ background: `linear-gradient(140deg, ${c.color}, ${c.color}b3)` }}><c.icon className="size-[18px]" /></span>
           )}
           <div className="min-w-0 flex-1">
             <p className="truncate font-semibold">{c.nombre}</p>
-            <p className="flex items-center gap-1.5 truncate text-xs text-muted-foreground"><span className="size-1.5 rounded-full bg-emerald-500 pulse-dot" /> {c.desc}</p>
+            {dm ? (
+              <p className="flex items-center gap-1.5 truncate text-xs text-muted-foreground">
+                <span className={`size-1.5 rounded-full ${estadoDM?.enLinea ? "bg-emerald-500 pulse-dot" : "bg-slate-400"}`} />
+                <span className={estadoDM?.enLinea ? "font-semibold text-emerald-600 dark:text-emerald-400" : ""}>{estadoTxt(estadoDM, pres.desfase)}</span> · Mensaje privado · {dm.area}
+              </p>
+            ) : (
+              <p className="flex items-center gap-1.5 truncate text-xs text-muted-foreground"><span className="size-1.5 rounded-full bg-emerald-500 pulse-dot" /> {c.desc}</p>
+            )}
           </div>
           <div className="relative">
             <button type="button" onClick={() => setElegirFondo((v) => !v)} className="flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold text-muted-foreground transition hover:bg-secondary hover:text-foreground">
@@ -182,6 +365,24 @@ export function ComunicacionTab({ user, log }: { user: SessionUser; log: LogFn }
             )}
           </div>
         </header>
+
+        <FilaEquipo
+          personas={personas}
+          estadoDe={estadoDe}
+          desfase={pres.desfase}
+          cargado={pres.cargado}
+          canalNombre={c.nombre}
+          enPrivado={!!dm}
+          puedeMencionar={puedeEscribir}
+          onPrivado={abrirPrivado}
+          onMencionar={mencionar}
+        />
+
+        {dm && pres.cargado && !estadoDM?.enLinea && (
+          <div className="flex items-start gap-2 border-b border-sky-200 bg-sky-50 px-4 py-2 text-xs text-sky-900 dark:border-sky-500/30 dark:bg-sky-500/10 dark:text-sky-200">
+            <Inbox className="mt-0.5 size-3.5 shrink-0" /> <span>{dm.nombre} está fuera de línea. Su mensaje le queda en la bandeja y lo verá apenas ingrese al panel.</span>
+          </div>
+        )}
 
         {fijado && (
           <div className="flex items-start gap-2 border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
@@ -244,11 +445,12 @@ export function ComunicacionTab({ user, log }: { user: SessionUser; log: LogFn }
             <div className="flex items-end gap-2">
               <button type="button" onClick={() => setEmojis((v) => !v)} aria-label="Emojis" className="rounded-xl p-2.5 text-muted-foreground transition hover:bg-secondary hover:text-foreground"><Smile className="size-5" /></button>
               <textarea
+                ref={caja}
                 value={texto}
                 onChange={(e) => setTexto(e.target.value)}
                 onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); enviar(); } }}
                 rows={1}
-                placeholder={dm ? `Mensaje privado a ${dm.nombre}…` : `Escribir en ${c.nombre}…`}
+                placeholder={dm ? (pres.cargado && !estadoDM?.enLinea ? `Dejar un mensaje a ${dm.nombre}…` : `Mensaje privado a ${dm.nombre}…`) : `Escribir en ${c.nombre}…`}
                 className="max-h-32 min-h-11 flex-1 resize-none rounded-2xl border border-input bg-background px-4 py-2.5 text-sm outline-none transition focus:border-[rgb(var(--acc))] focus:ring-4 focus:ring-[rgba(var(--acc),.15)]"
               />
               {jefe && !dm && (
