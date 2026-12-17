@@ -1709,12 +1709,18 @@ describe("Equipos biomédicos y monitores de MAPA (datos ficticios)", () => {
     expect(((await C.uno("gb_eqb_solicitudes" as never, "sol-1")) as Record<string, any>).resolucion.por).toBe("Dr. Carlos Alonso Gómez Bolaño");
   });
 
+  let EQ = "";
   it("el equipo físico queda ligado al estudio; el servidor rearma la ficha (no se puede falsear el estado sanitario)", async () => {
+    const A = await import("../src/lib/activos-servidor");
     await entrarComo("alonso");
-    expect((await guardar("gb_eqb_equipos", { id: "eq-m1", modeloId: MOD, serie: "SERIE-FICTICIA-77", inventario: "INV-77", estado: "Operativo", brazalete: "Adulto", proximoMantenimiento: "2030-01-01", proximoMetrologico: "2030-01-01" })).ok).toBe(true);
-    expect((await guardar("gb_eqb_equipos", { id: "eq-m2", modeloId: MOD, serie: "serie ficticia 77", estado: "Operativo" })).ok).toBe(false); // serie repetida
+    // Los activos ya no se escriben por la vía general: pasan por Equipos y activos
+    expect((await guardar("gb_eqb_equipos", { id: "eq-m1", modeloId: MOD, serie: "SERIE-FICTICIA-77", estado: "Operativo" })).ok).toBe(false);
+    const alta = await A.registrarActivos({ data: { activo: { categoria: "Equipos biomédicos", subcategoria: "Monitores de MAPA", modeloId: MOD, serie: "SERIE-FICTICIA-77", inventario: "INV-77", propiedad: "Propio", brazalete: "Adulto", proximoMantenimiento: "2030-01-01", proximoMetrologico: "2030-01-01" } } });
+    expect(alta.ok).toBe(true);
+    EQ = alta.ok ? alta.ids[0]! : "";
+    expect((await A.registrarActivos({ data: { activo: { categoria: "Equipos biomédicos", subcategoria: "Monitores de MAPA", modeloId: MOD, serie: "serie ficticia 77", propiedad: "Propio" } } })).ok).toBe(false); // serie repetida
     await entrarComo("tecm");
-    const falsa = { modeloId: MOD, marca: "Schiller", modelo: "BR-102 plus", estadoInvima: "Vigente y verificado", registro: "INVENTADO-1", validacion: "Validación clínica específica para MAPA confirmada", aprobacion: "Aprobado para uso institucional", equipoId: "eq-m1", fecha: "2026-12-15T10:00:00.000Z" };
+    const falsa = { modeloId: MOD, marca: "Schiller", modelo: "BR-102 plus", estadoInvima: "Vigente y verificado", registro: "INVENTADO-1", validacion: "Validación clínica específica para MAPA confirmada", aprobacion: "Aprobado para uso institucional", equipoId: EQ, fecha: "2026-12-15T10:00:00.000Z" };
     const base = { pacienteId: PID, paciente: "Marta Mapa Ficticia", dni: "94000077", tipo: "MAPA", fecha: "2026-12-15", estado: "Pendiente de informe", campos: {}, cargadoPor: "x", creado: "x", auditoria: [], version: 1 };
     expect((await guardar("gb_estudios_dx", { ...base, id: "mapa-1", datos: { lecturas: [], equipo: "x", equipoFicha: falsa } })).ok).toBe(true);
     const e = await est("mapa-1");
@@ -1726,13 +1732,13 @@ describe("Equipos biomédicos y monitores de MAPA (datos ficticios)", () => {
   });
 
   it("un equipo fuera de servicio no se puede usar en un estudio nuevo, y cambiar el catálogo no toca los estudios ya cargados", async () => {
+    const A = await import("../src/lib/activos-servidor");
     await entrarComo("alonso");
-    const eq = (await C.uno("gb_eqb_equipos" as never, "eq-m1")) as Record<string, any>;
-    expect((await guardar("gb_eqb_equipos", { ...eq, estado: "Fuera de servicio", motivoCambio: "Falla de bomba (prueba)" })).ok).toBe(true);
+    expect((await A.actualizarActivo({ data: { id: EQ, cambios: { estado: "Fuera de servicio" }, motivo: "Falla de bomba (prueba)" } })).ok).toBe(true);
     const antes = (await est("mapa-1")).datos.equipoFicha;
     await entrarComo("tecm");
     const base = { pacienteId: PID, paciente: "Marta Mapa Ficticia", dni: "94000077", tipo: "MAPA", fecha: "2026-12-15", estado: "Pendiente de informe", campos: {}, cargadoPor: "x", creado: "x", auditoria: [], version: 1 };
-    const r = await guardar("gb_estudios_dx", { ...base, id: "mapa-2", datos: { equipoFicha: { modeloId: MOD, marca: "Schiller", modelo: "BR-102 plus", estadoInvima: "No verificado", validacion: "No verificado", aprobacion: "Pendiente de revisión", equipoId: "eq-m1", fecha: "x" } } });
+    const r = await guardar("gb_estudios_dx", { ...base, id: "mapa-2", datos: { equipoFicha: { modeloId: MOD, marca: "Schiller", modelo: "BR-102 plus", estadoInvima: "No verificado", validacion: "No verificado", aprobacion: "Pendiente de revisión", equipoId: EQ, fecha: "x" } } });
     expect(r.ok).toBe(false);
     expect((await est("mapa-1")).datos.equipoFicha).toEqual(antes);
   });
@@ -2324,5 +2330,339 @@ describe("mensajería: personal en línea y fuera de línea", () => {
     const r = await S.presenciaEquipo({ data: {} });
     if (!r.ok) throw new Error(r.error);
     expect(r.personas.some((p) => p.id === "arch-pres")).toBe(false);
+  });
+});
+
+/* =====================================================================
+ * Equipos y activos institucionales (17/12/2026). Las 27 pruebas pedidas, con datos ficticios.
+ * ===================================================================== */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type V = Record<string, any>;
+describe("Equipos y activos institucionales (datos ficticios)", () => {
+  let X: typeof import("../src/lib/activos-servidor");
+  let L: typeof import("../src/lib/activos");
+  const fila = async (col: string, id: string) => (await sqlCrudo(`SELECT valor FROM registros WHERE coleccion = $1 AND id = $2`, [col, id]))[0]?.valor as V | undefined;
+  const filas = async (col: string) => (await sqlCrudo(`SELECT valor FROM registros WHERE coleccion = $1`, [col])).map((r) => r["valor"] as V);
+  const aviso = async (id: string) => (await sqlCrudo(`SELECT * FROM eqb_avisos WHERE id = $1`, [id]))[0] as V | undefined;
+  const enDias = (n: number) => new Date(Date.parse(`${L.hoyCol()}T00:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
+  const UBI = { sede: "Sede de prueba", departamento: "Urgencias" };
+  let DESF: string[] = [];
+  let CODS: string[] = [];
+  let ALQ = "";
+  let REP = "";
+  let OT = "";
+  let NEC = "";
+
+  beforeAll(async () => {
+    X = await import("../src/lib/activos-servidor");
+    L = await import("../src/lib/activos");
+    await crearUsuario("tecbio", "Tomás Técnico Ficticio", "personal", "Ingeniería biomédica");
+    await crearUsuario("aprob1", "Ana Aprobadora Ficticia", "personal", "Administración");
+    await sqlCrudo(`INSERT INTO datos (clave, valor) VALUES ('gb_permisos', $1::jsonb) ON CONFLICT (clave) DO UPDATE SET valor = EXCLUDED.valor`, [
+      JSON.stringify({ "persona:tecbio": { "Ingeniería biomédica": "editar" }, "persona:aprob1": { "Aprobación de activos": "editar" } }),
+    ]);
+  });
+  afterAll(async () => { await sqlCrudo(`DELETE FROM datos WHERE clave = 'gb_permisos'`); });
+
+  it("lógica: código, búsqueda, contrato, déficit, indicadores, MTTR y MTBF", () => {
+    expect(L.formatoCodigo(L.CONFIG_BASE, "BIO", 1)).toBe("HEGO-BIO-000001");
+    expect(L.formatoCodigo({ prefijoInstitucion: "HEGO", digitos: 4 }, "TIC", 27)).toBe("HEGO-TIC-0027");
+    const lista = [
+      { id: "a1", codigo: "HEGO-BIO-000123", nombre: "Desfibrilador", categoria: "Equipos biomédicos", subcategoria: "Desfibriladores", marca: "MarcaFicticia", serie: "S-1", propiedad: "Propio", estado: "Operativo y disponible", ubicacion: { departamento: "Urgencias" } },
+      { id: "a2", codigo: "HEGO-BIO-000124", nombre: "Desfibrilador", categoria: "Equipos biomédicos", subcategoria: "Desfibriladores", marca: "OtraFicticia", serie: "S-2", propiedad: "Alquiler", estado: "Operativo y disponible", bloqueado: true, ubicacion: { departamento: "Urgencias" } },
+      { id: "a3", codigo: "HEGO-BIO-000125", nombre: "Desfibrilador", categoria: "Equipos biomédicos", subcategoria: "Desfibriladores", marca: "MarcaFicticia", serie: "S-3", propiedad: "Comodato", estado: "En reparación interna", ubicacion: { departamento: "Urgencias" } },
+    ] as unknown as import("../src/lib/activos").Activo[];
+    expect(L.buscarActivos(lista, "de")).toHaveLength(3); // menos de 3 caracteres: no filtra
+    expect(L.buscarActivos(lista, "marcafic").map((a) => a.id)).toEqual(["a1", "a3"]);
+    expect(L.buscarActivos(lista, "HEGO-BIO-000124")[0]!.id).toBe("a2");
+    const t = L.tiempoContrato({ inicio: "2026-01-15", fin: "2026-12-31" }, "2026-12-17")!;
+    expect(t.restantes).toBe(14);
+    expect(t.mesesTranscurridos).toBe(11);
+    expect(L.umbralContrato(14)).toBe(15);
+    expect(L.umbralContrato(0)).toBe(0);
+    expect(L.umbralContrato(-3)).toBe(-1);
+    expect(L.umbralContrato(61)).toBeNull();
+    const m = { id: "m", categoria: "Equipos biomédicos", subcategoria: "Desfibriladores", servicio: "Urgencias", minimo: 3 };
+    const d = L.disponibilidad(m, lista);
+    expect(d).toMatchObject({ existentes: 3, operativos: 1, reparacion: 1, deficit: 2 });
+    expect(L.textoDeficit(m, d.deficit)).toBe("DÉFICIT OPERATIVO: se requieren dos desfibriladores en Urgencias para recuperar la capacidad mínima configurada.");
+    const k = L.indicadoresActivos(lista, []);
+    expect(k).toMatchObject({ total: 3, propios: 1, alquilados: 1, comodato: 1, operativos: 1, fuera: 1, reparacion: 1 });
+    expect(L.mttr([{ tipo: "Correctiva", estado: "Cerrada", diasFuera: 2 }, { tipo: "Correctiva", estado: "Cerrada", diasFuera: 4 }] as never)).toBe(3);
+    expect(L.mtbf([{ activoId: "a1", fecha: "2026-01-01" }, { activoId: "a1", fecha: "2026-01-11" }, { activoId: "a1", fecha: "2026-01-31" }] as never)).toEqual({ dias: 15, equipos: 1 });
+    expect(L.urlFichaQR("https://hego.test/", "HEGO-BIO-000123")).toBe("https://hego.test/panel?activo=HEGO-BIO-000123");
+    expect(L.codigoBarrasSvg("HEGO-BIO-000123").startsWith("<svg")).toBe(true);
+  });
+
+  it("registro individual y masivo con códigos únicos, correlativos y sin duplicados", async () => {
+    await entrarComo("alonso");
+    const uno = await X.registrarActivos({ data: { activo: { categoria: "Mobiliario clínico", subcategoria: "Sillas de ruedas", nombre: "Silla de ruedas", propiedad: "Propio", ubicacion: UBI } } });
+    expect(uno.ok).toBe(true);
+    if (!uno.ok) return;
+    expect(uno.codigos[0]).toMatch(/^HEGO-MCL-\d{6}$/);
+    const lote = await X.registrarActivos({ data: { activo: { categoria: "Equipos biomédicos", subcategoria: "Desfibriladores", nombre: "Desfibrilador", marca: "MarcaFicticia", modelo: "DF-1", propiedad: "Propio", ubicacion: UBI }, cantidad: 3, series: ["DF-S1", "DF-S2", "DF-S3"] } });
+    expect(lote.ok).toBe(true);
+    if (!lote.ok) return;
+    DESF = lote.ids;
+    CODS = lote.codigos;
+    expect(new Set(CODS).size).toBe(3);
+    const nums = CODS.map((c) => Number(c.split("-")[2]));
+    expect(nums[1]).toBe(nums[0]! + 1);
+    expect(nums[2]).toBe(nums[0]! + 2);
+    const a = await fila(X.C.activos, DESF[0]!);
+    expect(a?.["estado"]).toBe("Operativo y disponible");
+    expect(a?.["vida"]?.[0]?.["tipo"]).toBe("Registro");
+    // Duplicado: la serie ya existe → no se registra nada del lote
+    const antes = (await filas(X.C.activos)).length;
+    const dup = await X.registrarActivos({ data: { activo: { categoria: "Equipos biomédicos", subcategoria: "Desfibriladores", marca: "MarcaFicticia", modelo: "DF-1", propiedad: "Propio" }, cantidad: 2, series: ["DF-S9", "df-s2"] } });
+    expect(dup.ok).toBe(false);
+    expect((await X.registrarActivos({ data: { activo: { categoria: "Equipos biomédicos", subcategoria: "Desfibriladores", propiedad: "Propio" }, cantidad: 2, series: ["SOLO-UNA"] } })).ok).toBe(false);
+    expect((await filas(X.C.activos)).length).toBe(antes);
+    // El código patrimonial no se repite ni siquiera escribiendo directo en la base
+    await expect(sqlCrudo(`INSERT INTO registros (coleccion, id, valor) VALUES ($1, 'copia-codigo', $2::jsonb)`, [X.C.activos, JSON.stringify({ id: "copia-codigo", codigo: CODS[0] })])).rejects.toThrow();
+    // Las escrituras genéricas a las colecciones del módulo están cerradas
+    expect((await S.aplicarCambios({ data: { coleccion: X.C.activos as never, upserts: [JSON.stringify({ id: "x", codigo: "HEGO-BIO-999999" })], borrar: [] } })).ok).toBe(false);
+  });
+
+  it("permisos: solo quien administra registra; el área técnica no; la recepción tampoco", async () => {
+    await entrarComo("recep1");
+    expect((await X.registrarActivos({ data: { activo: { categoria: "Mobiliario clínico", subcategoria: "Sillas de ruedas", propiedad: "Propio" } } })).ok).toBe(false);
+    expect((await X.guardarProveedor({ data: { proveedor: { razonSocial: "Proveedor Ficticio" } } })).ok).toBe(false);
+    expect((await X.guardarMinimo({ data: { minimo: { categoria: "Equipos biomédicos", servicio: "Urgencias", minimo: 1 } } })).ok).toBe(false);
+    await entrarComo("tecbio");
+    expect((await X.registrarActivos({ data: { activo: { categoria: "Mobiliario clínico", subcategoria: "Sillas de ruedas", propiedad: "Propio" } } })).ok).toBe(false);
+    const p = await X.panelActivos();
+    expect(p.ok && p.roles.tecnico).toEqual(["Ingeniería biomédica"]);
+    await entrarComo("aprob1");
+    const q = await X.panelActivos();
+    expect(q.ok && q.roles.aprobador && !q.roles.admin).toBe(true);
+  });
+
+  it("QR: la ficha abre por código y muestra costos solo a quien ve el módulo", async () => {
+    await entrarComo("recep1");
+    const f = await X.fichaQR({ data: { codigo: CODS[0]!.toLowerCase() } });
+    expect(f.ok).toBe(true);
+    if (!f.ok) return;
+    expect(f.activo.codigo).toBe(CODS[0]);
+    expect(f.completo).toBe(false);
+    expect((await X.fichaQR({ data: { codigo: "HEGO-BIO-999999" } })).ok).toBe(false);
+    await entrarComo("alonso");
+    const g = await X.fichaQR({ data: { codigo: CODS[0]! } });
+    expect(g.ok && g.completo).toBe(true);
+  });
+
+  it("búsqueda predictiva desde 3 caracteres", async () => {
+    await entrarComo("enf1");
+    const corta = await X.buscarActivoReporte({ data: { q: "DF" } });
+    expect(corta.ok && corta.activos).toEqual([]);
+    const larga = await X.buscarActivoReporte({ data: { q: "marcaficticia df-1" } });
+    expect(larga.ok && larga.activos.length).toBe(3);
+    const exacta = await X.buscarActivoReporte({ data: { q: CODS[1]! } });
+    expect(exacta.ok && exacta.activos[0]!.codigo).toBe(CODS[1]);
+  });
+
+  it("propios vs alquilados: el alquiler exige empresa y contrato; tiempo y alertas sin duplicar", async () => {
+    await entrarComo("alonso");
+    const sinEmpresa = await X.registrarActivos({ data: { activo: { categoria: "Equipos biomédicos", subcategoria: "Bombas de infusión", serie: "BI-ALQ-0", propiedad: "Alquiler", contrato: { inicio: "2026-01-01" } } } });
+    expect(sinEmpresa.ok).toBe(false);
+    const fin = enDias(10);
+    const r = await X.registrarActivos({ data: { activo: { categoria: "Equipos biomédicos", subcategoria: "Bombas de infusión", nombre: "Bomba de infusión", serie: "BI-ALQ-1", propiedad: "Alquiler", ubicacion: UBI, contrato: { empresa: "Arrendadora Ficticia SAS", numero: "CT-FICT-1", inicio: "2026-01-01", fin, valorMensual: 500000 } } } });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    ALQ = r.ids[0]!;
+    const a = await fila(X.C.activos, ALQ);
+    expect(a?.["propiedad"]).toBe("Alquiler");
+    expect(L.tiempoContrato(a?.["contrato"])!.restantes).toBe(10);
+    await X.tareaAlertasActivos();
+    const av = await aviso(`contrato|${ALQ}|${fin}|15`);
+    expect(av).toBeTruthy();
+    expect(av!["para"]).toEqual(expect.arrayContaining(["aprob1", "alonso"]));
+    await X.tareaAlertasActivos();
+    expect((await sqlCrudo(`SELECT count(*)::int AS n FROM eqb_avisos WHERE id LIKE $1`, [`contrato|${ALQ}|%`]))[0]!["n"]).toBe(1);
+  });
+
+  it("reporte de daño: bloquea el equipo, avisa al técnico y publica en Comunicación Interna", async () => {
+    await entrarComo("enf1");
+    expect((await X.reportarFalla({ data: { activoId: DESF[0]!, descripcion: "x", tipoFalla: "Eléctrica", prioridad: "Alta", afectaSeguridad: true, sigueOperativo: false } })).ok).toBe(false);
+    const r = await X.reportarFalla({ data: { activoId: DESF[0]!, descripcion: "No carga la batería (ficticio)", tipoFalla: "Eléctrica", prioridad: "Alta", afectaSeguridad: true, sigueOperativo: false } });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    REP = r.id;
+    expect(r.bloqueado).toBe(true);
+    expect(r.numero).toMatch(/^INC/);
+    const a = await fila(X.C.activos, DESF[0]!);
+    expect(a?.["estado"]).toBe("Fuera de servicio");
+    expect(a?.["bloqueado"]).toBe(true);
+    const E = await import("../src/lib/equipos");
+    expect(E.equipoSeleccionable(a as never)).toBe(false); // no se puede asignar a un paciente
+    const av = await aviso(`rep|${REP}`);
+    expect(av!["para"]).toContain("tecbio");
+    const msg = (await filas("gb_mensajes")).find((m) => m["canal"] === "activos" && m["enlace"]?.["reporteId"] === REP);
+    expect(msg?.["texto"]).toMatch(/^ALERTA BIOMÉDICA: /);
+    expect(msg?.["importante"]).toBe(true);
+    const mios = await X.misReportesActivos();
+    expect(mios.ok && mios.reportes.some((x) => x.id === REP)).toBe(true);
+    expect((await X.cerrarReporteSinFalla({ data: { id: REP, nota: "No es falla" } })).ok).toBe(false); // la enfermería no evalúa
+    await entrarComo("tecbio");
+    const avs = await X.avisosActivosPendientes();
+    expect(avs.ok && avs.avisos.some((x) => x.id === `rep|${REP}`)).toBe(true);
+    await X.marcarAvisoActivo({ data: { ids: [`rep|${REP}`] } });
+    const avs2 = await X.avisosActivosPendientes();
+    expect(avs2.ok && avs2.avisos.some((x) => x.id === `rep|${REP}`)).toBe(false);
+  });
+
+  it("orden de reparación, seguimiento, validación técnica y reincorporación automática a Casos resueltos", async () => {
+    await entrarComo("recep1");
+    expect((await X.crearOrden({ data: { reporteId: REP, tipo: "Correctiva" } })).ok).toBe(false);
+    await entrarComo("tecbio");
+    const o = await X.crearOrden({ data: { reporteId: REP, tipo: "Correctiva", tecnico: "Tomás Técnico Ficticio" } });
+    expect(o.ok).toBe(true);
+    if (!o.ok) return;
+    OT = o.id;
+    expect((await X.crearOrden({ data: { activoId: DESF[0]!, tipo: "Preventiva" } })).ok).toBe(false); // ya tiene orden abierta
+    expect((await fila(X.C.reportes, REP))?.["estado"]).toBe("Orden de trabajo");
+    expect((await X.avanzarOrden({ data: { id: OT, paso: "Evaluación técnica" } })).ok).toBe(true);
+    expect((await X.avanzarOrden({ data: { id: OT, paso: "Diagnóstico establecido" } })).ok).toBe(false);
+    expect((await X.avanzarOrden({ data: { id: OT, paso: "Diagnóstico establecido", campos: { diagnostico: "Celda de batería agotada (ficticio)" } } })).ok).toBe(true);
+    expect((await X.avanzarOrden({ data: { id: OT, paso: "Reparación en proceso" } })).ok).toBe(true);
+    expect((await fila(X.C.activos, DESF[0]!))?.["estado"]).toBe("En reparación interna");
+    expect((await X.avanzarOrden({ data: { id: OT, paso: "Evaluación técnica" } })).ok).toBe(false); // no retrocede
+    const val = { diagnosticoFinal: "Batería reemplazada", reparacion: "Cambio de batería", pruebas: "Carga y descarga correctas", seguridad: "Prueba de seguridad eléctrica aprobada", apto: true };
+    expect((await X.validarReincorporar({ data: { ordenId: OT, validacion: val } })).ok).toBe(false); // falta «Reparación finalizada»
+    expect((await X.avanzarOrden({ data: { id: OT, paso: "Reparación finalizada", campos: { costoFinal: 50000 } } })).ok).toBe(true);
+    await entrarComo("enf1");
+    expect((await X.validarReincorporar({ data: { ordenId: OT, validacion: val } })).ok).toBe(false);
+    await entrarComo("tecbio");
+    expect((await X.validarReincorporar({ data: { ordenId: OT, validacion: { ...val, pruebas: "" } } })).ok).toBe(false);
+    expect((await X.validarReincorporar({ data: { ordenId: OT, validacion: { ...val, apto: false } } })).ok).toBe(false);
+    expect((await X.validarReincorporar({ data: { ordenId: OT, validacion: val } })).ok).toBe(true);
+    const a = await fila(X.C.activos, DESF[0]!);
+    expect(a?.["estado"]).toBe("Operativo y disponible");
+    for (const k of ["bloqueado", "ordenAbierta", "incidenteAbierto", "fueraDesde"]) expect(a?.[k]).toBeUndefined();
+    const tipos = (a?.["vida"] as V[]).map((e) => e["tipo"]);
+    expect(tipos).toEqual(expect.arrayContaining(["Registro", "Reporte de falla", "Orden correctiva", "Reparación", "Reincorporación"])); // historia completa
+    const ot = await fila(X.C.ordenes, OT);
+    expect(ot?.["estado"]).toBe("Cerrada");
+    expect(ot?.["paso"]).toBe("Caso cerrado");
+    expect((ot?.["pasos"] as V[]).map((p) => p["paso"])).toEqual(expect.arrayContaining(["Falla reportada", "Técnico asignado", "Validación técnica", "Reincorporación al servicio", "Caso cerrado"]));
+    expect(ot?.["validacion"]?.["por"]).toBe("Tomás Técnico Ficticio");
+    expect((await fila(X.C.reportes, REP))?.["estado"]).toBe("Resuelto");
+    expect(await aviso(`reinc|${OT}`)).toBeTruthy();
+    expect((await filas("gb_mensajes")).some((m) => m["canal"] === "activos" && m["enlace"]?.["ordenId"] === OT)).toBe(true);
+    expect((await X.validarReincorporar({ data: { ordenId: OT, validacion: val } })).ok).toBe(false); // ya cerrada
+  });
+
+  it("irreparable y baja: el técnico la recomienda y solo un aprobador la autoriza", async () => {
+    await entrarComo("enf1");
+    const datos = { diagnostico: "Tarjeta principal quemada (ficticio)", causa: "Daño irreversible", recomendacion: "Dar de baja y reponer", recomiendaBaja: true };
+    expect((await X.declararIrreparable({ data: { activoId: DESF[1]!, datos } })).ok).toBe(false);
+    await entrarComo("tecbio");
+    expect((await X.declararIrreparable({ data: { activoId: DESF[1]!, datos: { ...datos, causa: "" } } })).ok).toBe(false);
+    expect((await X.declararIrreparable({ data: { activoId: DESF[1]!, datos, crearNecesidad: true } })).ok).toBe(true);
+    expect((await fila(X.C.activos, DESF[1]!))?.["estado"]).toBe("Pendiente de baja");
+    expect((await filas(X.C.necesidades)).some((n) => n["activoId"] === DESF[1] && n["origen"] === "Registrada")).toBe(true);
+    expect((await X.resolverBaja({ data: { activoId: DESF[1]!, accion: "aprobar", justificacion: "Acta ficticia de baja" } })).ok).toBe(false);
+    await entrarComo("aprob1");
+    expect((await X.resolverBaja({ data: { activoId: DESF[1]!, accion: "aprobar", justificacion: "x" } })).ok).toBe(false);
+    expect((await X.resolverBaja({ data: { activoId: DESF[1]!, accion: "aprobar", justificacion: "Acta ficticia de baja", acta: "ACTA-FICT-1" } })).ok).toBe(true);
+    const a = await fila(X.C.activos, DESF[1]!);
+    expect(a?.["estado"]).toBe("Dado de baja");
+    expect(a?.["baja"]?.["por"]).toBe("Ana Aprobadora Ficticia");
+    expect(a?.["codigo"]).toBe(CODS[1]); // el código se conserva aunque salga del inventario
+    expect((await X.reportarFalla({ data: { activoId: DESF[1]!, descripcion: "Prueba sobre equipo dado de baja", tipoFalla: "Otra", prioridad: "Baja", afectaSeguridad: false, sigueOperativo: true } })).ok).toBe(false);
+  });
+
+  it("necesidades automáticas por déficit y actualización del déficit", async () => {
+    await entrarComo("alonso");
+    expect((await X.guardarMinimo({ data: { minimo: { categoria: "Equipos biomédicos", subcategoria: "Desfibriladores", servicio: "Urgencias", minimo: 3 } } })).ok).toBe(true);
+    expect((await X.guardarMinimo({ data: { minimo: { categoria: "Equipos biomédicos", subcategoria: "Desfibriladores", servicio: "urgencias", minimo: 2 } } })).ok).toBe(false); // duplicado
+    const auto = async () => (await filas(X.C.necesidades)).filter((n) => n["origen"] === "Automática por déficit" && n["subcategoria"] === "Desfibriladores");
+    let n = (await auto()).find((x) => x["estado"] === "Pendiente de decisión")!;
+    NEC = n["id"];
+    expect(n["deficit"]).toBe(1); // 3 mínimos − 2 operativos (uno reparado, uno nuevo; el dado de baja no cuenta)
+    expect(n["alerta"]).toBe("DÉFICIT OPERATIVO: se requiere un equipo de desfibriladores en Urgencias para recuperar la capacidad mínima configurada.");
+    await entrarComo("recep1");
+    expect((await X.reportarFalla({ data: { activoId: DESF[2]!, descripcion: "Pantalla apagada (ficticio)", tipoFalla: "Electrónica", prioridad: "Crítica", afectaSeguridad: false, sigueOperativo: false } })).ok).toBe(true);
+    n = (await auto()).find((x) => x["id"] === NEC)!;
+    expect(n["deficit"]).toBe(2);
+    expect(n["cantidad"]).toBe(2);
+    expect(n["alerta"]).toContain("se requieren dos desfibriladores en Urgencias");
+    await X.tareaAlertasActivos();
+    expect(await aviso(`deficit|${NEC}|2`)).toBeTruthy();
+  });
+
+  it("panel de decisiones: el sistema no decide solo y solo decide un aprobador", async () => {
+    await entrarComo("tecbio");
+    expect((await X.decidirNecesidad({ data: { id: NEC, accion: "Autorizar compra", justificacion: "x" } })).ok).toBe(false);
+    await entrarComo("aprob1");
+    expect((await X.decidirNecesidad({ data: { id: NEC, accion: "Rechazar", justificacion: "" } })).ok).toBe(false);
+    expect((await X.decidirNecesidad({ data: { id: NEC, accion: "Autorizar compra", justificacion: "Compra aprobada (prueba)", monto: 1000000 } })).ok).toBe(true);
+    const n = await fila(X.C.necesidades, NEC);
+    expect(n?.["estado"]).toBe("Autorizada");
+    expect(n?.["decisiones"]?.at(-1)?.["por"]).toBe("Ana Aprobadora Ficticia");
+    // La compra autorizada cubre el déficit: no se abre otra necesidad automática
+    await X.tareaAlertasActivos();
+    const abiertas = (await filas(X.C.necesidades)).filter((x) => x["origen"] === "Automática por déficit" && x["subcategoria"] === "Desfibriladores" && L.NECESIDAD_PENDIENTE.includes(x["estado"]));
+    expect(abiertas).toHaveLength(0);
+  });
+
+  it("Finanzas: registra el pago una sola vez (orden, necesidad y meses de alquiler)", async () => {
+    await entrarComo("tecbio");
+    expect((await X.registrarEnFinanzas({ data: { tipo: "orden", id: OT, valor: 50000 } })).ok).toBe(false);
+    await entrarComo("alonso");
+    const o = await X.registrarEnFinanzas({ data: { tipo: "orden", id: OT, valor: 50000, factura: "FAC-FICT-1" } });
+    expect(o.ok).toBe(true);
+    expect((await X.registrarEnFinanzas({ data: { tipo: "orden", id: OT, valor: 50000, factura: "FAC-FICT-1" } })).ok).toBe(false);
+    expect((await X.registrarEnFinanzas({ data: { tipo: "necesidad", id: NEC, valor: 1000000 } })).ok).toBe(true);
+    expect((await X.registrarEnFinanzas({ data: { tipo: "necesidad", id: NEC, valor: 1000000 } })).ok).toBe(false);
+    expect((await X.registrarEnFinanzas({ data: { tipo: "alquiler", id: ALQ, mes: "2026-11", valor: 500000 } })).ok).toBe(true);
+    expect((await X.registrarEnFinanzas({ data: { tipo: "alquiler", id: ALQ, mes: "2026-11", valor: 500000 } })).ok).toBe(false);
+    expect((await X.registrarEnFinanzas({ data: { tipo: "alquiler", id: ALQ, mes: "2026-12", valor: 500000, estado: "Facturado" } })).ok).toBe(true);
+    expect((await X.registrarEnFinanzas({ data: { tipo: "alquiler", id: ALQ, mes: "2026-12", valor: 500000 } })).ok).toBe(true);
+    const movs = (await filas("gb_movs")).filter((m) => m["origen"] === "Equipos y activos");
+    expect(movs).toHaveLength(4);
+    expect(new Set(movs.map((m) => m["id"])).size).toBe(4);
+    const c = (await fila(X.C.activos, ALQ))?.["contrato"];
+    expect(L.pagadoContrato(c)).toBe(1000000);
+    expect(L.facturadoContrato(c)).toBe(1000000);
+  });
+
+  it("cambios manuales: exigen motivo, no saltan el flujo técnico y quedan auditados", async () => {
+    await entrarComo("alonso");
+    expect((await X.actualizarActivo({ data: { id: ALQ, cambios: { estado: "Fuera de servicio" }, motivo: "" } })).ok).toBe(false);
+    expect((await X.actualizarActivo({ data: { id: ALQ, cambios: { estado: "Irreparable" }, motivo: "Prueba" } })).ok).toBe(false);
+    expect((await X.actualizarActivo({ data: { id: ALQ, cambios: { estado: "Operativo y en uso" }, motivo: "Asignada a un paciente (prueba)" } })).ok).toBe(true);
+    const aud = await sqlCrudo(`SELECT accion FROM eqb_auditoria WHERE entidad_id = $1`, [ALQ]);
+    expect(aud.length).toBeGreaterThan(1);
+    await expect(sqlCrudo(`UPDATE eqb_auditoria SET detalle = 'alterado' WHERE entidad_id = $1`, [ALQ])).rejects.toThrow();
+    await expect(sqlCrudo(`DELETE FROM eqb_auditoria WHERE entidad_id = $1`, [ALQ])).rejects.toThrow();
+  });
+
+  it("catálogo técnico y registros sanitarios se conservan", async () => {
+    const E = await import("../src/lib/equipos");
+    expect(E.unirCatalogo([]).length).toBeGreaterThan(0);
+    await entrarComo("alonso");
+    const r = await X.registrarActivos({ data: { activo: { categoria: "Equipos biomédicos", subcategoria: "Monitores de MAPA", modeloId: "modelo-que-no-existe", serie: "MAPA-X-1", propiedad: "Propio" } } });
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error).toContain("catálogo técnico");
+  });
+
+  it("migración: los equipos del módulo anterior reciben código sin perder datos y solo una vez", async () => {
+    const E = await import("../src/lib/equipos");
+    const mod = E.unirCatalogo([]).find((m) => m.categoria === "MAPA")!;
+    const viejo = { id: "legado-ficticio-1", modeloId: mod.id, serie: "LEG-FICT-1", inventario: "INV-LEG-1", estado: "Operativo", sede: "Sede de prueba", vida: [{ fecha: "2026-12-01T00:00:00.000Z", por: "x", tipo: "Alta", detalle: "Historia previa" }] };
+    await sqlCrudo(`INSERT INTO registros (coleccion, id, valor) VALUES ($1, $2, $3::jsonb)`, [X.C.activos, viejo.id, JSON.stringify(viejo)]);
+    const t = await X.tareaAlertasActivos();
+    expect(t.migrados).toBe(1);
+    const a = await fila(X.C.activos, viejo.id);
+    expect(a?.["codigo"]).toMatch(/^HEGO-BIO-\d{6}$/);
+    expect(a?.["propiedad"]).toBe("Sin definir");
+    expect(a?.["inventario"]).toBe("INV-LEG-1");
+    expect(a?.["serie"]).toBe("LEG-FICT-1");
+    expect(a?.["subcategoria"]).toBe("Monitores de MAPA");
+    expect((a?.["vida"] as V[]).map((e) => e["tipo"])).toEqual(["Alta", "Migración"]);
+    expect((await sqlCrudo(`SELECT 1 FROM eqb_auditoria WHERE entidad_id = $1 AND accion = 'Migración'`, [viejo.id])).length).toBe(1);
+    expect((await X.tareaAlertasActivos()).migrados).toBe(0);
+    expect((await fila(X.C.activos, viejo.id))?.["codigo"]).toBe(a?.["codigo"]);
   });
 });

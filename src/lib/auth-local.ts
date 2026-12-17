@@ -598,6 +598,7 @@ const COLECCIONES = [
   "gb_audit", "gb_mensajes", "gb_documentos", "gb_mdpa", "gb_estudios_dx",
   "gb_empleados", "gb_nomina", "gb_nomina_param", "gb_prestaciones", "gb_inv_productos", "gb_inv_movimientos", "gb_inv_proveedores", "gb_derivaciones", "gb_ingresos", "gb_lab_catalogo", "gb_lab_entregas", "gb_lab_seguimiento", "gb_estudios_plantillas",
   "gb_eqb_modelos", "gb_eqb_equipos", "gb_eqb_solicitudes", "gb_eqb_importaciones",
+  "gb_eqb_categorias", "gb_eqb_reportes", "gb_eqb_ordenes", "gb_eqb_necesidades", "gb_eqb_proveedores", "gb_eqb_minimos",
 ];
 type ConId = { id: string };
 const hayQuien = () => !!sesionActual() || !!localStorage.getItem("gb_sesion_paciente");
@@ -2396,4 +2397,9 @@ export function exportarPaciente(p: { id: string; portalId?: string; nombre: str
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
   return total;
+}
+
+/** Vuelve a traer una colección después de un cambio hecho por una función del servidor (sin esperar la sincronización). */
+export function recargarColeccion(key: string): Promise<void> {
+  return traerColeccion(key);
 }

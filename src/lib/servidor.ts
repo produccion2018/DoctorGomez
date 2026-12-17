@@ -1734,6 +1734,10 @@ async function reglasEquipos(c: Awaited<ReturnType<typeof colecciones>>, q: NonN
     await a.auditar(q.nombre, "Equipos biomédicos: intento de borrar (bloqueado)", `${coleccion.replace("gb_eqb_", "")} · ${borrar.length} registro(s)`);
     return { ok: false, error: "En equipos biomédicos nada se elimina: se desactiva, se da de baja o se rechaza, y queda en el historial." };
   }
+  // Activos físicos, reportes, órdenes, necesidades, proveedores, mínimos y categorías: solo por las funciones de Equipos y activos
+  // (cada una valida permisos, numera, guarda en una transacción y deja auditoría). La escritura genérica no los toca.
+  if (["gb_eqb_equipos", "gb_eqb_categorias", "gb_eqb_reportes", "gb_eqb_ordenes", "gb_eqb_necesidades", "gb_eqb_proveedores", "gb_eqb_minimos"].includes(coleccion))
+    return { ok: false, error: "Los activos se registran y modifican desde Equipos y activos (con su motivo e historial)." };
   const admin = await puedeAdministrarEquipos(q);
   const txt = (v: unknown, n: number) => String(v ?? "").trim().slice(0, n);
 

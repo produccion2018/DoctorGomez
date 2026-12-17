@@ -1,17 +1,18 @@
 import { useEffect, useState } from "react";
 import { alertasFarmaciaPendientes, type AlertaVence } from "@/lib/farmacia-servidor";
+import { avisosActivosPendientes, marcarAvisoActivo, type AvisoActivo } from "@/lib/activos-servidor";
 import { createPortal } from "react-dom";
 import type { LucideIcon } from "lucide-react";
 import { useAlertasJornada } from "./jornada";
 import { horaCol } from "@/lib/jornada";
-import { Activity, Siren, ArrowRight, ArrowUpRight, Ban, Bell, Bot, CalendarCheck, CalendarDays, Check, ClipboardList, Clock, HeartPulse, KeyRound, Lock, LogIn, LogOut, Plus, Send, ShieldCheck, Stethoscope, Syringe, Wallet, Paperclip, CalendarX, Pill } from "lucide-react";
+import { Activity, Siren, ArrowRight, ArrowUpRight, Ban, Bell, Bot, CalendarCheck, CalendarDays, Check, ClipboardList, Clock, HeartPulse, KeyRound, Lock, LogIn, LogOut, Plus, Send, ShieldCheck, Stethoscope, Syringe, Wallet, Paperclip, CalendarX, Pill, Wrench } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ADMINS, hora12, useDato, KEY_PACIENTES, KEY_AUT, indicacionesTexto, KEY_DOCUMENTOS, type DocumentoPaciente, KEY_CONTROLES, clasificarPresion, KEY_TRIAGE, KEY_NOTAS_ENF, type NotaEnfermeria, type Triage, type Control, isoDe, KEY_COBROS, KEY_CIERRES, pagadoDe, type Cobro, type CierreCaja, type Autorizacion, type PacientePortal, type Evento, type SessionUser } from "@/lib/auth-local";
 import { Avatar, ESTADOS, ESTADO_DOT, Estadito, Estado, FocoTurnos, Mov, SecCarpeta, Seccion, Tab, Tono, Turno, Vacio, dinero, esProcedimiento, estadoPanel, fechaCorta, fechaHora, fotoDe, generarInsights, hoy, limpiarTextoNota, nombreCorto, norm, num, usePacientesClinica, waDe } from "./comun";
 
 
 /* ---------- Campana de notificaciones de los doctores ---------- */
-type Notif = { id: string; titulo: string; texto: string; icon: LucideIcon; tono: Tono; tab: Tab; fecha: string; pacienteId?: string; sec?: SecCarpeta };
+type Notif = { id: string; titulo: string; texto: string; icon: LucideIcon; tono: Tono; tab: Tab; fecha: string; pacienteId?: string; sec?: SecCarpeta; avisoActivo?: AvisoActivo };
 /** Sección de la carpeta que se abre al llegar desde un aviso (ej.: Documentos del paciente). */
 
 export function CampanaPanel({ turnos, user, irA, abrirPac }: { turnos: Turno[]; user: SessionUser; irA: (t: Tab) => void; abrirPac?: (t: Tab, id: string) => void }) {
@@ -36,6 +37,14 @@ export function CampanaPanel({ turnos, user, irA, abrirPac }: { turnos: Turno[];
     const t = setInterval(leer, 10 * 60_000);
     return () => clearInterval(t);
   }, []);
+  // Equipos y activos: fallas, órdenes, contratos, mantenimientos y déficit (el servidor decide a quién le llega cada aviso)
+  const [avisosAct, setAvisosAct] = useState<AvisoActivo[]>([]);
+  useEffect(() => {
+    const leer = () => void avisosActivosPendientes().then((r) => { if (r.ok) setAvisosAct(r.avisos); }).catch(() => {});
+    leer();
+    const t = setInterval(leer, 5 * 60_000);
+    return () => clearInterval(t);
+  }, []);
 
   const ahora = Date.now();
   const nombreP = (id: string) => pacientes.find((p) => p.id === id)?.nombre ?? "Paciente";
@@ -51,6 +60,7 @@ export function CampanaPanel({ turnos, user, irA, abrirPac }: { turnos: Turno[];
   };
   const items: Notif[] = [
     // Llegadas tarde del personal (solo RR. HH., titulares y autorizados las reciben)
+    ...avisosAct.map((a) => ({ id: `act-${a.id}`, titulo: a.titulo, texto: a.texto, icon: Wrench, tono: (["rojo", "ambar", "verde", "violeta", "azul"].includes(a.tono) ? a.tono : "ambar") as Tono, tab: "equipos" as Tab, fecha: a.creada, avisoActivo: a })),
     ...alertasFarm.map((a) => ({ id: `farm-${a.id}`, titulo: a.dias < 0 ? "Lote vencido en farmacia" : a.dias === 0 ? "Lote vence hoy" : `Lote vence en ${a.dias} día${a.dias === 1 ? "" : "s"}`, texto: `${a.producto} · lote ${a.lote} · ${a.cantidad} en existencia · vence ${fechaCorta(a.vence)}`, icon: Pill, tono: (a.dias <= 15 ? "rojo" : "ambar") as Tono, tab: "inventario" as Tab, fecha: a.creada })),
     ...alertasJ.map((a) => ({ id: `tarde-${a.id}`, titulo: "Llegada tarde", texto: `${a.nombre} llegó a las ${horaCol(a.llegada)} (entrada ${a.entrada}, ${a.minutos} min tarde) · ${fechaCorta(a.fecha)}`, icon: Siren, tono: "rojo" as Tono, tab: "rrhh" as Tab, fecha: a.llegada })),
     // Citas que pasaron su hora sin atenderse
@@ -101,10 +111,27 @@ export function CampanaPanel({ turnos, user, irA, abrirPac }: { turnos: Turno[];
   ].sort((a, b) => b.fecha.localeCompare(a.fecha));
 
   const nuevas = items.filter((n) => !vistas.includes(n.id));
-  const marcarTodas = () => setVistas((v) => Array.from(new Set([...v, ...items.map((n) => n.id)])).slice(-500));
+  const leerAvisosAct = (ids: string[]) => {
+    if (!ids.length) return;
+    setAvisosAct((l) => l.filter((a) => !ids.includes(a.id)));
+    void marcarAvisoActivo({ data: { ids } }).catch(() => {});
+  };
+  const marcarTodas = () => {
+    setVistas((v) => Array.from(new Set([...v, ...items.map((n) => n.id)])).slice(-500));
+    leerAvisosAct(avisosAct.map((a) => a.id));
+  };
   const abrir = (n: Notif) => {
     setVistas((v) => (v.includes(n.id) ? v : [...v, n.id].slice(-500)));
     setAbierta(false);
+    if (n.avisoActivo) {
+      // Abre la ficha, la incidencia, la orden o la necesidad dentro de Equipos y activos
+      const { tab: _t, vista: _v, ...detalle } = n.avisoActivo.enlace ?? {};
+      leerAvisosAct([n.avisoActivo.id]);
+      (window as unknown as { __hegoActivosPendiente?: Record<string, string> }).__hegoActivosPendiente = detalle;
+      irA("equipos");
+      window.dispatchEvent(new CustomEvent("hego-activos-abrir", { detail: detalle }));
+      return;
+    }
     if (n.pacienteId && abrirPac) {
       estadoPanel.secCarpetaInicial = n.sec ?? null;
       abrirPac(n.tab, n.pacienteId);

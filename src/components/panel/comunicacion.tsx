@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type CSSProperties } from "react";
 import fondoRinonesPanel from "@/assets/fondo-rinones.jpg";
 import fondoCorazonPanel from "@/assets/fondo-corazon.jpg";
-import { Smile, Lock, Send, Trash2, UserRound, ChevronLeft, ChevronDown, Pin, Palette, Users, AtSign, X, Inbox } from "lucide-react";
+import { Smile, Lock, Send, Trash2, UserRound, ChevronLeft, ChevronDown, Pin, Palette, Users, AtSign, X, Inbox, Wrench } from "lucide-react";
 import { confirmar as preguntar } from "@/components/confirmar";
 import { Button } from "@/components/ui/button";
 import { ADMINS, DIRECTIVOS, refrescoRapido, useDato, KEY_ENFERMERIA, type Personal, areaDe, type SessionUser, iniciarBackend } from "@/lib/auth-local";
@@ -19,6 +19,13 @@ const FONDOS_CHAT: { id: string; nombre: string; css: CSSProperties; oscuro?: bo
 const EMOJIS = ["👍", "✅", "🙏", "⚠️", "❤️", "😊", "📌", "🩺"];
 /** Mensajes privados: el canal es "dm:" + los dos ids ordenados. */
 const canalDM = (a: string, b: string) => `dm:${[a, b].sort().join("|")}`;
+/** Abre en Equipos y activos lo que señala un aviso automático (incidencia, orden, necesidad o ficha). */
+function abrirEnlaceActivos(enlace: Record<string, string>) {
+  const { tab: _t, vista: _v, ...detalle } = enlace;
+  (window as unknown as { __hegoActivosPendiente?: Record<string, string> }).__hegoActivosPendiente = detalle;
+  window.dispatchEvent(new CustomEvent("hego:ir-seccion", { detail: "equipos" }));
+  window.dispatchEvent(new CustomEvent("hego-activos-abrir", { detail: detalle }));
+}
 function esJefe(user: SessionUser) {
   return user.rol === "medico" || user.area === "Dirección general";
 }
@@ -424,6 +431,11 @@ export function ComunicacionTab({ user, log }: { user: SessionUser; log: LogFn }
                       {m.importante && <span className={`mb-1 flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider ${mio ? "text-amber-200" : "text-amber-600"}`}><Pin className="size-3" /> Importante</span>}
                       {m.texto}
                       <span className={`ml-2 inline-block translate-y-0.5 text-[11px] ${mio ? "text-white/70" : "text-muted-foreground"}`}>{horaTxt(m.fecha)}</span>
+                      {m.enlace && (
+                        <button type="button" onClick={() => abrirEnlaceActivos(m.enlace!)} className="mt-2 flex items-center gap-1.5 rounded-xl bg-orange-50 px-2.5 py-1.5 text-xs font-semibold text-orange-700 ring-1 ring-orange-200 transition hover:bg-orange-100 dark:bg-orange-500/10 dark:text-orange-300 dark:ring-orange-500/30">
+                          <Wrench className="size-3.5" /> {m.enlace["reporteId"] ? "Abrir incidencia" : m.enlace["ordenId"] ? "Abrir orden de trabajo" : m.enlace["necesidadId"] ? "Abrir necesidad" : "Abrir ficha del equipo"}
+                        </button>
+                      )}
                     </div>
                   </div>
                   {(mio || (jefe && !dm)) && (

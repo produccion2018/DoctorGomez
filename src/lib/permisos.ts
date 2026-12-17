@@ -23,8 +23,16 @@ export const MODULOS = [
   "Autorización financiera",
   /** Director técnico de farmacia: recepción técnica, cuarentenas, vencidos, autorizar devoluciones y bajas, alertas sanitarias. */
   "Dirección técnica de farmacia",
-  /** Catálogo de equipos biomédicos, inventario de equipos, registros sanitarios, mantenimientos y alertas. */
+  /** Equipos y activos (clave histórica «Equipos biomédicos»): inventario institucional, alquileres, catálogo técnico, costos e informes. Editar = administra el módulo. */
   "Equipos biomédicos",
+  /** Áreas técnicas de Equipos y activos: evalúan, diagnostican, gestionan órdenes y validan la reincorporación de los activos de su área. */
+  "Ingeniería biomédica",
+  "Mantenimiento general",
+  "Tecnología e informática",
+  /** Propietarios y administradores autorizados: deciden necesidades, autorizan presupuestos y aprueban bajas patrimoniales. */
+  "Aprobación de activos",
+  /** Jefe de servicio: recibe los avisos de fallas y reincorporaciones de los equipos de su área. */
+  "Jefatura de servicio",
   "Recursos Humanos",
   "Reportes",
   "Asistente IA",
@@ -55,7 +63,7 @@ export const SEED_PERMISOS: Permisos = {
   "Estudios y laboratorio": mk({ Turnos: "ver", Pacientes: "ver", Estudios: "editar", Laboratorio: "editar", "Asistente IA": "ver" }),
   "Diagnóstico por imágenes": mk({ Turnos: "ver", Pacientes: "ver", Estudios: "editar", "Asistente IA": "ver" }),
   "Farmacia e insumos": mk({ Inventario: "editar", Finanzas: "ver", Reportes: "ver" }),
-  "Administración": mk({ "Recepción": "editar", Turnos: "editar", Pacientes: "ver", Finanzas: "ver", Inventario: "ver", Reportes: "ver", "Asistente IA": "ver", "Copagos y cuotas moderadoras": "ver" }),
+  "Administración": mk({ "Recepción": "editar", Turnos: "editar", Pacientes: "ver", Finanzas: "ver", Inventario: "ver", Reportes: "ver", "Asistente IA": "ver", "Copagos y cuotas moderadoras": "ver", "Equipos biomédicos": "ver" }),
   "Facturación": mk({ Turnos: "ver", Finanzas: "editar", Facturación: "editar", Reportes: "ver", "Asistente IA": "ver", "Copagos y cuotas moderadoras": "editar", "Autorización financiera": "editar" }),
   "Recursos Humanos": mk({ "Recursos Humanos": "editar", Reportes: "ver" }),
   "Sistemas": mk({ Auditoría: "ver", Reportes: "ver" }),
@@ -119,8 +127,15 @@ export const MODULO_COLECCION: Record<string, { ver: string[]; editar: string[] 
   gb_lab_seguimiento: { ver: ["Evolución de laboratorio"], editar: ["Evolución de laboratorio"] },
   gb_lab_entregas: { ver: ["Laboratorio", "Validación de laboratorio"], editar: ["Laboratorio", "Validación de laboratorio"] },
   /** Equipos biomédicos: los consultan y eligen los profesionales; los administra quien tiene «Equipos biomédicos». */
-  gb_eqb_modelos: { ver: ["Equipos biomédicos", "Estudios", "Historias clínicas", "Inventario"], editar: ["Equipos biomédicos"] },
-  gb_eqb_equipos: { ver: ["Equipos biomédicos", "Estudios", "Historias clínicas", "Inventario"], editar: ["Equipos biomédicos"] },
+  gb_eqb_modelos: { ver: ["Equipos biomédicos", "Ingeniería biomédica", "Mantenimiento general", "Tecnología e informática", "Aprobación de activos", "Estudios", "Historias clínicas", "Inventario"], editar: ["Equipos biomédicos"] },
+  gb_eqb_equipos: { ver: ["Equipos biomédicos", "Ingeniería biomédica", "Mantenimiento general", "Tecnología e informática", "Aprobación de activos", "Estudios", "Historias clínicas", "Inventario"], editar: ["Equipos biomédicos"] },
+  /** Equipos y activos: se leen con el módulo; se escriben solo con sus funciones de servidor. */
+  gb_eqb_categorias: { ver: ["Equipos biomédicos", "Ingeniería biomédica", "Mantenimiento general", "Tecnología e informática", "Aprobación de activos"], editar: [] },
+  gb_eqb_reportes: { ver: ["Equipos biomédicos", "Ingeniería biomédica", "Mantenimiento general", "Tecnología e informática", "Aprobación de activos"], editar: [] },
+  gb_eqb_ordenes: { ver: ["Equipos biomédicos", "Ingeniería biomédica", "Mantenimiento general", "Tecnología e informática", "Aprobación de activos"], editar: [] },
+  gb_eqb_necesidades: { ver: ["Equipos biomédicos", "Ingeniería biomédica", "Mantenimiento general", "Tecnología e informática", "Aprobación de activos"], editar: [] },
+  gb_eqb_proveedores: { ver: ["Equipos biomédicos", "Ingeniería biomédica", "Mantenimiento general", "Tecnología e informática", "Aprobación de activos"], editar: [] },
+  gb_eqb_minimos: { ver: ["Equipos biomédicos", "Ingeniería biomédica", "Mantenimiento general", "Tecnología e informática", "Aprobación de activos"], editar: [] },
   /** Pedidos de incorporación: los crean los profesionales; los resuelve solo «Equipos biomédicos» (lo controla el servidor). */
   gb_eqb_solicitudes: { ver: ["Equipos biomédicos", "Estudios", "Historias clínicas"], editar: ["Equipos biomédicos", "Estudios", "Historias clínicas"] },
   gb_eqb_importaciones: { ver: ["Equipos biomédicos"], editar: ["Equipos biomédicos"] },

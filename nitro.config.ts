@@ -9,6 +9,8 @@ export default {
         { path: "/api/respaldo", schedule: "0 8 * * *" },
         // 6:00 a. m. en Colombia: alertas de vencimiento de farmacia
         { path: "/api/farmacia-alertas", schedule: "0 11 * * *" },
+        // 6:30 a. m. en Colombia: contratos, mantenimientos, órdenes atrasadas y déficit de equipos y activos
+        { path: "/api/activos-alertas", schedule: "30 11 * * *" },
       ],
     },
   },

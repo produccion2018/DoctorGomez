@@ -52,6 +52,7 @@ export default {
     if (ruta === "/api/recordatorios") return recordatorios(request);
     if (ruta === "/api/respaldo") return respaldo(request);
     if (ruta === "/api/farmacia-alertas") return farmaciaAlertas(request);
+    if (ruta === "/api/activos-alertas") return activosAlertas(request);
     if (ruta === "/api/salud") {
       const { salud } = await import("./lib/errores.server");
       const r = await salud();
@@ -147,6 +148,19 @@ async function farmaciaAlertas(request: Request): Promise<Response> {
     return Response.json(await tareaAlertasFarmacia());
   } catch (error) {
     console.error("Alertas de farmacia:", error);
+    return Response.json({ ok: false }, { status: 500 });
+  }
+}
+
+/** Equipos y activos: contratos por vencer, mantenimientos, órdenes atrasadas y déficit operativo (ver nitro.config.ts). */
+async function activosAlertas(request: Request): Promise<Response> {
+  const permiso = await cronAutorizado(request);
+  if (permiso) return permiso;
+  try {
+    const { tareaAlertasActivos } = await import("./lib/activos-servidor");
+    return Response.json(await tareaAlertasActivos());
+  } catch (error) {
+    console.error("Alertas de equipos y activos:", error);
     return Response.json({ ok: false }, { status: 500 });
   }
 }

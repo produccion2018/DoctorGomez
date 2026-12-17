@@ -137,7 +137,11 @@ export type EquipoFisico = {
   serie: string;
   inventario?: string;
   sede?: string;
-  estado: EstadoOperativo;
+  /** Estado del módulo anterior o de Equipos y activos (14 estados). */
+  estado: EstadoOperativo | string;
+  /** Bloqueado para uso asistencial (Equipos y activos). */
+  bloqueado?: boolean;
+  codigo?: string;
   fechaAdquisicion?: string;
   ultimoMantenimiento?: string;
   proximoMantenimiento?: string;
@@ -513,7 +517,7 @@ export function avisosEquipo(e: EquipoFisico, hoy: string): Indicador[] {
 
 /** ¿Se puede usar este equipo físico en un estudio nuevo? */
 export const equipoSeleccionable = (e: EquipoFisico) =>
-  e.estado === "Operativo" || e.estado === "En mantenimiento";
+  !e.bloqueado && ["Operativo", "En mantenimiento", "Operativo y disponible", "Operativo y en uso"].includes(String(e.estado));
 
 /* ---------- Ficha para el estudio ---------- */
 export function fichaParaEstudio(

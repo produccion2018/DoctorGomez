@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useId, useMemo, useS
 import { normBusqueda, puntajeBusqueda, type SugerenciaBusqueda } from "@/lib/busqueda";
 import { createPortal } from "react-dom";
 import type { LucideIcon } from "lucide-react";
-import { Activity, Search, Accessibility, Apple, Baby, Bone, Brain, BrainCircuit, Dna, Ear, HandHeart, Hospital, PersonStanding, Ribbon, Smile, Sparkle, Venus, Wind, X, ArrowRight, Building2, CalendarDays, Check, ChevronDown, Clock, ConciergeBell, Droplets, Eye, FlaskConical, Headphones, HeartPulse, NotebookPen, Pill, Receipt, ScanLine, Server, Stethoscope, Syringe, UserCog, Crown, Megaphone, MessagesSquare } from "lucide-react";
+import { Activity, Search, Accessibility, Apple, Baby, Bone, Brain, BrainCircuit, Dna, Ear, HandHeart, Hospital, PersonStanding, Ribbon, Smile, Sparkle, Venus, Wind, X, ArrowRight, Building2, CalendarDays, Check, ChevronDown, Clock, ConciergeBell, Droplets, Eye, FlaskConical, Headphones, HeartPulse, NotebookPen, Pill, Receipt, ScanLine, Server, Stethoscope, Syringe, UserCog, Crown, Megaphone, MessagesSquare, Wrench } from "lucide-react";
 import { type TipoMuestra, EXAMENES, buscarExamenes, normExamen } from "@/data/examenes";
 import { buscarMedicamentos, type Medicamento as MedCatalogo } from "@/data/medicamentos";
 import { type ExamenLab, type ConfigLab, ID_CONFIG_LAB, TURNOS_LAB_BASE, ADMINS, profesionalesAgenda, hora12, bloquesDe, horasDeBloque, useDato, leerDato, agendaDe, KEY_AGENDA, KEY_PACIENTES, SUCURSAL_PRINCIPAL, agendaEnSucursal, type Sucursal, KEY_PAPELERA, type ItemPapelera, nombrePropio, limpiarDoc, clasificarPresion, KEY_PADRON, type PacienteClinica, type Receta, type PedidoLab, type EstadoLab, type Factura, type NotaEnfermeria, type Triage, type Evolucion, isoDe, type Agendas, type PacientePortal, type Evento, type SessionUser } from "@/lib/auth-local";
@@ -1289,7 +1289,7 @@ export function GrillaSignos({ s, compacta = false }: { s: Triage["signos"]; com
 }
 
 /* ---------- Comunicación interna (chat del equipo) ---------- */
-export type Mensaje = { id: string; canal: string; deId: string; de: string; area: string; texto: string; fecha: string; importante?: boolean };
+export type Mensaje = { id: string; canal: string; deId: string; de: string; area: string; texto: string; fecha: string; importante?: boolean; /** Avisos automáticos de Equipos y activos: qué abrir al tocar el mensaje. */ enlace?: Record<string, string> };
 export const KEY_MENSAJES = "gb_mensajes";
 export const CANALES: { id: string; nombre: string; desc: string; icon: LucideIcon; color: string; soloJefes?: boolean; medicos?: boolean }[] = [
   { id: "general", nombre: "General", desc: "Todo el equipo de la clínica", icon: MessagesSquare, color: "#3B5BC0" },
@@ -1297,6 +1297,7 @@ export const CANALES: { id: string; nombre: string; desc: string; icon: LucideIc
   { id: "turnos", nombre: "Citas y recepción", desc: "Agenda, pacientes que llegan, cambios de horario", icon: CalendarDays, color: "#8b5cf6" },
   { id: "enfermeria", nombre: "Enfermería", desc: "Triage, insumos y novedades de la cita", icon: Syringe, color: "#10B981" },
   { id: "medicos", nombre: "Médicos", desc: "Solo médicos y Dirección", icon: Stethoscope, color: "#f43f5e", medicos: true },
+  { id: "activos", nombre: "Alertas de equipos", desc: "Avisos automáticos de fallas, reparaciones, contratos y déficit de equipos y activos", icon: Wrench, color: "#ea580c", soloJefes: true },
 ];
 
 export function puedeVerCanal(c: (typeof CANALES)[number], user: SessionUser) {

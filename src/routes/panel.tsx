@@ -4,7 +4,7 @@ import { Electro, InstalarApp } from "@/components/site/PublicLayout";
 import fondoRinonesPanel from "@/assets/fondo-rinones.jpg";
 import fondoCorazonPanel from "@/assets/fondo-corazon.jpg";
 import type { LucideIcon } from "lucide-react";
-import { Landmark, Globe, Activity, PenLine, Zap, X, Menu, Bot, CalendarDays, Check, ChevronDown, ClipboardList, Clock, Droplets, ExternalLink, FileText, FlaskConical, HeartPulse, KeyRound, LayoutDashboard, LogIn, LogOut, Plus, Receipt, Search, ShieldCheck, Syringe, TrendingUp, Users, CheckCircle2, MessagesSquare, Wallet, MapPin, UserCog, ConciergeBell, Boxes, Stethoscope, BadgeCheck } from "lucide-react";
+import { Landmark, Globe, Activity, PenLine, Zap, X, Menu, Bot, CalendarDays, Check, ChevronDown, ClipboardList, Clock, Droplets, ExternalLink, FileText, FlaskConical, HeartPulse, KeyRound, LayoutDashboard, LogIn, LogOut, Plus, Receipt, Search, ShieldCheck, Syringe, TrendingUp, Users, CheckCircle2, MessagesSquare, Wallet, MapPin, UserCog, ConciergeBell, Boxes, Stethoscope, BadgeCheck, Wrench } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { ThemeToggle } from "@/components/theme-provider";
@@ -19,7 +19,7 @@ import { ComunicacionTab, useLatidoPresencia } from "@/components/panel/comunica
 import { RRHHTab } from "@/components/panel/rrhh";
 import { JornadaBoton } from "@/components/panel/jornada";
 import { InventarioTab } from "@/components/panel/inventario";
-import { EquiposTab } from "@/components/panel/equipos";
+import { EquiposTab, FichaQRModal, ReportarFalla } from "@/components/panel/activos";
 import { TriageTab } from "@/components/panel/enfermeria";
 import { EstudiosTab } from "@/components/panel/estudios";
 import { FacturacionTab, FinanzasTab } from "@/components/panel/finanzas";
@@ -76,6 +76,11 @@ const MODULO_TAB: Partial<Record<string, Tab>> = {
   "Copagos y cuotas moderadoras": "finanzas",
   "Autorización financiera": "finanzas",
   "Dirección técnica de farmacia": "inventario",
+  "Ingeniería biomédica": "equipos",
+  "Mantenimiento general": "equipos",
+  "Tecnología e informática": "equipos",
+  "Aprobación de activos": "equipos",
+  "Jefatura de servicio": "equipos",
 };
 
 const SEED_TURNOS: Turno[] = [];
@@ -166,7 +171,7 @@ const GRUPOS_NAV: { grupo: string; items: ItemNav[] }[] = [
         ],
       },
       { id: "inventario", label: "Inventario y farmacia", icon: Boxes, tono: "text-teal-300" },
-      { id: "equipos", label: "Equipos biomédicos", icon: Stethoscope, tono: "text-sky-300" },
+      { id: "equipos", label: "Equipos y activos", icon: Stethoscope, tono: "text-sky-300" },
     ],
   },
   {
@@ -212,7 +217,7 @@ const TITULOS: Record<Tab, [string, string]> = {
   sitio: ["Sitio web", "Datos de contacto, horario de la clínica y música de espera que se ven en la web."],
   rrhh: ["Recursos Humanos y Nómina", "Legajos del personal, contratos y liquidación mensual de la nómina."],
   inventario: ["Inventario y farmacia", "Medicamentos e insumos por sede, lotes, vencimientos, consumos y traslados."],
-  equipos: ["Equipos biomédicos", "Catálogo de modelos, registros sanitarios INVIMA, validación clínica, inventario, mantenimientos y alertas."],
+  equipos: ["Gestión de equipos biomédicos y activos institucionales", "Inventario institucional, disponibilidad operativa, mantenimiento, alquileres, control patrimonial y necesidades de reposición"],
 };
 
 /* ---------- Panel principal ---------- */
@@ -338,6 +343,14 @@ function Panel() {
   const [horarioSel, setHorarioSel] = useState<string | null>(null);
   // Navegación pedida desde adentro de una sección (historia clínica → centro de estudios)
   const irSeccionRef = useRef<((t: Tab) => void) | null>(null);
+  // Equipos y activos: cualquier persona del panel reporta una falla; el QR de la etiqueta abre /panel?activo=CÓDIGO
+  const [reportarFallaAbierto, setReportarFallaAbierto] = useState(false);
+  const [codigoQR, setCodigoQR] = useState<string | null>(null);
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const c = new URLSearchParams(window.location.search).get("activo");
+    if (c) setCodigoQR(c.slice(0, 60));
+  }, []);
   useEffect(() => {
     const ir = (ev: Event) => { const t = (ev as CustomEvent<string>).detail as Tab; if (t) irSeccionRef.current?.(t); };
     window.addEventListener("hego:ir-seccion", ir);
@@ -759,6 +772,9 @@ function Panel() {
             <div className="flex flex-wrap items-center gap-2.5">
               <ThemeToggle className="size-11 rounded-xl bg-white/10 text-white ring-1 ring-white/25 hover:bg-white/20 hover:text-white" />
               <InstalarApp nombre="el panel" oscuro className="h-11" />
+              <Button onClick={() => setReportarFallaAbierto(true)} variant="outline" className="h-11 rounded-xl px-4 !border-white/25 !bg-white/10 text-deep-foreground hover:!bg-white/20 hover:text-deep-foreground" title="Reportar la falla o el daño de un equipo o activo">
+                <Wrench className="size-4" /> Reportar falla
+              </Button>
               {!esEnf && <CampanaPanel turnos={turnos} user={user} irA={setTab} abrirPac={abrirPaciente} />}
               {!esEnf && <Button onClick={() => abrirIA()} variant="outline" className="h-11 rounded-xl px-4 !border-white/25 !bg-white/10 text-deep-foreground hover:!bg-white/20 hover:text-deep-foreground">
                 <Bot className="size-4" /> Preguntar a la IA
@@ -843,6 +859,13 @@ function Panel() {
         {tabVisible === "equipos" && <EquiposTab user={user} log={log} soloLectura={soloLectura("equipos")} />}
         {tabVisible === "ministerio" && <MinisterioTab user={user} log={log} turnos={turnos} abrirPaciente={(id) => abrirPaciente("padron", id)} />}
         {seguridad && <MiSeguridad user={user} onCerrar={() => setSeguridad(false)} />}
+        {reportarFallaAbierto && <ReportarFalla onCerrar={() => setReportarFallaAbierto(false)} log={log} />}
+        {codigoQR && !obliga2fa && <FichaQRModal codigo={codigoQR} onCerrar={() => {
+          setCodigoQR(null);
+          const u = new URL(window.location.href);
+          u.searchParams.delete("activo");
+          window.history.replaceState(null, "", u.pathname + u.search + u.hash);
+        }} />}
         {(user.rol === "medico" || user.area === "Dirección general") && <AsistenteVoz user={user} log={log} />}
       </main>
     </div>

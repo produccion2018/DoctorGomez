@@ -194,6 +194,7 @@ export async function db(): Promise<Sql> {
       await esquemaNomina(sql);
       await esquemaCopagos(sql);
       await esquemaFarmacia(sql);
+      await esquemaActivos(sql);
     })().catch((e) => {
       esquemaListo = null;
       throw e;
@@ -542,3 +543,47 @@ export function verificarClave(clave: string, guardado: string | null): boolean 
 }
 
 export const tokenAleatorio = (n = 32) => randomBytes(n).toString("hex");
+
+/**
+ * Equipos y activos (17/12/2026). Aditivo: los activos, reportes, órdenes, necesidades, proveedores y mínimos viven en «registros»
+ * (colecciones gb_eqb_*). Acá solo se agregan:
+ * - eqb_activos_codigo: el código patrimonial no se repite nunca (índice único parcial).
+ * - eqb_avisos: bandeja de avisos por persona (persisten aunque el destinatario esté desconectado; la llave evita duplicados).
+ * - eqb_auditoria: cada cambio con usuario, fecha, valor anterior y nuevo (solo se agregan filas).
+ * Para revertir: DROP INDEX eqb_activos_codigo; DROP TABLE eqb_avisos, eqb_auditoria (no toca los activos).
+ */
+async function esquemaActivos(sql: Sql) {
+  try {
+    await sql`CREATE UNIQUE INDEX IF NOT EXISTS eqb_activos_codigo ON registros ((valor->>'codigo')) WHERE coleccion = 'gb_eqb_equipos' AND valor->>'codigo' IS NOT NULL`;
+  } catch (e) {
+    console.error("No se pudo crear el índice único de códigos patrimoniales:", (e as Error).message);
+  }
+  await sql`CREATE TABLE IF NOT EXISTS eqb_avisos (
+    id text PRIMARY KEY,
+    para jsonb NOT NULL DEFAULT '[]'::jsonb,
+    titulo text NOT NULL,
+    texto text NOT NULL,
+    tono text NOT NULL DEFAULT 'ambar',
+    enlace jsonb,
+    creada timestamptz NOT NULL DEFAULT now(),
+    leido_por jsonb NOT NULL DEFAULT '[]'::jsonb
+  )`;
+  await sql`CREATE INDEX IF NOT EXISTS eqb_avisos_creada ON eqb_avisos (creada DESC)`;
+  await sql`CREATE TABLE IF NOT EXISTS eqb_auditoria (
+    id bigserial PRIMARY KEY,
+    fecha timestamptz NOT NULL DEFAULT now(),
+    usuario_id text,
+    usuario text NOT NULL,
+    accion text NOT NULL,
+    entidad text NOT NULL,
+    entidad_id text,
+    antes jsonb,
+    despues jsonb,
+    detalle text NOT NULL DEFAULT ''
+  )`;
+  await siFalta(
+    sql,
+    () => sql`SELECT 1 FROM pg_trigger WHERE tgname = 'eqb_auditoria_inalterable'`,
+    () => sql`CREATE TRIGGER eqb_auditoria_inalterable BEFORE UPDATE OR DELETE ON eqb_auditoria FOR EACH ROW EXECUTE FUNCTION hego_solo_agregar()`,
+  );
+}

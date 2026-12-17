@@ -282,7 +282,7 @@ export function SelectorEquipoMapa({
                   </option>
                   {unidades.map((e) => (
                     <option key={e.id} value={e.id} disabled={!equipoSeleccionable(e)}>
-                      Serie {e.serie}
+                      {e.codigo ? `${e.codigo} · ` : ""}Serie {e.serie}
                       {e.inventario ? ` · inv. ${e.inventario}` : ""}
                       {e.sede ? ` · ${e.sede}` : ""}
                       {equipoSeleccionable(e) ? "" : ` · ${e.estado}`}
@@ -775,16 +775,19 @@ function FormSolicitud({ inicial, onCerrar }: { inicial?: string; onCerrar: () =
 }
 
 /* ═════════════ Módulo administrativo ═════════════ */
-type Vista = "catalogo" | "inventario" | "alertas" | "pedidos" | "importar";
+type Vista = "catalogo" | "alertas" | "pedidos" | "importar";
 const VISTAS: { id: Vista; label: string; icon: typeof Stethoscope }[] = [
   { id: "catalogo", label: "Catálogo de modelos", icon: ClipboardList },
-  { id: "inventario", label: "Equipos de la clínica", icon: Wrench },
-  { id: "alertas", label: "Alertas y vencimientos", icon: AlertTriangle },
+  { id: "alertas", label: "Alertas sanitarias", icon: AlertTriangle },
   { id: "pedidos", label: "Pedidos", icon: Plus },
   { id: "importar", label: "Registros sanitarios", icon: FileSpreadsheet },
 ];
 
-export function EquiposTab({
+/**
+ * Catálogo técnico y registros sanitarios (subpestaña 11 de Equipos y activos): modelos, INVIMA, validación clínica,
+ * pedidos de incorporación e importaciones. Los equipos físicos viven en el inventario institucional.
+ */
+export function CatalogoTecnico({
   user,
   log,
   soloLectura,
@@ -804,8 +807,6 @@ export function EquiposTab({
     m: ModeloEquipo | null;
     solicitud?: SolicitudEquipo;
   } | null>(null);
-  const [editEquipo, setEditEquipo] = useState<EquipoFisico | null | "nuevo">(null);
-  const [soloFuera, setSoloFuera] = useState(false);
   const dia = hoy();
 
   const activos = catalogo.filter((m) => m.activo !== false);
@@ -830,11 +831,7 @@ export function EquiposTab({
     for (const a of alertasActivas(m)) out.push({ m, i: { tono: "rojo", texto: a.titulo } });
     return out;
   });
-  const alertasEquipos = equipos.flatMap((e) =>
-    avisosEquipo(e, dia)
-      .filter((i) => i.tono === "rojo" || i.tono === "amarillo")
-      .map((i) => ({ e, i })),
-  );
+  const alertasEquipos: { e: EquipoFisico; i: Indicador }[] = []; // los mantenimientos de los equipos físicos están en «Mantenimiento y reparación»
   const ultimaRevision = importaciones
     .filter((x) => x.tipo === "Revisión de alertas")
     .sort((a, b) => String(b.fecha).localeCompare(String(a.fecha)))[0];
@@ -860,44 +857,12 @@ export function EquiposTab({
 
   return (
     <div className="space-y-6">
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <Kpi
-          icon={ClipboardList}
-          label="Modelos en el catálogo"
-          value={String(activos.length)}
-          hint={`${activos.filter((m) => m.categoria === "MAPA").length} monitores de MAPA`}
-          tono="azul"
-          onClick={() => setVista("catalogo")}
-        />
-        <Kpi
-          icon={ShieldCheck}
-          label="Registro INVIMA verificado"
-          value={String(verificados)}
-          hint={verificados ? "Vigentes y verificados en la fuente" : "Ninguno verificado todavía"}
-          tono={verificados ? "verde" : "ambar"}
-          onClick={() => setVista("importar")}
-        />
-        <Kpi
-          icon={BadgeCheck}
-          label="Con validación documentada"
-          value={String(conValidacion)}
-          hint="Validación o equivalencia con fuente"
-          tono="violeta"
-          onClick={() => setVista("catalogo")}
-        />
-        <Kpi
-          icon={AlertTriangle}
-          label="Avisos abiertos"
-          value={String(alertasModelos.length + alertasEquipos.length)}
-          hint={
-            pendientes.length
-              ? `${pendientes.length} pedido(s) pendiente(s)`
-              : "Alertas, vencimientos y mantenimientos"
-          }
-          tono={alertasModelos.length + alertasEquipos.length ? "rojo" : "verde"}
-          onClick={() => setVista("alertas")}
-        />
-      </div>
+      <p className="rounded-xl bg-secondary/50 px-3 py-2 text-xs text-muted-foreground">
+        {activos.length} modelos en el catálogo ({activos.filter((m) => m.categoria === "MAPA").length} monitores de MAPA) ·{" "}
+        {verificados} con registro INVIMA verificado · {conValidacion} con validación documentada ·{" "}
+        {alertasModelos.length} aviso(s) sanitario(s){pendientes.length ? ` · ${pendientes.length} pedido(s) pendiente(s)` : ""}. Los modelos
+        no son equipos físicos: cada unidad se registra en el inventario institucional y se liga a su modelo.
+      </p>
 
       <div className="flex flex-wrap gap-2" role="tablist">
         {VISTAS.map((v) => (
@@ -997,85 +962,6 @@ export function EquiposTab({
             clínica). Su registro sanitario INVIMA figura «No verificado» hasta que se compruebe en
             la fuente oficial: nada se marca vigente sin esa verificación.
           </p>
-        </Seccion>
-      )}
-
-      {vista === "inventario" && (
-        <Seccion
-          icon={Wrench}
-          titulo="Equipos de la clínica"
-          sub="Cada equipo físico, con su serie, sede, mantenimiento preventivo y control metrológico."
-          acciones={
-            !soloLectura ? (
-              <Button size="sm" onClick={() => setEditEquipo("nuevo")}>
-                <Plus className="size-4" /> Agregar equipo
-              </Button>
-            ) : undefined
-          }
-        >
-          <label className="mb-3 inline-flex items-center gap-2 text-sm">
-            <input
-              type="checkbox"
-              checked={soloFuera}
-              onChange={(e) => setSoloFuera(e.target.checked)}
-            />{" "}
-            Ver solo equipos fuera de servicio o dados de baja
-          </label>
-          {equipos.filter(
-            (e) => !soloFuera || e.estado === "Fuera de servicio" || e.estado === "Dado de baja",
-          ).length === 0 ? (
-            <Vacio
-              icon={Wrench}
-              texto={
-                soloFuera
-                  ? "No hay equipos fuera de servicio."
-                  : "Todavía no se cargaron equipos físicos."
-              }
-            />
-          ) : (
-            <div className="divide-y divide-border/60">
-              {equipos
-                .filter(
-                  (e) =>
-                    !soloFuera || e.estado === "Fuera de servicio" || e.estado === "Dado de baja",
-                )
-                .map((e) => (
-                  <div
-                    key={e.id}
-                    className="flex flex-wrap items-center justify-between gap-3 py-3"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <p className="font-semibold">
-                        {nombreModelo(e.modeloId)} · serie {e.serie}
-                      </p>
-                      <p className="text-xs text-muted-foreground">
-                        {[
-                          e.inventario && `Inventario ${e.inventario}`,
-                          e.sede,
-                          e.estado,
-                          e.proximoMantenimiento &&
-                            `Mantenimiento ${fechaCorta(e.proximoMantenimiento)}`,
-                          e.proximoMetrologico && `Metrología ${fechaCorta(e.proximoMetrologico)}`,
-                          e.responsable && `Responsable ${e.responsable}`,
-                        ]
-                          .filter(Boolean)
-                          .join(" · ")}
-                      </p>
-                      <div className="mt-1.5 flex flex-wrap gap-1.5">
-                        {avisosEquipo(e, dia).map((i) => (
-                          <Chip key={i.texto} i={i} />
-                        ))}
-                      </div>
-                    </div>
-                    {!soloLectura && (
-                      <Button size="sm" variant="ghost" onClick={() => setEditEquipo(e)}>
-                        <Pencil className="size-3.5" /> Editar
-                      </Button>
-                    )}
-                  </div>
-                ))}
-            </div>
-          )}
         </Seccion>
       )}
 
@@ -1242,14 +1128,6 @@ export function EquiposTab({
           solicitud={editModelo.solicitud}
           log={log}
           onCerrar={() => setEditModelo(null)}
-        />
-      )}
-      {editEquipo && (
-        <FormEquipo
-          inicial={editEquipo === "nuevo" ? null : editEquipo}
-          catalogo={catalogo}
-          log={log}
-          onCerrar={() => setEditEquipo(null)}
         />
       )}
     </div>
